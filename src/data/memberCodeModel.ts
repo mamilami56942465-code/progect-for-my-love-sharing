@@ -5,9 +5,10 @@ import type {
   ExtendedParticipationStatus,
   LedgerPointTransaction,
   ParticipationEntry,
+  ParticipationRequirement,
 } from './competitionPolicy'
 import {
-  calculateFairFamilyScores,
+  computeFamilyAveragePoints,
   DEFAULT_MEMBER_STARTING_POINTS,
   getPointsForParticipationStatus,
   isPolicyConfigured,
@@ -27,9 +28,12 @@ export type PortalFamilyMemberSummary = {
 export type PortalActivitySummary = {
   activityId: string
   name: string
+  description?: string
   category: ActivityCategory
   date: string
   time: string
+  participationRequirement?: ParticipationRequirement
+  scopeLabel?: string
   status: ExtendedParticipationStatus
   points: number
 }
@@ -208,6 +212,7 @@ export function computeMemberPortalSnapshot(params: {
   }
 
   const configuredPolicy = isPolicyConfigured(approvedPolicy) ? approvedPolicy : null
+  const familyNameById = new Map(families.map((f) => [f.id, f.name]))
 
   const activitySummaries: PortalActivitySummary[] = relevantActivities.map((act) => {
     const rec = participationByActivity.get(act.id)
@@ -216,9 +221,12 @@ export function computeMemberPortalSnapshot(params: {
     return {
       activityId: act.id,
       name: act.name,
+      description: (act.description ?? '').trim().slice(0, 600),
       category: act.category,
       date: act.date,
       time: act.time,
+      participationRequirement: act.participationRequirement,
+      scopeLabel: act.familyId ? (familyNameById.get(act.familyId) ?? 'Family') : 'All members',
       status,
       points,
     }
@@ -251,35 +259,15 @@ export function computeMemberPortalSnapshot(params: {
     : DEFAULT_MEMBER_STARTING_POINTS
   const individualPoints = startingPts + memberTxSum
 
-  let familyPoints = 0
-  if (ownFamily) {
-    if (configuredPolicy && activeSemesterId) {
-      const report = calculateFairFamilyScores({
-        policy: configuredPolicy,
-        semesterId: activeSemesterId,
-        families,
+  const familyPoints = ownFamily
+    ? computeFamilyAveragePoints({
+        familyId: ownFamily.id,
         members,
-        participationRecords,
         transactions: pointTransactions,
+        activeSemesterId,
+        startingPoints: startingPts,
       })
-      const famRow = report.configured
-        ? report.families.find((f) => f.familyId === ownFamily.id)
-        : null
-      familyPoints = famRow ? famRow.rawPoints : 0
-    } else {
-      const familyActiveCount = members.filter(
-        (m) => m.status === 'active' && m.familyId === ownFamily.id,
-      ).length
-      const familyTxSum = pointTransactions
-        .filter(
-          (tx) =>
-            tx.familyIdAtTime === ownFamily.id &&
-            (!activeSemesterId || tx.semesterId === activeSemesterId),
-        )
-        .reduce((sum, tx) => sum + tx.amount, 0)
-      familyPoints = familyActiveCount * startingPts + familyTxSum
-    }
-  }
+    : 0
 
   return {
     code,

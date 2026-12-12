@@ -167,7 +167,11 @@ test('3-digit member codes are unique across all 97 directory members and exclud
   assert.equal(html.includes('0912256511'), false)
 })
 
-import { computeMemberPointsBalance, DEFAULT_MEMBER_STARTING_POINTS } from '../src/data/competitionPolicy.ts'
+import {
+  computeFamilyAveragePoints,
+  computeMemberPointsBalance,
+  DEFAULT_MEMBER_STARTING_POINTS,
+} from '../src/data/competitionPolicy.ts'
 
 test('Every member starts at the 50-point constant and moves up or down with activity transactions', () => {
   assert.equal(DEFAULT_MEMBER_STARTING_POINTS, 50)
@@ -223,5 +227,190 @@ test('Every member starts at the 50-point constant and moves up or down with act
     47,
   )
 })
+
+test('Family points equals the average of all active family members points', () => {
+  const members = [
+    { id: 'm1', status: 'active' as const, familyId: 'fam-1' },
+    { id: 'm2', status: 'active' as const, familyId: 'fam-1' },
+    { id: 'm3', status: 'active' as const, familyId: 'fam-1' },
+    { id: 'm4', status: 'active' as const, familyId: 'fam-1' },
+  ]
+  assert.equal(
+    computeFamilyAveragePoints({
+      familyId: 'fam-1',
+      members,
+      transactions: [],
+      activeSemesterId: 'sem-1',
+    }),
+    50,
+  )
+  assert.equal(
+    computeFamilyAveragePoints({
+      familyId: 'fam-1',
+      members,
+      activeSemesterId: 'sem-1',
+      transactions: [
+        {
+          id: 'tx-avg-1',
+          semesterId: 'sem-1',
+          policyVersion: 1,
+          activityId: null,
+          participationId: null,
+          category: 'service-teamwork',
+          memberId: 'm1',
+          familyIdAtTime: 'fam-1',
+          amount: 12,
+          source: 'service-contribution',
+          reversesTransactionId: null,
+          reason: 'Team leadership',
+          recordedAt: '2026-10-03T10:00:00Z',
+          recordedBy: 'leader',
+          recordedByName: 'Leader',
+        },
+      ],
+    }),
+    53,
+  )
+})
+
+import {
+  findNewTaskNotifications,
+  getActivityTimingLabel,
+  partitionMemberFeedActivities,
+} from '../src/data/taskFeed.ts'
+import { computeMemberPortalSnapshot } from '../src/data/memberCodeModel.ts'
+
+test('Task validation accepts weekly plan details and optional family targeting across categories', () => {
+  const activeFamilies = new Set(['fam-1', 'fam-2'])
+  assert.equal(
+    validateActivityInput({
+      name: 'Friday Outreach Prep',
+      description: 'Meet at Main Hall B at 4:00 PM with prayer cards.',
+      category: 'service-teamwork',
+      date: '2026-10-15',
+      time: '16:00',
+      familyId: 'fam-1',
+      activeFamilyIds: activeFamilies,
+    }),
+    null,
+  )
+  assert.notEqual(
+    validateActivityInput({
+      name: 'Too Long Details',
+      description: 'x'.repeat(1001),
+      category: 'department-program',
+      date: '2026-10-15',
+      familyId: null,
+      activeFamilyIds: activeFamilies,
+    }),
+    null,
+  )
+  assert.notEqual(
+    validateActivityInput({
+      name: 'Archived Family Task',
+      category: 'service-teamwork',
+      date: '2026-10-15',
+      familyId: 'fam-archived',
+      activeFamilyIds: activeFamilies,
+    }),
+    null,
+  )
+})
+
+test('Weekly feed partitions upcoming tasks soonest-first and detects newly assigned task notifications', () => {
+  const today = '2026-10-12'
+  assert.equal(getActivityTimingLabel('2026-10-12', today), 'Today')
+  assert.equal(getActivityTimingLabel('2026-10-13', today), 'Tomorrow')
+  assert.equal(getActivityTimingLabel('2026-10-16', today), 'This week')
+  assert.equal(getActivityTimingLabel('2026-10-10', today), null)
+
+  const snapshot = computeMemberPortalSnapshot({
+    member: { id: 'm1', fullName: 'Hana Tesfaye', status: 'active', familyId: 'fam-1' },
+    code: '101',
+    families: [{ id: 'fam-1', name: 'Group 1', status: 'active' }],
+    members: [{ id: 'm1', fullName: 'Hana Tesfaye', status: 'active', familyId: 'fam-1' }],
+    parentAssignments: [],
+    activities: [
+      {
+        id: 'act-past',
+        name: 'Past Gathering',
+        description: 'Recap notes',
+        category: 'department-program',
+        date: '2026-10-08',
+        time: '16:00',
+        semesterId: 'sem-1',
+        familyId: null,
+        participationRequirement: 'expected',
+        createdAt: '2026-10-01T00:00:00Z',
+        createdBy: 'leader',
+      },
+      {
+        id: 'act-next-week',
+        name: 'Campus Service',
+        description: 'Meet at main gate',
+        category: 'service-teamwork',
+        date: '2026-10-18',
+        time: '15:00',
+        semesterId: 'sem-1',
+        familyId: null,
+        participationRequirement: 'optional',
+        createdAt: '2026-10-12T00:00:00Z',
+        createdBy: 'leader',
+      },
+      {
+        id: 'act-soonest',
+        name: 'Group 1 Prayer',
+        description: 'Bring prayer requests',
+        category: 'family-meeting',
+        date: '2026-10-14',
+        time: '17:30',
+        semesterId: 'sem-1',
+        familyId: 'fam-1',
+        participationRequirement: 'expected',
+        createdAt: '2026-10-12T00:00:00Z',
+        createdBy: 'leader',
+      },
+    ],
+    participationRecords: [],
+    pointTransactions: [],
+    activeSemesterId: 'sem-1',
+    approvedPolicy: null,
+  })
+
+  const { weeklyAndUpcoming, past } = partitionMemberFeedActivities(snapshot.activities, today)
+  assert.deepEqual(
+    weeklyAndUpcoming.map((a) => a.activityId),
+    ['act-soonest', 'act-next-week'],
+  )
+  assert.deepEqual(
+    past.map((a) => a.activityId),
+    ['act-past'],
+  )
+  assert.equal(weeklyAndUpcoming[0].description, 'Bring prayer requests')
+  assert.equal(weeklyAndUpcoming[0].scopeLabel, 'Group 1')
+
+  // First visit alerts on upcoming uncompleted tasks
+  const firstVisitAlerts = findNewTaskNotifications({
+    activities: snapshot.activities,
+    seenIds: null,
+    todayIso: today,
+  })
+  assert.deepEqual(
+    firstVisitAlerts.map((a) => a.activityId),
+    ['act-soonest', 'act-next-week'],
+  )
+
+  // Returning visit alerts only on tasks not yet seen
+  const returningAlerts = findNewTaskNotifications({
+    activities: snapshot.activities,
+    seenIds: new Set(['act-past', 'act-soonest']),
+    todayIso: today,
+  })
+  assert.deepEqual(
+    returningAlerts.map((a) => a.activityId),
+    ['act-next-week'],
+  )
+})
+
 
 

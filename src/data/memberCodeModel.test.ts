@@ -156,9 +156,9 @@ describe('3-digit member code model', () => {
     expect(snapshot.familyMembers.length).toBe(g1.members.length)
     expect(snapshot.familyMembers.some((m) => m.fullName.includes('Ashenafi'))).toBe(false)
     expect(snapshot.activities.map((a) => a.activityId)).toEqual(['act-1'])
-    // 50-point starting constant per member: individual = 50 + 10 = 60; family = g1.members.length * 50 + 25
+    // 50-point starting constant per member: individual = 50 + 10 = 60; family = avg((g1.members.length * 50 + 25) / g1.members.length)
     expect(snapshot.individualPoints).toBe(60)
-    expect(snapshot.familyPoints).toBe(g1.members.length * 50 + 25)
+    expect(snapshot.familyPoints).toBe(Math.round((g1.members.length * 50 + 25) / g1.members.length))
     expect(snapshot.attendanceRate).toBe(100)
     expect(snapshot.evaluationLabel).toBe('Strong')
 
@@ -194,7 +194,7 @@ describe('3-digit member code model', () => {
       approvedPolicy: null,
     })
     expect(deductedSnapshot.individualPoints).toBe(46)
-    expect(deductedSnapshot.familyPoints).toBe(g1.members.length * 50 - 4)
+    expect(deductedSnapshot.familyPoints).toBe(Math.round((g1.members.length * 50 - 4) / g1.members.length))
   })
 
   it('builds a printable ID document containing 3-digit codes and zero phone numbers', () => {

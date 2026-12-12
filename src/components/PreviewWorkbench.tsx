@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { LeaderWorkspaceData, MemberCodePortalDoc } from '../firebase/types'
+import { todayAddisIsoDate } from '../data/dateUtils'
 import { LOVE_SHARE_2019_GROUPS } from '../data/loveShare2019Directory'
 import {
   allocateNextMemberCode,
@@ -66,6 +67,13 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
   }
 
   const g1 = LOVE_SHARE_2019_GROUPS[0]
+  const todayIso = todayAddisIsoDate()
+  const addDays = (days: number): string => {
+    const [y, m, d] = todayIso.split('-').map(Number)
+    const dt = new Date(Date.UTC(y, m - 1, d + days))
+    return dt.toISOString().slice(0, 10)
+  }
+
   return {
     members,
     memberPrivateMap,
@@ -94,9 +102,11 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
     activities: [
       {
         id: 'act-weekly-1',
-        name: 'Weekly Fellowship',
+        name: 'Weekly Fellowship & Worship',
+        description:
+          'Main Hall B at 4:00 PM. We will share weekly updates, pray for upcoming exams, and review our family outreach teams.',
         category: 'department-program',
-        date: '2026-10-10',
+        date: addDays(2),
         time: '16:00',
         semesterId: 'sem-love-share-2019',
         familyId: null,
@@ -107,8 +117,10 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
       {
         id: 'act-g1-meet',
         name: 'Group 1 Prayer & Sharing',
+        description:
+          'Meet near the green lawn behind Block 4. Bring one encouragement note to exchange with a family member.',
         category: 'family-meeting',
-        date: '2026-10-14',
+        date: addDays(4),
         time: '17:30',
         semesterId: 'sem-love-share-2019',
         familyId: g1.id,
@@ -119,8 +131,10 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
       {
         id: 'act-care-visit',
         name: 'Campus Hospitality Visit',
+        description:
+          'Welcome freshmen dorms together as teams. Meet at the main gate 15 minutes early.',
         category: 'service-teamwork',
-        date: '2026-10-18',
+        date: addDays(-3),
         time: '15:00',
         semesterId: 'sem-love-share-2019',
         familyId: null,
@@ -132,25 +146,12 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
     participationRecords: [
       {
         id: 'part-1',
-        activityId: 'act-weekly-1',
+        activityId: 'act-care-visit',
         semesterId: 'sem-love-share-2019',
         memberId: g1.members[1].id,
         memberName: g1.members[1].fullName,
         familyIdAtTime: g1.id,
         status: 'participated-on-time',
-        recordedAt: now,
-        recordedBy: 'preview-leader',
-        recordedByName: 'Admin',
-        revisions: [],
-      },
-      {
-        id: 'part-2',
-        activityId: 'act-g1-meet',
-        semesterId: 'sem-love-share-2019',
-        memberId: g1.members[1].id,
-        memberName: g1.members[1].fullName,
-        familyIdAtTime: g1.id,
-        status: 'participated',
         recordedAt: now,
         recordedBy: 'preview-leader',
         recordedByName: 'Admin',
@@ -440,19 +441,32 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
             setFeedback('Policy saved.')
           }}
           onCreateActivity={async (act) => {
+            const newId = `act-${Date.now()}`
             setWorkspace((prev) => ({
               ...prev,
               activities: [
                 {
-                  id: `act-${Date.now()}`,
+                  id: newId,
                   ...act,
+                  semesterId: act.semesterId || prev.semesters[0]?.id || 'sem-love-share-2019',
                   createdAt: new Date().toISOString(),
                   createdBy: 'preview-leader',
                 },
                 ...prev.activities,
               ],
             }))
-            setFeedback(`Created ${act.name}.`)
+            setFeedback(`Assigned ${act.name}.`)
+            return newId
+          }}
+          onDeleteActivity={async (activity) => {
+            setWorkspace((prev) => ({
+              ...prev,
+              activities: prev.activities.filter((a) => a.id !== activity.id),
+              participationRecords: prev.participationRecords.filter(
+                (r) => r.activityId !== activity.id,
+              ),
+            }))
+            setFeedback(`Removed ${activity.name}.`)
           }}
           onRecordParticipation={async ({ activity, member, status }) => {
             setWorkspace((prev) => {

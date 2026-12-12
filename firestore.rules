@@ -375,10 +375,11 @@ service cloud.firestore {
     function isValidActivity(activityId, isCreate) {
       let d = incoming();
       return d.keys().hasAll(['id', 'name', 'category', 'date', 'semesterId', 'participationRequirement', 'createdAt', 'createdBy'])
-        && d.keys().hasOnly(['id', 'name', 'category', 'date', 'time', 'semesterId', 'familyId', 'participationRequirement', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['id', 'name', 'description', 'category', 'date', 'time', 'semesterId', 'familyId', 'participationRequirement', 'createdAt', 'createdBy'])
         && d.id == activityId
         && isValidId(d.id)
         && isNonEmptyString(d.name, 160)
+        && isOptionalString(d, 'description', 1000)
         && d.category in ['department-program', 'family-meeting', 'service-teamwork', 'good-deeds']
         && isValidIsoDate(d.date)
         && isOptionalString(d, 'time', 20)
@@ -733,7 +734,7 @@ service cloud.firestore {
       );
       allow create: if isLeader() && isValidActivity(activityId, true);
       allow update: if isLeader() && isValidActivity(activityId, false);
-      allow delete: if isLeader() && isValidId(activityId) && isSyntheticSeedId(activityId);
+      allow delete: if isLeader() && isValidId(activityId);
     }
 
     // =========================================================================
@@ -747,7 +748,7 @@ service cloud.firestore {
       );
       allow create: if isLeader() && isValidParticipationRecord(recordId, true);
       allow update: if isLeader() && isValidParticipationRecord(recordId, false);
-      allow delete: if isLeader() && isValidId(recordId) && isSyntheticSeedId(recordId);
+      allow delete: if isLeader() && isValidId(recordId);
     }
 
     // =========================================================================

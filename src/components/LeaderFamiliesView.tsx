@@ -3,6 +3,7 @@ import { Archive, Edit3, Phone, Plus, Upload, UserPlus } from 'lucide-react'
 import type { FamilyDoc, LeaderWorkspaceData, ParentAssignmentDoc } from '../firebase/types'
 import {
   canArchiveFamily,
+  computeFamilyAveragePoints,
   computeMemberPointsBalance,
   DEFAULT_MEMBER_STARTING_POINTS,
   isPolicyConfigured,
@@ -103,16 +104,14 @@ export function LeaderFamiliesView({
 
   const selectedFamilyPoints = useMemo(() => {
     if (!selectedFamily) return 0
-    const base = selectedFamilyMembers.length * startingPoints
-    const delta = workspace.pointTransactions
-      .filter(
-        (tx) =>
-          tx.familyIdAtTime === selectedFamily.id &&
-          (!activeSemesterId || tx.semesterId === activeSemesterId),
-      )
-      .reduce((sum, tx) => sum + tx.amount, 0)
-    return Math.round(base + delta)
-  }, [selectedFamily, selectedFamilyMembers.length, startingPoints, workspace.pointTransactions, activeSemesterId])
+    return computeFamilyAveragePoints({
+      familyId: selectedFamily.id,
+      members: workspace.members,
+      transactions: workspace.pointTransactions,
+      activeSemesterId,
+      startingPoints,
+    })
+  }, [selectedFamily, workspace.members, workspace.pointTransactions, activeSemesterId, startingPoints])
 
   const archiveCheck = selectedFamily
     ? canArchiveFamily({
@@ -292,7 +291,7 @@ export function LeaderFamiliesView({
                 <div>
                   <h2 className="ls-sheet-title">{selectedFamily.name}</h2>
                   <p className="ls-muted-sm ls-mono">
-                    {selectedFamilyMembers.length} members · {selectedFamilyParents.length} parents · {selectedFamilyPoints} pts
+                    {selectedFamilyMembers.length} members · {selectedFamilyParents.length} parents · {selectedFamilyPoints} pts avg
                   </p>
                 </div>
 

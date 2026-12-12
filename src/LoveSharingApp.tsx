@@ -12,6 +12,7 @@ import {
   createAccountInvitation,
   createActivityRecord,
   createFamilyRecord,
+  deleteActivityRecord,
   endFamilyParentRecord,
   ensureOnlyLoveShare2019Directory,
   importLoveShare2019DirectoryIntoFirestore,
@@ -486,9 +487,16 @@ function AuthenticatedWorkspace() {
                 )
               }}
               onCreateActivity={async (input) => {
-                await runAction(
+                return runAction(
                   () => createActivityRecord(actor, workspace, input),
-                  `Created ${input.name.trim()}.`,
+                  `Assigned ${input.name.trim()}.`,
+                  true,
+                )
+              }}
+              onDeleteActivity={async (activity) => {
+                await runAction(
+                  () => deleteActivityRecord(actor, activity),
+                  `Removed ${activity.name}.`,
                   true,
                 )
               }}

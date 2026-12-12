@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { CalendarPlus, CheckCheck, PlusCircle, RotateCcw, SlidersHorizontal } from 'lucide-react'
+import { CalendarPlus, CheckCheck, PlusCircle, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react'
 import type { LeaderWorkspaceData, MemberDoc, SemesterDoc } from '../firebase/types'
 import {
   ACTIVITY_CATEGORY_LABELS,
@@ -36,13 +36,15 @@ type LeaderActivitiesViewProps = {
   }) => Promise<void>
   onCreateActivity: (input: {
     name: string
+    description: string
     category: ActivityCategory
     date: string
     time: string
     semesterId: string
     familyId: string | null
     participationRequirement: ParticipationRequirement
-  }) => Promise<void>
+  }) => Promise<string | void>
+  onDeleteActivity: (activity: ActivityRecord) => Promise<void>
   onRecordParticipation: (input: {
     activity: ActivityRecord
     member: MemberDoc
@@ -67,6 +69,7 @@ export function LeaderActivitiesView({
   onCloseSemester,
   onSavePolicy,
   onCreateActivity,
+  onDeleteActivity,
   onRecordParticipation,
   onRecordPointTx,
   onReverseTx,
@@ -80,7 +83,7 @@ export function LeaderActivitiesView({
     () =>
       displaySemester
         ? workspace.activities.filter((a) => a.semesterId === displaySemester.id)
-        : [],
+        : workspace.activities,
     [workspace.activities, displaySemester],
   )
 
@@ -97,6 +100,7 @@ export function LeaderActivitiesView({
   const [closeSemesterOpen, setCloseSemesterOpen] = useState(false)
   const [policyModalOpen, setPolicyModalOpen] = useState(false)
   const [activityModalOpen, setActivityModalOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ActivityRecord | null>(null)
   const [txModalOpen, setTxModalOpen] = useState(false)
   const [reverseTarget, setReverseTarget] = useState<LedgerPointTransaction | null>(null)
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
@@ -105,6 +109,7 @@ export function LeaderActivitiesView({
   const [semName, setSemName] = useState('')
   const [semDate, setSemDate] = useState(todayAddisIsoDate())
   const [actName, setActName] = useState('')
+  const [actDescription, setActDescription] = useState('')
   const [actCategory, setActCategory] = useState<ActivityCategory>('department-program')
   const [actDate, setActDate] = useState(todayAddisIsoDate())
   const [actTime, setActTime] = useState('16:00')
@@ -161,11 +166,23 @@ export function LeaderActivitiesView({
 
   const rosterMembers = useMemo(() => {
     if (!selectedActivity) return []
-    if (selectedActivity.category === 'family-meeting' && selectedActivity.familyId) {
+    if (selectedActivity.familyId) {
       return activeMembers.filter((m) => m.familyId === selectedActivity.familyId)
     }
     return activeMembers
   }, [selectedActivity, activeMembers])
+
+  const openAssignTaskDialog = () => {
+    setActName('')
+    setActDescription('')
+    setActCategory('department-program')
+    setActDate(todayAddisIsoDate())
+    setActTime('16:00')
+    setActFamilyId('')
+    setActRequirement('expected')
+    setError('')
+    setActivityModalOpen(true)
+  }
 
   const openPolicyDialog = () => {
     const base = approvedPolicy ?? workspace.competitionPolicies[0]
@@ -233,19 +250,22 @@ export function LeaderActivitiesView({
 
   const handleCreateActivitySubmit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!activeSemester) return
     setError('')
     setBusy(true)
     try {
-      await onCreateActivity({
+      const createdId = await onCreateActivity({
         name: actName,
+        description: actDescription,
         category: actCategory,
         date: actDate,
         time: actTime,
-        semesterId: activeSemester.id,
-        familyId: actCategory === 'family-meeting' ? actFamilyId || null : null,
+        semesterId: activeSemester?.id ?? '',
+        familyId: actFamilyId || null,
         participationRequirement: actRequirement,
       })
+      if (typeof createdId === 'string' && createdId) {
+        setSelectedActivityId(createdId)
+      }
       setActivityModalOpen(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed.')
@@ -324,42 +344,31 @@ export function LeaderActivitiesView({
               <SlidersHorizontal size={14} aria-hidden="true" />
               <span>Scoring</span>
             </button>
+            <button
+              type="button"
+              className="ls-btn ls-btn-primary ls-btn-sm"
+              onClick={openAssignTaskDialog}
+            >
+              <CalendarPlus size={14} aria-hidden="true" />
+              <span>Assign Task</span>
+            </button>
             {activeSemester ? (
-              <>
-                <button
-                  type="button"
-                  className="ls-btn ls-btn-primary ls-btn-sm"
-                  onClick={() => {
-                    setActName('')
-                    setActCategory('department-program')
-                    setActDate(todayAddisIsoDate())
-                    setActTime('16:00')
-                    setActFamilyId(activeFamilies[0]?.id ?? '')
-                    setActRequirement('expected')
-                    setError('')
-                    setActivityModalOpen(true)
-                  }}
-                >
-                  <CalendarPlus size={14} aria-hidden="true" />
-                  <span>New</span>
-                </button>
-                <button
-                  type="button"
-                  className="ls-btn ls-btn-ghost ls-btn-sm"
-                  onClick={() => {
-                    setSemDate(todayAddisIsoDate())
-                    setCloseSemesterOpen(true)
-                  }}
-                >
-                  Close
-                </button>
-              </>
+              <button
+                type="button"
+                className="ls-btn ls-btn-ghost ls-btn-sm"
+                onClick={() => {
+                  setSemDate(todayAddisIsoDate())
+                  setCloseSemesterOpen(true)
+                }}
+              >
+                Close
+              </button>
             ) : (
               <button
                 type="button"
-                className="ls-btn ls-btn-primary ls-btn-sm"
+                className="ls-btn ls-btn-ghost ls-btn-sm"
                 onClick={() => {
-                  setSemName('2026 Semester 1')
+                  setSemName('Love Share 2019')
                   setSemDate(todayAddisIsoDate())
                   setError('')
                   setSemesterModalOpen(true)
@@ -377,7 +386,7 @@ export function LeaderActivitiesView({
               <thead>
                 <tr>
                   <th>Family</th>
-                  <th>Points</th>
+                  <th>Avg Pts</th>
                   <th>Rate</th>
                   <th>Score</th>
                 </tr>
@@ -386,7 +395,11 @@ export function LeaderActivitiesView({
                 {scoreReport.families.map((row) => (
                   <tr key={row.familyId}>
                     <td>{row.familyName}</td>
-                    <td className="ls-mono">{row.rawPoints}</td>
+                    <td className="ls-mono">
+                      {row.eligibleMemberCount > 0
+                        ? Math.round(row.rawPoints / row.eligibleMemberCount)
+                        : 0}
+                    </td>
                     <td className="ls-mono">{row.participationRatePercent}%</td>
                     <td className="ls-mono">
                       <strong>{row.normalizedScore}</strong>
@@ -448,7 +461,17 @@ export function LeaderActivitiesView({
 
         <section className="ls-sheet" aria-label="Attendance roster">
           {!selectedActivity ? (
-            <p className="ls-muted-sm">No activity selected</p>
+            <div className="ls-inline-between">
+              <p className="ls-muted-sm">No tasks assigned yet</p>
+              <button
+                type="button"
+                className="ls-btn ls-btn-primary ls-btn-sm"
+                onClick={openAssignTaskDialog}
+              >
+                <CalendarPlus size={14} aria-hidden="true" />
+                <span>Assign Task</span>
+              </button>
+            </div>
           ) : (
             <div className="ls-view-stack">
               <div className="ls-sheet-head">
@@ -457,21 +480,41 @@ export function LeaderActivitiesView({
                   <p className="ls-muted-sm ls-mono">
                     {formatAddisDate(selectedActivity.date)}
                     {selectedActivity.time ? ` · ${selectedActivity.time}` : ''} ·{' '}
-                    {ACTIVITY_CATEGORY_LABELS[selectedActivity.category]}
+                    {ACTIVITY_CATEGORY_LABELS[selectedActivity.category]} ·{' '}
+                    {selectedActivity.familyId
+                      ? familyNameById.get(selectedActivity.familyId) ?? 'Family'
+                      : 'All members'}
                   </p>
                 </div>
 
-                {activeSemester && rosterMembers.length > 0 ? (
+                <div className="ls-inline-actions">
+                  {activeSemester && rosterMembers.length > 0 ? (
+                    <button
+                      type="button"
+                      className="ls-btn ls-btn-ghost ls-btn-sm"
+                      onClick={() => setBulkConfirmOpen(true)}
+                    >
+                      <CheckCheck size={14} aria-hidden="true" />
+                      <span>Mark all</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
-                    className="ls-btn ls-btn-ghost ls-btn-sm"
-                    onClick={() => setBulkConfirmOpen(true)}
+                    className="ls-btn ls-btn-ghost ls-btn-sm ls-text-danger"
+                    onClick={() => {
+                      setError('')
+                      setDeleteTarget(selectedActivity)
+                    }}
                   >
-                    <CheckCheck size={14} aria-hidden="true" />
-                    <span>Mark all</span>
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Remove</span>
                   </button>
-                ) : null}
+                </div>
               </div>
+
+              {selectedActivity.description ? (
+                <p className="ls-task-note-box">{selectedActivity.description}</p>
+              ) : null}
 
               <ul className="ls-roster-list">
                 {rosterMembers.slice(0, 50).map((member) => {
@@ -769,15 +812,16 @@ export function LeaderActivitiesView({
 
       <AccessibleDialog
         open={activityModalOpen}
-        title="New activity"
+        title="Assign task"
         onClose={() => setActivityModalOpen(false)}
       >
         <form className="ls-form" onSubmit={handleCreateActivitySubmit}>
           <div className="ls-field">
-            <label htmlFor="act-name">Name</label>
+            <label htmlFor="act-name">Task title</label>
             <input
               id="act-name"
               type="text"
+              placeholder="e.g. Friday Prayer & Weekly Plan"
               value={actName}
               onChange={(e) => setActName(e.target.value)}
               required
@@ -789,7 +833,13 @@ export function LeaderActivitiesView({
               <select
                 id="act-cat"
                 value={actCategory}
-                onChange={(e) => setActCategory(e.target.value as ActivityCategory)}
+                onChange={(e) => {
+                  const nextCat = e.target.value as ActivityCategory
+                  setActCategory(nextCat)
+                  if (nextCat === 'family-meeting' && !actFamilyId) {
+                    setActFamilyId(activeFamilies[0]?.id ?? '')
+                  }
+                }}
               >
                 {(Object.keys(ACTIVITY_CATEGORY_LABELS) as ActivityCategory[]).map((cat) => (
                   <option key={cat} value={cat}>
@@ -811,24 +861,26 @@ export function LeaderActivitiesView({
             </div>
           </div>
 
-          {actCategory === 'family-meeting' ? (
-            <div className="ls-field">
-              <label htmlFor="act-family">Family</label>
-              <select
-                id="act-family"
-                value={actFamilyId}
-                onChange={(e) => setActFamilyId(e.target.value)}
-                required
-              >
-                <option value="">Select…</option>
-                {activeFamilies.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : null}
+          <div className="ls-field">
+            <label htmlFor="act-family">Assign to</label>
+            <select
+              id="act-family"
+              value={actFamilyId}
+              onChange={(e) => setActFamilyId(e.target.value)}
+              required={actCategory === 'family-meeting'}
+            >
+              {actCategory !== 'family-meeting' ? (
+                <option value="">All members (everyone)</option>
+              ) : (
+                <option value="">Select family…</option>
+              )}
+              {activeFamilies.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </div>
 
           <div className="ls-two-col-tight">
             <div className="ls-field">
@@ -852,16 +904,72 @@ export function LeaderActivitiesView({
             </div>
           </div>
 
+          <div className="ls-field">
+            <label htmlFor="act-desc">Details &amp; weekly plan</label>
+            <textarea
+              id="act-desc"
+              rows={3}
+              maxLength={1000}
+              placeholder="What's happening, venue, or what members should prepare..."
+              value={actDescription}
+              onChange={(e) => setActDescription(e.target.value)}
+            />
+          </div>
+
           {error ? <p className="ls-error-line">{error}</p> : null}
           <div className="ls-actions-end">
             <button type="button" className="ls-btn ls-btn-ghost" onClick={() => setActivityModalOpen(false)}>
               Cancel
             </button>
             <button type="submit" className="ls-btn ls-btn-primary" disabled={busy}>
-              Create
+              {busy ? 'Assigning…' : 'Assign Task'}
             </button>
           </div>
         </form>
+      </AccessibleDialog>
+
+      <AccessibleDialog
+        open={deleteTarget !== null}
+        title="Remove task"
+        onClose={() => setDeleteTarget(null)}
+      >
+        <p className="ls-row-title">{deleteTarget?.name}</p>
+        {deleteTarget ? (
+          <p className="ls-muted-sm ls-mono ls-mt-sm">
+            {formatAddisDate(deleteTarget.date)}
+            {deleteTarget.time ? ` · ${deleteTarget.time}` : ''}
+          </p>
+        ) : null}
+        {error ? <p className="ls-error-line ls-mt-sm">{error}</p> : null}
+        <div className="ls-actions-end ls-mt-md">
+          <button
+            type="button"
+            className="ls-btn ls-btn-ghost"
+            onClick={() => setDeleteTarget(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="ls-btn ls-btn-danger"
+            disabled={busy}
+            onClick={async () => {
+              if (!deleteTarget) return
+              setError('')
+              setBusy(true)
+              try {
+                await onDeleteActivity(deleteTarget)
+                setDeleteTarget(null)
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed.')
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'Removing…' : 'Remove'}
+          </button>
+        </div>
       </AccessibleDialog>
 
       <AccessibleDialog

@@ -52,6 +52,7 @@ export type CompetitionPolicy = {
 export type ActivityRecord = {
   id: string
   name: string
+  description?: string
   category: ActivityCategory
   date: string
   time: string
@@ -177,6 +178,29 @@ export function computeMemberPointsBalance(params: {
     )
     .reduce((sum, tx) => sum + tx.amount, 0)
   return Math.round(base + delta)
+}
+
+export function computeFamilyAveragePoints(params: {
+  familyId: string
+  members: Array<{ id: string; status: 'active' | 'inactive'; familyId: string | null }>
+  transactions: LedgerPointTransaction[]
+  activeSemesterId?: string | null
+  startingPoints?: number
+}): number {
+  const activeCount = params.members.filter(
+    (m) => m.status === 'active' && m.familyId === params.familyId,
+  ).length
+  if (activeCount === 0) return 0
+  const base = params.startingPoints ?? DEFAULT_MEMBER_STARTING_POINTS
+  const totalBase = activeCount * base
+  const txDelta = params.transactions
+    .filter(
+      (tx) =>
+        tx.familyIdAtTime === params.familyId &&
+        (!params.activeSemesterId || tx.semesterId === params.activeSemesterId),
+    )
+    .reduce((sum, tx) => sum + tx.amount, 0)
+  return Math.round((totalBase + txDelta) / activeCount)
 }
 
 export function isPolicyConfigured(policy: CompetitionPolicy | null | undefined): policy is CompetitionPolicy & {
@@ -333,6 +357,7 @@ export function createReversalTransaction(params: {
 
 export function validateActivityInput(input: {
   name: string
+  description?: string
   category: ActivityCategory
   date: string
   time?: string
@@ -340,10 +365,13 @@ export function validateActivityInput(input: {
   activeFamilyIds?: Set<string>
 }): string | null {
   if (!input.name.trim()) {
-    return 'Enter an activity name.'
+    return 'Enter a task or activity name.'
   }
   if (input.name.trim().length > 160) {
-    return 'Activity name must be 160 characters or fewer.'
+    return 'Task name must be 160 characters or fewer.'
+  }
+  if (input.description && input.description.trim().length > 1000) {
+    return 'Task details must be 1000 characters or fewer.'
   }
   if (!isValidCalendarDate(input.date)) {
     return 'Enter a valid calendar date (YYYY-MM-DD).'
@@ -351,13 +379,11 @@ export function validateActivityInput(input: {
   if (input.time && !isValidTimeOfDay(input.time)) {
     return 'Enter a valid 24-hour time (HH:MM).'
   }
-  if (input.category === 'family-meeting') {
-    if (!input.familyId) {
-      return 'Select the family for this family meeting.'
-    }
-    if (input.activeFamilyIds && !input.activeFamilyIds.has(input.familyId)) {
-      return 'Family meetings can only be created for active families.'
-    }
+  if (input.category === 'family-meeting' && !input.familyId) {
+    return 'Select the family for this family meeting.'
+  }
+  if (input.familyId && input.activeFamilyIds && !input.activeFamilyIds.has(input.familyId)) {
+    return 'Tasks can only be assigned to active families.'
   }
   return null
 }

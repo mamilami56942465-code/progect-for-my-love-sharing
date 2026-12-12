@@ -139,7 +139,24 @@ function normalizeMemberPortal(data: DocumentData): MemberCodePortalDoc {
     familyPoints: typeof data.familyPoints === 'number' ? data.familyPoints : 0,
     evaluationLabel: typeof data.evaluationLabel === 'string' ? data.evaluationLabel : 'Pending',
     attendanceRate: typeof data.attendanceRate === 'number' ? data.attendanceRate : 0,
-    activities: Array.isArray(data.activities) ? data.activities : [],
+    activities: Array.isArray(data.activities)
+      ? data.activities.map((item) => {
+          const rec = (item ?? {}) as Record<string, unknown>
+          return {
+            activityId: String(rec.activityId ?? ''),
+            name: String(rec.name ?? ''),
+            description: typeof rec.description === 'string' ? rec.description : '',
+            category: (rec.category as ActivityCategory) ?? 'department-program',
+            date: String(rec.date ?? ''),
+            time: typeof rec.time === 'string' ? rec.time : '',
+            participationRequirement:
+              rec.participationRequirement === 'optional' ? 'optional' : 'expected',
+            scopeLabel: typeof rec.scopeLabel === 'string' ? rec.scopeLabel : 'All members',
+            status: (rec.status as ExtendedParticipationStatus) ?? 'not-recorded',
+            points: typeof rec.points === 'number' ? rec.points : 0,
+          }
+        })
+      : [],
     updatedAt: toIso(data.updatedAt),
   }
 }
@@ -222,6 +239,7 @@ function normalizeActivity(data: DocumentData): ActivityRecord {
   return {
     id: String(data.id ?? ''),
     name: String(data.name ?? ''),
+    description: typeof data.description === 'string' ? data.description : '',
     category: (data.category as ActivityCategory) ?? 'department-program',
     date: String(data.date ?? ''),
     time: typeof data.time === 'string' ? data.time : '',
@@ -1646,6 +1664,7 @@ export async function createActivityRecord(
   workspace: LeaderWorkspaceData,
   input: {
     name: string
+    description?: string
     category: ActivityCategory
     date: string
     time: string
@@ -1657,28 +1676,62 @@ export async function createActivityRecord(
   const activeFamilyIds = new Set(
     workspace.families.filter((f) => f.status === 'active').map((f) => f.id),
   )
+  const effectiveFamilyId =
+    input.familyId && input.familyId.trim() ? input.familyId.trim() : null
+
   const validationError = validateActivityInput({
     name: input.name,
+    description: input.description,
     category: input.category,
     date: input.date,
     time: input.time,
-    familyId: input.category === 'family-meeting' ? input.familyId : null,
+    familyId: effectiveFamilyId,
     activeFamilyIds,
   })
   if (validationError) throw new Error(validationError)
 
   const id = makeId('act')
-  const effectiveFamilyId = input.category === 'family-meeting' ? input.familyId : null
+  let semesterId = input.semesterId.trim()
+  let shouldCreateSemester = false
+  if (!semesterId) {
+    const existingActive = workspace.semesters.find((s) => s.status === 'active')
+    if (existingActive) {
+      semesterId = existingActive.id
+    } else {
+      const hasDefaultId = workspace.semesters.some((s) => s.id === 'sem-love-share-2019')
+      semesterId = hasDefaultId ? makeId('sem') : 'sem-love-share-2019'
+      shouldCreateSemester = true
+    }
+  }
 
   try {
     const batch = writeBatch(db)
+    if (shouldCreateSemester) {
+      batch.set(doc(db, 'semesters', semesterId), {
+        id: semesterId,
+        name: 'Love Share 2019',
+        startDate: todayAddisIsoDate(),
+        endDate: null,
+        status: 'active',
+        policyId: null,
+        policyVersion: null,
+        policySnapshot: null,
+        startedAt: serverTimestamp(),
+        closedAt: null,
+        finalFamilySnapshots: null,
+        recognitionRecords: [],
+        createdBy: actor.uid,
+      })
+    }
+
     batch.set(doc(db, 'activities', id), {
       id,
       name: input.name.trim().slice(0, 160),
+      description: (input.description ?? '').trim().slice(0, 1000),
       category: input.category,
       date: input.date,
       time: input.time.trim().slice(0, 20),
-      semesterId: input.semesterId,
+      semesterId,
       familyId: effectiveFamilyId,
       participationRequirement: input.participationRequirement,
       createdAt: serverTimestamp(),
@@ -1690,13 +1743,45 @@ export async function createActivityRecord(
       'activity.created',
       'activities',
       id,
-      `Created activity "${input.name.trim()}" on ${input.date}.`,
+      `Assigned task "${input.name.trim()}" on ${input.date}.`,
     )
     batch.set(doc(db, 'auditLogs', log.id), log.data)
     await batch.commit()
     return id
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `activities/${id}`)
+  }
+}
+
+export async function deleteActivityRecord(
+  actor: ActorInfo,
+  activity: ActivityRecord,
+): Promise<void> {
+  try {
+    const partSnap = await getDocs(
+      query(collection(db, 'participationRecords'), where('activityId', '==', activity.id)),
+    )
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
+      (b) => b.delete(doc(db, 'activities', activity.id)),
+    ]
+
+    for (const partDoc of partSnap.docs) {
+      ops.push((b) => b.delete(doc(db, 'participationRecords', partDoc.id)))
+    }
+
+    const log = auditLogPayload(
+      actor,
+      'activity.deleted',
+      'activities',
+      activity.id,
+      `Removed task "${activity.name}" (${activity.date}).`,
+    )
+    ops.push((b) => b.set(doc(db, 'auditLogs', log.id), log.data))
+
+    await commitOperationsInChunks(ops)
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `activities/${activity.id}`)
   }
 }
 
@@ -2590,13 +2675,31 @@ export async function ensureOnlyLoveShare2019Directory(
       return null
     }
 
+    const familyAvgSentinelId = 'log_family_avg_sync_v1'
+    const familyAvgSnap = await getDoc(doc(db, 'auditLogs', familyAvgSentinelId))
+
     const needsCodeOrPortalSync =
+      !familyAvgSnap.exists() ||
       portalsSnap.size < membersSnap.size ||
       membersSnap.docs.some((d) => !isValidMemberCode(d.data().memberCode)) ||
       portalsSnap.docs.some((d) => d.data().individualPoints === 0 && d.data().familyPoints === 0)
 
     if (needsCodeOrPortalSync) {
       await syncMemberPortalsFromFirestore(actor)
+      if (!familyAvgSnap.exists()) {
+        const logBatch = writeBatch(db)
+        logBatch.set(doc(db, 'auditLogs', familyAvgSentinelId), {
+          id: familyAvgSentinelId,
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          action: 'points.family_average_sync',
+          targetCollection: 'memberPortals',
+          targetId: 'all',
+          summary: 'Updated member portals to display family average points.',
+          createdAt: serverTimestamp(),
+        })
+        await logBatch.commit()
+      }
     }
 
     return null
