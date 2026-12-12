@@ -19,6 +19,7 @@ import {
   recordManualPointTransaction,
   recordMemberParticipation,
   renameFamilyRecord,
+  resetAllMembersToStartingPoints,
   reversePointTransactionRecord,
   saveCompetitionPolicyRecord,
   startSemesterRecord,
@@ -102,8 +103,7 @@ function AuthenticatedWorkspace() {
     authError,
     canInitializeFirstLeader,
     signInWithGoogle,
-    signInWithEmailPassword,
-    sendResetEmail,
+    signInWithGoogleRedirect,
     initializeAsFirstLeader,
     claimInvitationCode,
     signOut,
@@ -278,8 +278,7 @@ function AuthenticatedWorkspace() {
         codeBusy={codeBusy}
         onMemberCodeSubmit={handleMemberCodeSubmit}
         onGoogleSignIn={signInWithGoogle}
-        onEmailSignIn={signInWithEmailPassword}
-        onResetPassword={sendResetEmail}
+        onGoogleRedirectSignIn={signInWithGoogleRedirect}
       />
     )
   }
@@ -512,6 +511,13 @@ function AuthenticatedWorkspace() {
                   () => reversePointTransactionRecord(actor, tx, reason),
                   'Reversed.',
                   true,
+                )
+              }}
+              onResetAllPointsTo50={async () => {
+                await runAction(
+                  () => resetAllMembersToStartingPoints(actor, 50),
+                  'All members set to 50 pts.',
+                  false,
                 )
               }}
             />

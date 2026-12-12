@@ -157,42 +157,7 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
         revisions: [],
       },
     ],
-    pointTransactions: [
-      {
-        id: 'tx-1',
-        semesterId: 'sem-love-share-2019',
-        policyVersion: null,
-        activityId: 'act-weekly-1',
-        participationId: 'part-1',
-        category: 'department-program',
-        memberId: g1.members[1].id,
-        familyIdAtTime: g1.id,
-        amount: 12,
-        source: 'service-contribution',
-        reversesTransactionId: null,
-        reason: 'Hospitality coordination',
-        recordedAt: now,
-        recordedBy: 'preview-leader',
-        recordedByName: 'Admin',
-      },
-      {
-        id: 'tx-2',
-        semesterId: 'sem-love-share-2019',
-        policyVersion: null,
-        activityId: null,
-        participationId: null,
-        category: 'team-contribution',
-        memberId: g1.members[2].id,
-        familyIdAtTime: g1.id,
-        amount: 34,
-        source: 'team-contribution',
-        reversesTransactionId: null,
-        reason: 'Group 1 service outreach',
-        recordedAt: now,
-        recordedBy: 'preview-leader',
-        recordedByName: 'Admin',
-      },
-    ],
+    pointTransactions: [],
     users: [
       {
         uid: 'preview-leader',
@@ -557,6 +522,13 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
               ],
             }))
             setFeedback('Reversed.')
+          }}
+          onResetAllPointsTo50={async () => {
+            setWorkspace((prev) => ({
+              ...prev,
+              pointTransactions: [],
+            }))
+            setFeedback('All members set to 50 pts.')
           }}
         />
       ) : null}

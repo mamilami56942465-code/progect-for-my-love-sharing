@@ -61,6 +61,30 @@ export function LeaderMembersView({
     return map
   }, [workspace.members])
 
+  const activeSemesterId =
+    workspace.semesters.find((s) => s.status === 'active')?.id ??
+    workspace.semesters[0]?.id ??
+    null
+  const startingPoints =
+    workspace.competitionPolicies.find((p) => isPolicyConfigured(p))?.startingPoints ??
+    DEFAULT_MEMBER_STARTING_POINTS
+
+  const memberPointsById = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const m of workspace.members) {
+      map.set(
+        m.id,
+        computeMemberPointsBalance({
+          memberId: m.id,
+          transactions: workspace.pointTransactions,
+          activeSemesterId,
+          startingPoints,
+        }),
+      )
+    }
+    return map
+  }, [workspace.members, workspace.pointTransactions, activeSemesterId, startingPoints])
+
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase()
     return workspace.members
@@ -318,9 +342,10 @@ export function LeaderMembersView({
               <table className="ls-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '78px' }}>ID</th>
+                    <th className="ls-col-id">ID</th>
                     <th>Name</th>
                     <th>Family</th>
+                    <th className="ls-col-pts">Points</th>
                     <th>Phone</th>
                     <th className="ls-col-actions">Action</th>
                   </tr>
@@ -332,6 +357,7 @@ export function LeaderMembersView({
                       ? familyNameById.get(member.familyId) ?? 'Assigned'
                       : 'Unassigned'
                     const phone = workspace.memberPrivateMap[member.id]
+                    const pts = memberPointsById.get(member.id) ?? startingPoints
 
                     return (
                       <tr key={member.id}>
@@ -348,6 +374,9 @@ export function LeaderMembersView({
                         <td className="ls-muted-sm">
                           {famName}
                           {member.status === 'inactive' ? ' · Inactive' : ''}
+                        </td>
+                        <td className="ls-mono ls-score-accent">
+                          <strong>{pts} pts</strong>
                         </td>
                         <td className="ls-mono">
                           {phone ? (
@@ -382,6 +411,7 @@ export function LeaderMembersView({
                   ? familyNameById.get(member.familyId) ?? 'Assigned'
                   : 'Unassigned'
                 const phone = workspace.memberPrivateMap[member.id]
+                const pts = memberPointsById.get(member.id) ?? startingPoints
 
                 return (
                   <li key={member.id} className="ls-member-card">
@@ -394,13 +424,18 @@ export function LeaderMembersView({
                         <span className="ls-code-tag ls-mono">{code}</span>
                         <span className="ls-row-title">{member.fullName}</span>
                       </button>
-                      <button
-                        type="button"
-                        className="ls-text-btn"
-                        onClick={() => openEditDialog(member)}
-                      >
-                        Edit
-                      </button>
+                      <div className="ls-inline-actions">
+                        <span className="ls-mono ls-score-accent ls-pts-tag">
+                          {pts} pts
+                        </span>
+                        <button
+                          type="button"
+                          className="ls-text-btn"
+                          onClick={() => openEditDialog(member)}
+                        >
+                          Edit
+                        </button>
+                      </div>
                     </div>
                     <div className="ls-member-card-meta">
                       <span className="ls-muted-sm">{famName}</span>

@@ -8,10 +8,10 @@ import {
   type ReactNode,
 } from 'react'
 import {
+  getRedirectResult,
   onAuthStateChanged,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth'
@@ -41,8 +41,7 @@ type AuthContextValue = {
   canInitializeFirstLeader: boolean
   clearAuthError: () => void
   signInWithGoogle: () => Promise<void>
-  signInWithEmailPassword: (email: string, password: string) => Promise<void>
-  sendResetEmail: (email: string) => Promise<void>
+  signInWithGoogleRedirect: () => Promise<void>
   initializeAsFirstLeader: () => Promise<void>
   claimInvitationCode: (rawCode: string) => Promise<void>
   signOut: () => Promise<void>
@@ -67,6 +66,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let unsubProfile: (() => void) | null = null
+
+    void getRedirectResult(auth).catch((err) => {
+      setAuthError(extractUserFacingError(err))
+    })
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (unsubProfile) {
@@ -98,12 +101,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const isBootstrapOwner = emailLower === BOOTSTRAPPED_LEADER_EMAIL.toLowerCase()
 
       try {
-        const [userSnap, bootstrapSnap] = await Promise.all([
+        const [userSnap, bootstrapSnap, adminSnap] = await Promise.all([
           getDoc(doc(db, 'users', user.uid)),
           getDoc(doc(db, 'system', 'bootstrap')),
+          isBootstrapOwner ? getDoc(doc(db, 'admins', user.uid)) : Promise.resolve(null),
         ])
 
         const bootstrapExists = bootstrapSnap.exists()
+        const adminExists = Boolean(adminSnap?.exists())
         setCanInitializeFirstLeader(!bootstrapExists)
 
         const userRef = doc(db, 'users', user.uid)
@@ -118,12 +123,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 initializedAt: serverTimestamp(),
               })
             }
-            batch.set(doc(db, 'admins', user.uid), {
-              uid: user.uid,
-              email: emailLower,
-              grantedAt: serverTimestamp(),
-              grantedBy: user.uid,
-            })
+            if (!adminExists) {
+              batch.set(doc(db, 'admins', user.uid), {
+                uid: user.uid,
+                email: emailLower,
+                grantedAt: serverTimestamp(),
+                grantedBy: user.uid,
+              })
+            }
             batch.set(userRef, {
               uid: user.uid,
               email: emailLower,
@@ -157,7 +164,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
         } else if (
           isBootstrapOwner &&
-          (userSnap.data().status !== 'active' || !userSnap.data().isLeader)
+          (userSnap.data().status !== 'active' || !userSnap.data().isLeader || !adminExists)
         ) {
           // Self-heal primary owner account if it was previously created in pending state
           const batch = writeBatch(db)
@@ -168,17 +175,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               initializedAt: serverTimestamp(),
             })
           }
-          batch.set(doc(db, 'admins', user.uid), {
-            uid: user.uid,
-            email: emailLower,
-            grantedAt: serverTimestamp(),
-            grantedBy: user.uid,
-          })
-          batch.update(userRef, {
-            status: 'active',
-            isLeader: true,
-            updatedAt: serverTimestamp(),
-          })
+          if (!adminExists) {
+            batch.set(doc(db, 'admins', user.uid), {
+              uid: user.uid,
+              email: emailLower,
+              grantedAt: serverTimestamp(),
+              grantedBy: user.uid,
+            })
+          }
+          if (userSnap.data().status !== 'active' || !userSnap.data().isLeader) {
+            batch.update(userRef, {
+              status: 'active',
+              isLeader: true,
+              updatedAt: serverTimestamp(),
+            })
+          }
           await batch.commit()
           setCanInitializeFirstLeader(false)
         }
@@ -190,7 +201,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         doc(db, 'users', user.uid),
         (snap) => {
           if (!snap.exists()) {
-            setProfile(null)
+            if (isBootstrapOwner) {
+              const nowIso = new Date().toISOString()
+              setProfile({
+                uid: user.uid,
+                email: emailLower,
+                displayName,
+                status: 'active',
+                isLeader: true,
+                memberId: null,
+                memberFamilyId: null,
+                parentFamilyIds: [],
+                claimedInvitationId: null,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              })
+            } else {
+              setProfile(null)
+            }
           } else {
             const data = snap.data()
             setProfile({
@@ -225,36 +253,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
+  const signInWithGoogleRedirect = useCallback(async () => {
+    setAuthError('')
+    try {
+      await signInWithRedirect(auth, GOOGLE_PROVIDER)
+    } catch (err) {
+      setAuthError(extractUserFacingError(err))
+    }
+  }, [])
+
   const signInWithGoogle = useCallback(async () => {
     setAuthError('')
     try {
       await signInWithPopup(auth, GOOGLE_PROVIDER)
     } catch (err) {
+      const code =
+        typeof (err as { code?: unknown })?.code === 'string'
+          ? (err as { code: string }).code
+          : ''
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/web-storage-unsupported'
+      ) {
+        try {
+          await signInWithRedirect(auth, GOOGLE_PROVIDER)
+          return
+        } catch (redirectErr) {
+          setAuthError(extractUserFacingError(redirectErr))
+          return
+        }
+      }
       setAuthError(extractUserFacingError(err))
-    }
-  }, [])
-
-  const signInWithEmailPassword = useCallback(async (email: string, password: string) => {
-    setAuthError('')
-    try {
-      await signInWithEmailAndPassword(auth, email.trim(), password)
-    } catch (err) {
-      setAuthError(extractUserFacingError(err))
-    }
-  }, [])
-
-  const sendResetEmail = useCallback(async (email: string) => {
-    setAuthError('')
-    const trimmed = email.trim()
-    if (!trimmed) {
-      setAuthError('Enter your email address to request a password reset link.')
-      return
-    }
-    try {
-      await sendPasswordResetEmail(auth, trimmed)
-    } catch (err) {
-      setAuthError(extractUserFacingError(err))
-      throw err
     }
   }, [])
 
@@ -417,8 +447,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       canInitializeFirstLeader,
       clearAuthError,
       signInWithGoogle,
-      signInWithEmailPassword,
-      sendResetEmail,
+      signInWithGoogleRedirect,
       initializeAsFirstLeader,
       claimInvitationCode,
       signOut,
@@ -431,8 +460,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       canInitializeFirstLeader,
       clearAuthError,
       signInWithGoogle,
-      signInWithEmailPassword,
-      sendResetEmail,
+      signInWithGoogleRedirect,
       initializeAsFirstLeader,
       claimInvitationCode,
       signOut,

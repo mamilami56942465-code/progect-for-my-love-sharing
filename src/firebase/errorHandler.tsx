@@ -60,6 +60,30 @@ export function handleFirestoreError(
 
 export function extractUserFacingError(error: unknown): string {
   if (!(error instanceof Error)) return 'An unexpected error occurred. Please try again.'
+
+  const code =
+    'code' in error && typeof (error as { code?: unknown }).code === 'string'
+      ? String((error as { code?: unknown }).code)
+      : ''
+  const raw = `${code} ${error.message}`.toLowerCase()
+
+  if (raw.includes('auth/unauthorized-domain')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain'
+    return `Domain "${host}" is not authorized in Firebase Auth yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`
+  }
+  if (raw.includes('auth/popup-closed-by-user') || raw.includes('auth/cancelled-popup-request')) {
+    return 'Google sign-in window closed before finishing. Try again or use full-page sign-in below.'
+  }
+  if (raw.includes('auth/popup-blocked')) {
+    return 'Popup was blocked by your browser. Tap full-page sign-in below.'
+  }
+  if (raw.includes('auth/network-request-failed')) {
+    return 'Network error while signing in. Check your connection and try again.'
+  }
+  if (raw.includes('auth/operation-not-allowed')) {
+    return 'Use Continue with Google to sign in to Admin.'
+  }
+
   try {
     const parsed = JSON.parse(error.message) as Partial<FirestoreErrorInfo>
     if (typeof parsed.error === 'string') {

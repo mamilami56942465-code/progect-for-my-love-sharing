@@ -1882,6 +1882,149 @@ export async function reversePointTransactionRecord(
   }
 }
 
+export const BASELINE_50_SENTINEL_LOG_ID = 'log_baseline_50_v1'
+
+/**
+ * Ensures every single member has an exact starting balance of targetPoints (50 pts)
+ * by setting policy startingPoints = 50, neutralizing any prior non-zero point ledger
+ * deltas via append-only adjustment entries, and syncing all memberPortals/{code} docs.
+ */
+export async function resetAllMembersToStartingPoints(
+  actor: ActorInfo,
+  targetPoints: number = DEFAULT_MEMBER_STARTING_POINTS,
+  sentinelLogId?: string,
+): Promise<{ adjustedMembers: number; portalsSynced: number }> {
+  try {
+    const [membersSnap, policiesSnap, semestersSnap, pointTxSnap] = await Promise.all([
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'competitionPolicies')),
+      getDocs(collection(db, 'semesters')),
+      getDocs(collection(db, 'pointTransactions')),
+    ])
+
+    const semesters = semestersSnap.docs
+      .map((d) => normalizeSemester(d.data()))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    const activeSemester = semesters.find((s) => s.status === 'active') ?? semesters[0] ?? null
+    const activeSemesterId = activeSemester?.id ?? null
+
+    const members = membersSnap.docs.map((d) => normalizeMember(d.data()))
+    const transactions = pointTxSnap.docs.map((d) => normalizePointTx(d.data()))
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+
+    // 1. Ensure any existing competition policy uses targetPoints (50) as startingPoints
+    for (const polDoc of policiesSnap.docs) {
+      const data = polDoc.data()
+      if (data.startingPoints !== targetPoints) {
+        ops.push((b) =>
+          b.update(doc(db, 'competitionPolicies', polDoc.id), {
+            startingPoints: targetPoints,
+            updatedAt: serverTimestamp(),
+          }),
+        )
+      }
+    }
+
+    // 2. Neutralize any existing net pointTransactions per member so balance === targetPoints (50)
+    let adjustedMembers = 0
+    if (activeSemesterId) {
+      for (const member of members) {
+        const netTx = transactions
+          .filter((tx) => tx.memberId === member.id && tx.semesterId === activeSemesterId)
+          .reduce((sum, tx) => sum + tx.amount, 0)
+        if (netTx === 0) continue
+
+        adjustedMembers += 1
+        let remaining = -netTx
+        while (remaining !== 0) {
+          const chunk = Math.max(-1000, Math.min(1000, remaining))
+          remaining -= chunk
+          const txId = makeId('tx')
+          ops.push((b) =>
+            b.set(doc(db, 'pointTransactions', txId), {
+              id: txId,
+              semesterId: activeSemesterId,
+              policyVersion: null,
+              activityId: null,
+              participationId: null,
+              category: 'baseline-reset',
+              memberId: member.id,
+              familyIdAtTime: member.familyId,
+              amount: chunk,
+              source: 'leader-adjustment',
+              reversesTransactionId: null,
+              reason: `Set starting balance to ${targetPoints} pts`,
+              recordedAt: serverTimestamp(),
+              recordedBy: actor.uid,
+              recordedByName: actor.displayName,
+            }),
+          )
+        }
+      }
+
+      // 3. Also neutralize any family-only (memberId === null) transactions in the active semester
+      const familyOnlySums = new Map<string, number>()
+      for (const tx of transactions) {
+        if (tx.memberId === null && tx.familyIdAtTime && tx.semesterId === activeSemesterId) {
+          familyOnlySums.set(
+            tx.familyIdAtTime,
+            (familyOnlySums.get(tx.familyIdAtTime) ?? 0) + tx.amount,
+          )
+        }
+      }
+      for (const [familyId, netFamTx] of familyOnlySums.entries()) {
+        if (netFamTx === 0) continue
+        let remaining = -netFamTx
+        while (remaining !== 0) {
+          const chunk = Math.max(-1000, Math.min(1000, remaining))
+          remaining -= chunk
+          const txId = makeId('tx')
+          ops.push((b) =>
+            b.set(doc(db, 'pointTransactions', txId), {
+              id: txId,
+              semesterId: activeSemesterId,
+              policyVersion: null,
+              activityId: null,
+              participationId: null,
+              category: 'baseline-reset',
+              memberId: null,
+              familyIdAtTime: familyId,
+              amount: chunk,
+              source: 'leader-adjustment',
+              reversesTransactionId: null,
+              reason: `Reset family points baseline to ${targetPoints} pts per member`,
+              recordedAt: serverTimestamp(),
+              recordedBy: actor.uid,
+              recordedByName: actor.displayName,
+            }),
+          )
+        }
+      }
+    }
+
+    const logId = sentinelLogId ?? makeId('log')
+    ops.push((b) =>
+      b.set(doc(db, 'auditLogs', logId), {
+        id: logId,
+        actorUid: actor.uid,
+        actorEmail: actor.email,
+        action: 'points.baseline_50_applied',
+        targetCollection: 'pointTransactions',
+        targetId: 'all-members-50',
+        summary: `Set all ${members.length} members to ${targetPoints} points each (${adjustedMembers} adjusted).`,
+        createdAt: serverTimestamp(),
+      }),
+    )
+
+    await commitOperationsInChunks(ops)
+    const synced = await syncMemberPortalsFromFirestore(actor)
+    return { adjustedMembers, portalsSynced: synced.portalsSynced }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'pointTransactions')
+  }
+}
+
 // =============================================================================
 // LEADER ACCOUNT PROVISIONING & INVITATIONS
 // =============================================================================
@@ -2425,7 +2568,26 @@ export async function ensureOnlyLoveShare2019Directory(
     })
 
     if (hasSynthetic || isEmpty || missingDirectoryUpdates) {
-      return await purgeSyntheticSeedAndSyncLoveShare2019(actor)
+      const result = await purgeSyntheticSeedAndSyncLoveShare2019(actor)
+      const baselineSnap = await getDoc(doc(db, 'auditLogs', BASELINE_50_SENTINEL_LOG_ID))
+      if (!baselineSnap.exists()) {
+        await resetAllMembersToStartingPoints(
+          actor,
+          DEFAULT_MEMBER_STARTING_POINTS,
+          BASELINE_50_SENTINEL_LOG_ID,
+        )
+      }
+      return result
+    }
+
+    const baselineSnap = await getDoc(doc(db, 'auditLogs', BASELINE_50_SENTINEL_LOG_ID))
+    if (!baselineSnap.exists()) {
+      await resetAllMembersToStartingPoints(
+        actor,
+        DEFAULT_MEMBER_STARTING_POINTS,
+        BASELINE_50_SENTINEL_LOG_ID,
+      )
+      return null
     }
 
     const needsCodeOrPortalSync =

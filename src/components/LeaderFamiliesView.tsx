@@ -1,7 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { Archive, Edit3, Phone, Plus, Upload, UserPlus } from 'lucide-react'
 import type { FamilyDoc, LeaderWorkspaceData, ParentAssignmentDoc } from '../firebase/types'
-import { canArchiveFamily } from '../data/competitionPolicy'
+import {
+  canArchiveFamily,
+  computeMemberPointsBalance,
+  DEFAULT_MEMBER_STARTING_POINTS,
+  isPolicyConfigured,
+} from '../data/competitionPolicy'
 import { LOVE_SHARE_2019_GROUPS } from '../data/loveShare2019Directory'
 import { resolveMemberCode } from '../data/memberCodeModel'
 import { AccessibleDialog } from './AccessibleDialog'
@@ -87,6 +92,27 @@ export function LeaderFamiliesView({
         (p) => p.familyId === selectedFamily.id && p.status === 'current',
       )
     : []
+
+  const activeSemesterId =
+    workspace.semesters.find((s) => s.status === 'active')?.id ??
+    workspace.semesters[0]?.id ??
+    null
+  const startingPoints =
+    workspace.competitionPolicies.find((p) => isPolicyConfigured(p))?.startingPoints ??
+    DEFAULT_MEMBER_STARTING_POINTS
+
+  const selectedFamilyPoints = useMemo(() => {
+    if (!selectedFamily) return 0
+    const base = selectedFamilyMembers.length * startingPoints
+    const delta = workspace.pointTransactions
+      .filter(
+        (tx) =>
+          tx.familyIdAtTime === selectedFamily.id &&
+          (!activeSemesterId || tx.semesterId === activeSemesterId),
+      )
+      .reduce((sum, tx) => sum + tx.amount, 0)
+    return Math.round(base + delta)
+  }, [selectedFamily, selectedFamilyMembers.length, startingPoints, workspace.pointTransactions, activeSemesterId])
 
   const archiveCheck = selectedFamily
     ? canArchiveFamily({
@@ -266,7 +292,7 @@ export function LeaderFamiliesView({
                 <div>
                   <h2 className="ls-sheet-title">{selectedFamily.name}</h2>
                   <p className="ls-muted-sm ls-mono">
-                    {selectedFamilyMembers.length} members · {selectedFamilyParents.length} parents
+                    {selectedFamilyMembers.length} members · {selectedFamilyParents.length} parents · {selectedFamilyPoints} pts
                   </p>
                 </div>
 
@@ -397,6 +423,12 @@ export function LeaderFamiliesView({
                     {selectedFamilyMembers.map((member) => {
                       const phone = workspace.memberPrivateMap[member.id]
                       const code = resolveMemberCode(member.id, member.memberCode) ?? '---'
+                      const pts = computeMemberPointsBalance({
+                        memberId: member.id,
+                        transactions: workspace.pointTransactions,
+                        activeSemesterId,
+                        startingPoints,
+                      })
                       return (
                         <li key={member.id} className="ls-list-row">
                           <div>
@@ -413,15 +445,20 @@ export function LeaderFamiliesView({
                               </a>
                             ) : null}
                           </div>
-                          {selectedFamily.status === 'active' ? (
-                            <button
-                              type="button"
-                              className="ls-text-btn"
-                              onClick={() => onAssignMember(member.id, null)}
-                            >
-                              Remove
-                            </button>
-                          ) : null}
+                          <div className="ls-inline-actions">
+                            <span className="ls-mono ls-score-accent ls-pts-tag">
+                              {pts} pts
+                            </span>
+                            {selectedFamily.status === 'active' ? (
+                              <button
+                                type="button"
+                                className="ls-text-btn"
+                                onClick={() => onAssignMember(member.id, null)}
+                              >
+                                Remove
+                              </button>
+                            ) : null}
+                          </div>
                         </li>
                       )
                     })}

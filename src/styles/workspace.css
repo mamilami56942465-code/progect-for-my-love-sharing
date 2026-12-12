@@ -704,6 +704,19 @@ a:focus-visible {
   color: var(--points-warm);
 }
 
+.ls-pts-tag {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ls-col-id {
+  width: 74px;
+}
+
+.ls-col-pts {
+  width: 90px;
+}
+
 .ls-score-unit {
   font-size: 12px;
   font-weight: 500;

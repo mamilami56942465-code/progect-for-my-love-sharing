@@ -58,6 +58,7 @@ type LeaderActivitiesViewProps = {
     reason: string
   }) => Promise<void>
   onReverseTx: (tx: LedgerPointTransaction, reason: string) => Promise<void>
+  onResetAllPointsTo50?: () => Promise<void>
 }
 
 export function LeaderActivitiesView({
@@ -69,6 +70,7 @@ export function LeaderActivitiesView({
   onRecordParticipation,
   onRecordPointTx,
   onReverseTx,
+  onResetAllPointsTo50,
 }: LeaderActivitiesViewProps) {
   const activeSemester = workspace.semesters.find((s) => s.status === 'active') ?? null
   const displaySemester = activeSemester ?? workspace.semesters[0] ?? null
@@ -98,6 +100,7 @@ export function LeaderActivitiesView({
   const [txModalOpen, setTxModalOpen] = useState(false)
   const [reverseTarget, setReverseTarget] = useState<LedgerPointTransaction | null>(null)
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
+  const [reset50Open, setReset50Open] = useState(false)
 
   const [semName, setSemName] = useState('')
   const [semDate, setSemDate] = useState(todayAddisIsoDate())
@@ -524,21 +527,36 @@ export function LeaderActivitiesView({
         <div className="ls-sheet-head">
           <h3 className="ls-sheet-title">Points Ledger</h3>
           {activeSemester ? (
-            <button
-              type="button"
-              className="ls-btn ls-btn-primary ls-btn-sm"
-              onClick={() => {
-                setTxMemberId(activeMembers[0]?.id ?? '')
-                setTxAmount('5')
-                setTxSource('service-contribution')
-                setTxReason('')
-                setError('')
-                setTxModalOpen(true)
-              }}
-            >
-              <PlusCircle size={14} aria-hidden="true" />
-              <span>Add points</span>
-            </button>
+            <div className="ls-inline-actions">
+              {onResetAllPointsTo50 ? (
+                <button
+                  type="button"
+                  className="ls-btn ls-btn-ghost ls-btn-sm"
+                  onClick={() => {
+                    setError('')
+                    setReset50Open(true)
+                  }}
+                >
+                  <RotateCcw size={14} aria-hidden="true" />
+                  <span>Set all 50 pts</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ls-btn ls-btn-primary ls-btn-sm"
+                onClick={() => {
+                  setTxMemberId(activeMembers[0]?.id ?? '')
+                  setTxAmount('5')
+                  setTxSource('service-contribution')
+                  setTxReason('')
+                  setError('')
+                  setTxModalOpen(true)
+                }}
+              >
+                <PlusCircle size={14} aria-hidden="true" />
+                <span>Add points</span>
+              </button>
+            </div>
           ) : null}
         </div>
 
@@ -978,6 +996,43 @@ export function LeaderActivitiesView({
             </button>
           </div>
         </form>
+      </AccessibleDialog>
+      <AccessibleDialog
+        open={reset50Open}
+        title="Set all members to 50 pts"
+        onClose={() => setReset50Open(false)}
+      >
+        <p className="ls-row-title">{activeMembers.length} members → 50 pts each</p>
+        {error ? <p className="ls-error-line ls-mt-sm">{error}</p> : null}
+        <div className="ls-actions-end ls-mt-md">
+          <button
+            type="button"
+            className="ls-btn ls-btn-ghost"
+            onClick={() => setReset50Open(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="ls-btn ls-btn-primary"
+            disabled={busy}
+            onClick={async () => {
+              if (!onResetAllPointsTo50) return
+              setError('')
+              setBusy(true)
+              try {
+                await onResetAllPointsTo50()
+                setReset50Open(false)
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Failed.')
+              } finally {
+                setBusy(false)
+              }
+            }}
+          >
+            {busy ? 'Updating…' : 'Confirm'}
+          </button>
+        </div>
       </AccessibleDialog>
     </div>
   )

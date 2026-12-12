@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowRight, KeyRound, LogIn, Mail, ShieldCheck } from 'lucide-react'
+import { ArrowRight, KeyRound, LogIn, ShieldCheck } from 'lucide-react'
 import type { UserProfileDoc } from '../firebase/types'
 import { normalizeMemberCode } from '../data/memberCodeModel'
 import { PWAInstallButton } from './PWAInstallButton'
@@ -10,8 +10,15 @@ type AuthScreenProps = {
   codeBusy?: boolean
   onMemberCodeSubmit: (code: string) => Promise<void>
   onGoogleSignIn: () => Promise<void>
-  onEmailSignIn: (email: string, password: string) => Promise<void>
-  onResetPassword: (email: string) => Promise<void>
+  onGoogleRedirectSignIn?: () => Promise<void>
+}
+
+function isStandaloneMobile(): boolean {
+  if (typeof window === 'undefined') return false
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
+  )
 }
 
 export function AuthScreen({
@@ -20,15 +27,10 @@ export function AuthScreen({
   codeBusy = false,
   onMemberCodeSubmit,
   onGoogleSignIn,
-  onEmailSignIn,
-  onResetPassword,
+  onGoogleRedirectSignIn,
 }: AuthScreenProps) {
   const [entryMode, setEntryMode] = useState<'member' | 'admin'>('member')
   const [memberCode, setMemberCode] = useState('')
-  const [showEmailForm, setShowEmailForm] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [resetSent, setResetSent] = useState(false)
   const [localError, setLocalError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -59,31 +61,15 @@ export function AuthScreen({
     }
   }
 
-  const handleEmailSubmit = async (e: FormEvent) => {
-    e.preventDefault()
+  const handleGoogleRedirect = async () => {
+    if (!onGoogleRedirectSignIn) return
     setLocalError('')
     setSubmitting(true)
     try {
-      await onEmailSignIn(email, password)
+      await onGoogleRedirectSignIn()
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Sign-in failed.')
-    } finally {
       setSubmitting(false)
-    }
-  }
-
-  const handleReset = async () => {
-    setLocalError('')
-    setResetSent(false)
-    if (!email.trim()) {
-      setLocalError('Enter your email first.')
-      return
-    }
-    try {
-      await onResetPassword(email)
-      setResetSent(true)
-    } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Reset failed.')
     }
   }
 
@@ -174,49 +160,15 @@ export function AuthScreen({
               <span>{submitting ? 'Signing in…' : 'Continue with Google'}</span>
             </button>
 
-            <button
-              type="button"
-              className="ls-btn ls-btn-ghost ls-btn-full"
-              onClick={() => setShowEmailForm((v) => !v)}
-            >
-              <Mail size={16} aria-hidden="true" />
-              <span>{showEmailForm ? 'Hide email login' : 'Email & password'}</span>
-            </button>
-
-            {showEmailForm ? (
-              <form className="ls-form" onSubmit={handleEmailSubmit}>
-                <div className="ls-field">
-                  <label htmlFor="ls-email">Email</label>
-                  <input
-                    id="ls-email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="ls-field">
-                  <label htmlFor="ls-password">Password</label>
-                  <input
-                    id="ls-password"
-                    type="password"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="ls-inline-between">
-                  <button type="button" className="ls-text-btn" onClick={handleReset}>
-                    Reset password
-                  </button>
-                  <button type="submit" className="ls-btn ls-btn-primary ls-btn-sm" disabled={submitting}>
-                    Sign in
-                  </button>
-                </div>
-                {resetSent ? <p className="ls-meta-line">Reset link sent.</p> : null}
-              </form>
+            {onGoogleRedirectSignIn && (activeError || isStandaloneMobile()) ? (
+              <button
+                type="button"
+                className="ls-btn ls-btn-ghost ls-btn-full"
+                onClick={handleGoogleRedirect}
+                disabled={submitting}
+              >
+                <span>Full-page Google sign-in</span>
+              </button>
             ) : null}
 
             {activeError ? (
