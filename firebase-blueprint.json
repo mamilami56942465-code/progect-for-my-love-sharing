@@ -1,0 +1,378 @@
+{
+  "entities": {
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted department-leader authorization marker keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 320 },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimedInvitationId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["uid", "email", "grantedAt", "grantedBy"]
+    },
+    "BootstrapLock": {
+      "title": "BootstrapLock",
+      "description": "One-time immutable lock document recording initial department leader initialization.",
+      "type": "object",
+      "properties": {
+        "initializedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "initializedByEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 320 },
+        "initializedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initializedByUid", "initializedByEmail", "initializedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Trusted mapping between a Firebase Auth UID, optional member record, family scope, and administrative authority.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 320 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "active", "suspended", "revoked"] },
+        "isLeader": { "type": "boolean" },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberFamilyId": { "type": "string", "maxLength": 128 },
+        "parentFamilyIds": { "type": "array", "description": "Bounded list (<= 10) of active family IDs guided by this user." },
+        "claimedInvitationId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "status", "isLeader", "parentFamilyIds", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Non-private fellowship member record. Phone numbers are isolated in memberPrivate.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "familyId": { "type": "string", "maxLength": 128 },
+        "memberCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[0-9]{3}$" },
+        "photoDataUrl": { "type": "string", "maxLength": 160000 },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "fullName", "status", "version", "createdAt", "updatedAt", "updatedBy"]
+    },
+    "MemberPrivate": {
+      "title": "MemberPrivate",
+      "description": "Leader-only private contact details isolated from members and family parents.",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "phoneNumber": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["memberId", "updatedAt", "updatedBy"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Fellowship family community record. Active membership is derived from members.familyId.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "version": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "name", "status", "version", "createdAt", "updatedAt", "updatedBy"]
+    },
+    "FamilyParentAssignment": {
+      "title": "FamilyParentAssignment",
+      "description": "Independent family-parent responsibility relationship supporting Mother/Father roles.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "parentUserId": { "type": "string", "maxLength": 128 },
+        "parentName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "role": { "type": "string", "enum": ["mother", "father"] },
+        "status": { "type": "string", "enum": ["current", "ended"] },
+        "assignedAt": { "type": "string", "format": "date-time" },
+        "assignedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "endedAt": { "type": "string", "format": "date-time" },
+        "endedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "familyId", "parentName", "role", "status", "assignedAt", "assignedBy"]
+    },
+    "MemberAssignmentHistory": {
+      "title": "MemberAssignmentHistory",
+      "description": "Immutable append-only record of member family assignment transitions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "previousFamilyId": { "type": "string", "maxLength": 128 },
+        "newFamilyId": { "type": "string", "maxLength": 128 },
+        "previousFamilyName": { "type": "string", "maxLength": 160 },
+        "newFamilyName": { "type": "string", "maxLength": 160 },
+        "changedAt": { "type": "string", "format": "date-time" },
+        "changedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "changedByName": { "type": "string", "minLength": 1, "maxLength": 160 }
+      },
+      "required": ["id", "memberId", "changedAt", "changedBy", "changedByName"]
+    },
+    "ParentAssignmentHistory": {
+      "title": "ParentAssignmentHistory",
+      "description": "Immutable append-only record of family parent responsibility assignments and endings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "parentName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "action": { "type": "string", "enum": ["assigned", "ended"] },
+        "role": { "type": "string", "enum": ["mother", "father"] },
+        "changedAt": { "type": "string", "format": "date-time" },
+        "changedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "changedByName": { "type": "string", "minLength": 1, "maxLength": 160 }
+      },
+      "required": ["id", "assignmentId", "familyId", "familyName", "parentName", "action", "role", "changedAt", "changedBy", "changedByName"]
+    },
+    "CompetitionPolicy": {
+      "title": "CompetitionPolicy",
+      "description": "Leader-configurable, versioned positive family competition scoring policy.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["draft", "approved", "retired"] },
+        "startingPoints": { "type": "integer" },
+        "comparisonMethod": { "type": "string", "enum": ["unconfigured", "per-eligible-member-average", "participation-rate-weighted"] },
+        "pointsByStatus": { "type": "object" },
+        "allowManualAdjustments": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "version", "name", "status", "startingPoints", "comparisonMethod", "pointsByStatus", "allowManualAdjustments", "notes", "createdAt", "updatedAt"]
+    },
+    "Semester": {
+      "title": "Semester",
+      "description": "Fellowship semester tracking locked policy versions and frozen final snapshots.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["active", "closed"] },
+        "policyId": { "type": "string", "maxLength": 128 },
+        "policyVersion": { "type": "integer" },
+        "policySnapshot": { "type": "object" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "closedAt": { "type": "string", "format": "date-time" },
+        "finalFamilySnapshots": { "type": "object" },
+        "recognitionRecords": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "name", "startDate", "status", "startedAt", "createdBy"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Fellowship program, family meeting, service/teamwork, or good-deed activity.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["department-program", "family-meeting", "service-teamwork", "good-deeds"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "time": { "type": "string", "maxLength": 20 },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "familyId": { "type": "string", "maxLength": 128 },
+        "participationRequirement": { "type": "string", "enum": ["optional", "expected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "name", "category", "date", "semesterId", "participationRequirement", "createdAt", "createdBy"]
+    },
+    "ParticipationRecord": {
+      "title": "ParticipationRecord",
+      "description": "Member participation status for an activity, storing explicit familyIdAtTime and revision history.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "activityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "familyIdAtTime": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["not-recorded", "participated", "participated-on-time", "participated-late", "excused", "did-not-participate"] },
+        "recordedAt": { "type": "string", "format": "date-time" },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "revisions": { "type": "array" }
+      },
+      "required": ["id", "activityId", "semesterId", "memberId", "memberName", "status", "recordedAt", "recordedBy", "recordedByName", "revisions"]
+    },
+    "PointTransaction": {
+      "title": "PointTransaction",
+      "description": "Strictly append-only contribution or point ledger entry preserving historical familyIdAtTime.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "semesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "policyVersion": { "type": "integer" },
+        "activityId": { "type": "string", "maxLength": 128 },
+        "participationId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "familyIdAtTime": { "type": "string", "maxLength": 128 },
+        "amount": { "type": "integer" },
+        "source": { "type": "string", "enum": ["policy-opening", "participation", "service-contribution", "team-contribution", "leader-adjustment", "reversal"] },
+        "reversesTransactionId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "recordedAt": { "type": "string", "format": "date-time" },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recordedByName": { "type": "string", "minLength": 1, "maxLength": 160 }
+      },
+      "required": ["id", "semesterId", "category", "amount", "source", "reason", "recordedAt", "recordedBy", "recordedByName"]
+    },
+    "AccountInvitation": {
+      "title": "AccountInvitation",
+      "description": "Hashed one-time 24-hour leader-issued invitation linking a verified email to a member or leader role.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 320 },
+        "role": { "type": "string", "enum": ["leader", "member"] },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberFamilyId": { "type": "string", "maxLength": 128 },
+        "parentFamilyIds": { "type": "array", "description": "Optional leader-authorized list (<= 10) of guided family IDs transferred on claim." },
+        "status": { "type": "string", "enum": ["pending", "claimed", "revoked"] },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetEmail", "role", "status", "expiresAt", "createdAt", "createdBy"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable administrative audit log entry without private phone numbers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 320 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetCollection": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "actorEmail", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    },
+    "MemberCodePortal": {
+      "title": "MemberCodePortal",
+      "description": "Single-member code-scoped profile projection keyed by unique 3-digit code. Contains strictly non-private own-family summary, points, evaluation, activities, and member photo.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[0-9]{3}$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "photoDataUrl": { "type": "string", "maxLength": 160000 },
+        "familyId": { "type": "string", "maxLength": 128 },
+        "familyName": { "type": "string", "maxLength": 160 },
+        "parents": { "type": "array" },
+        "familyMembers": { "type": "array" },
+        "individualPoints": { "type": "integer" },
+        "familyPoints": { "type": "integer" },
+        "evaluationLabel": { "type": "string", "maxLength": 40 },
+        "attendanceRate": { "type": "integer" },
+        "activities": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "memberId", "fullName", "status", "parents", "familyMembers", "individualPoints", "familyPoints", "evaluationLabel", "attendanceRate", "activities", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/system/bootstrap": {
+      "schema": { "$ref": "#/entities/BootstrapLock" },
+      "description": "One-time immutable first-leader setup lock."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Trusted department-leader authorization documents."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Trusted Auth UID to member/family/leader access mappings."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Non-private fellowship member directory."
+    },
+    "/memberPrivate/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberPrivate" },
+      "description": "Strictly isolated leader-only member phone numbers."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Fellowship family records."
+    },
+    "/familyParentAssignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/FamilyParentAssignment" },
+      "description": "Independent family-parent relationships."
+    },
+    "/memberAssignmentHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/MemberAssignmentHistory" },
+      "description": "Immutable member family assignment history."
+    },
+    "/parentAssignmentHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/ParentAssignmentHistory" },
+      "description": "Immutable family parent assignment history."
+    },
+    "/competitionPolicies/{policyId}": {
+      "schema": { "$ref": "#/entities/CompetitionPolicy" },
+      "description": "Leader-configurable versioned scoring policies."
+    },
+    "/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/Semester" },
+      "description": "Fellowship semesters and frozen snapshots."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Department and family fellowship activities."
+    },
+    "/participationRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/ParticipationRecord" },
+      "description": "Participation records with historical familyIdAtTime and revisions."
+    },
+    "/pointTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/PointTransaction" },
+      "description": "Append-only contribution and point ledger."
+    },
+    "/invitations/{codeHash}": {
+      "schema": { "$ref": "#/entities/AccountInvitation" },
+      "description": "Leader-issued one-time account invitations."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative audit logs."
+    },
+    "/memberPortals/{code}": {
+      "schema": { "$ref": "#/entities/MemberCodePortal" },
+      "description": "Code-scoped single-member profile projection (get-only by 3-digit code, zero phone numbers, list forbidden)."
+    }
+  }
+}

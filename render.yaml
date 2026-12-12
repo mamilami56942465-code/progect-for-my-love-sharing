@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: amuecsf-love-sharing-api-besletapp
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: master
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: VITE_APP_MODE
+        value: shared
+      - key: DATABASE_URL
+        fromDatabase:
+          name: amuecsf-love-sharing-db
+          property: connectionString
+      - key: PUBLIC_ORIGIN
+        sync: false
+      - key: ADMIN_BOOTSTRAP_TOKEN
+        generateValue: true
+
+databases:
+  - name: amuecsf-love-sharing-db
+    databaseName: love_sharing
+    user: love_sharing
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "17"
+    ipAllowList: []

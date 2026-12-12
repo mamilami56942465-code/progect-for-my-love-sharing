@@ -1,0 +1,812 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // =========================================================================
+    // PILLAR 1: Zero-Trust Default Deny (deny-first catch-all)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // GLOBAL AUTHENTICATION, SCOPE & VALIDATION HELPERS
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function authEmailLower() {
+      return request.auth.token.email is string ? request.auth.token.email.lower() : '';
+    }
+
+    function isValidId(val) {
+      return val is string && val.size() >= 1 && val.size() <= 128 && val.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(val) {
+      return val is string && val.size() >= 3 && val.size() <= 320 && val.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isOptionalId(data, key) {
+      return !(key in data) || data[key] == null || isValidId(data[key]);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalTimestamp(data, key) {
+      return !(key in data) || data[key] == null || data[key] is timestamp;
+    }
+
+    function isOptionalInt(data, key) {
+      return !(key in data) || data[key] == null || data[key] is int;
+    }
+
+    function isOptionalMap(data, key) {
+      return !(key in data) || data[key] == null || data[key] is map;
+    }
+
+    function isValidIsoDate(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidMemberCode(val) {
+      return val is string && val.size() == 3 && val.matches('^[0-9]{3}$');
+    }
+
+    function isOptionalMemberCode(data, key) {
+      return !(key in data) || data[key] == null || isValidMemberCode(data[key]);
+    }
+
+    function isValidPhotoDataUrl(val) {
+      return val is string && val.size() <= 160000 && val.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$');
+    }
+
+    function isOptionalPhotoDataUrl(data, key) {
+      return !(key in data) || data[key] == null || isValidPhotoDataUrl(data[key]);
+    }
+
+    // Matches strictly pre-created synthetic pilot seed document IDs so leaders can purge sample data
+    // without relaxing deletion protection on real fellowship records or audit logs.
+    function isSyntheticSeedId(docId) {
+      return docId is string && (
+        docId.matches('^syn-.*$') ||
+        docId in [
+          'fam-grace',
+          'fam-hope',
+          'fam-peace',
+          'fam-joy',
+          'fam-mercy',
+          'fam-faith',
+          'fam-unity',
+          'fam-compassion',
+          'fam-archive-2024',
+          'pol-draft-2026-s1',
+          'sem-2026-s1',
+          'act-welcome-gathering',
+          'act-grace-meeting-1',
+          'act-campus-care'
+        ]
+      );
+    }
+
+    // Bootstrapped primary owner email (strictly requires email_verified == true)
+    function isBootstrappedOwner() {
+      return isVerified() && authEmailLower() == 'mamilami56942465@gmail.com';
+    }
+
+    function isLeader() {
+      return isVerified() && (
+        isBootstrappedOwner() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasUserDoc() {
+      return isVerified() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function myUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveAccount() {
+      return isLeader() || (hasUserDoc() && myUser().status == 'active');
+    }
+
+    function myMemberId() {
+      return hasUserDoc() && ('memberId' in myUser()) && myUser().memberId is string ? myUser().memberId : '';
+    }
+
+    function myMemberFamilyId() {
+      return hasUserDoc() && ('memberFamilyId' in myUser()) && myUser().memberFamilyId is string ? myUser().memberFamilyId : '';
+    }
+
+    function myParentFamilyIds() {
+      return hasUserDoc() && ('parentFamilyIds' in myUser()) && myUser().parentFamilyIds is list ? myUser().parentFamilyIds : [];
+    }
+
+    function canAccessFamily(familyId) {
+      return isLeader() || (
+        isActiveAccount() &&
+        familyId is string &&
+        familyId.size() > 0 && (
+          myMemberFamilyId() == familyId ||
+          familyId in myParentFamilyIds()
+        )
+      );
+    }
+
+    function isClaimingValidInvitation(codeHash, expectedRole, expectedMemberId, expectedMemberFamilyId, expectedParentFamilyIds) {
+      return isVerified()
+        && isValidId(codeHash)
+        && exists(/databases/$(database)/documents/invitations/$(codeHash))
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.status == 'pending'
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.targetEmail.lower() == authEmailLower()
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.expiresAt > request.time
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.role == expectedRole
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.get('memberId', null) == expectedMemberId
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.get('memberFamilyId', null) == expectedMemberFamilyId
+        && get(/databases/$(database)/documents/invitations/$(codeHash)).data.get('parentFamilyIds', []) == expectedParentFamilyIds
+        && getAfter(/databases/$(database)/documents/invitations/$(codeHash)).data.status == 'claimed'
+        && getAfter(/databases/$(database)/documents/invitations/$(codeHash)).data.claimedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/invitations/$(codeHash)).data.claimedAt == request.time;
+    }
+
+    function isInitializingFirstLeader() {
+      return isVerified()
+        && !exists(/databases/$(database)/documents/system/bootstrap)
+        && existsAfter(/databases/$(database)/documents/system/bootstrap)
+        && getAfter(/databases/$(database)/documents/system/bootstrap).data.initializedByUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/system/bootstrap).data.initializedByEmail.lower() == authEmailLower()
+        && getAfter(/databases/$(database)/documents/system/bootstrap).data.initializedAt == request.time;
+    }
+
+    function isValidBootstrapLock() {
+      let d = incoming();
+      return d.keys().hasAll(['initializedByUid', 'initializedByEmail', 'initializedAt'])
+        && d.keys().hasOnly(['initializedByUid', 'initializedByEmail', 'initializedAt'])
+        && d.initializedByUid == request.auth.uid
+        && isValidId(d.initializedByUid)
+        && isValidEmail(d.initializedByEmail)
+        && d.initializedByEmail.lower() == authEmailLower()
+        && d.initializedAt == request.time;
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION HELPERS (15 COLLECTIONS MATCHING firebase-blueprint.json)
+    // =========================================================================
+
+    function isValidAdminMarker(uid) {
+      let d = incoming();
+      return d.keys().hasAll(['uid', 'email', 'grantedAt', 'grantedBy'])
+        && d.keys().hasOnly(['uid', 'email', 'grantedAt', 'grantedBy', 'claimedInvitationId'])
+        && d.uid == uid
+        && isValidId(d.uid)
+        && isValidEmail(d.email)
+        && d.grantedAt == request.time
+        && isValidId(d.grantedBy)
+        && isOptionalId(d, 'claimedInvitationId');
+    }
+
+    function isValidUserProfile(uid, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['uid', 'email', 'displayName', 'status', 'isLeader', 'parentFamilyIds', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'displayName', 'status', 'isLeader', 'memberId', 'memberFamilyId', 'parentFamilyIds', 'claimedInvitationId', 'createdAt', 'updatedAt'])
+        && d.uid == uid
+        && isValidId(d.uid)
+        && isValidEmail(d.email)
+        && isNonEmptyString(d.displayName, 160)
+        && d.status in ['pending', 'active', 'suspended', 'revoked']
+        && d.isLeader is bool
+        && isOptionalId(d, 'memberId')
+        && isOptionalId(d, 'memberFamilyId')
+        && isOptionalId(d, 'claimedInvitationId')
+        && d.parentFamilyIds is list
+        && d.parentFamilyIds.size() <= 10
+        && d.updatedAt == request.time
+        && (isCreate ? d.createdAt == request.time : d.createdAt == existing().createdAt);
+    }
+
+    function isValidMember(memberId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'fullName', 'status', 'version', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['id', 'fullName', 'status', 'familyId', 'memberCode', 'photoDataUrl', 'version', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.id == memberId
+        && isValidId(d.id)
+        && isNonEmptyString(d.fullName, 160)
+        && d.status in ['active', 'inactive']
+        && isOptionalId(d, 'familyId')
+        && isOptionalMemberCode(d, 'memberCode')
+        && isOptionalPhotoDataUrl(d, 'photoDataUrl')
+        && (d.status == 'active' || !('familyId' in d) || d.familyId == null)
+        && d.version is int
+        && d.version >= 1
+        && isValidId(d.updatedBy)
+        && d.updatedAt == request.time
+        && (isCreate
+          ? (d.createdAt == request.time && d.version == 1)
+          : (d.createdAt == existing().createdAt && d.version == existing().version + 1));
+    }
+
+    function isValidMemberPrivate(memberId) {
+      let d = incoming();
+      return d.keys().hasAll(['memberId', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['memberId', 'phoneNumber', 'updatedAt', 'updatedBy'])
+        && d.memberId == memberId
+        && isValidId(d.memberId)
+        && isOptionalString(d, 'phoneNumber', 40)
+        && d.updatedAt == request.time
+        && isValidId(d.updatedBy);
+    }
+
+    function isValidFamily(familyId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'name', 'status', 'version', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['id', 'name', 'status', 'version', 'createdAt', 'updatedAt', 'updatedBy'])
+        && d.id == familyId
+        && isValidId(d.id)
+        && isNonEmptyString(d.name, 160)
+        && d.status in ['active', 'archived']
+        && d.version is int
+        && d.version >= 1
+        && isValidId(d.updatedBy)
+        && d.updatedAt == request.time
+        && (isCreate
+          ? (d.createdAt == request.time && d.version == 1)
+          : (d.createdAt == existing().createdAt && d.version == existing().version + 1));
+    }
+
+    function isValidParentAssignment(assignmentId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'familyId', 'parentName', 'role', 'status', 'assignedAt', 'assignedBy'])
+        && d.keys().hasOnly(['id', 'familyId', 'memberId', 'parentUserId', 'parentName', 'role', 'status', 'assignedAt', 'assignedBy', 'endedAt', 'endedBy'])
+        && d.id == assignmentId
+        && isValidId(d.id)
+        && isValidId(d.familyId)
+        && isOptionalId(d, 'memberId')
+        && isOptionalId(d, 'parentUserId')
+        && isNonEmptyString(d.parentName, 160)
+        && d.role in ['mother', 'father']
+        && d.status in ['current', 'ended']
+        && isValidId(d.assignedBy)
+        && isOptionalTimestamp(d, 'endedAt')
+        && isOptionalId(d, 'endedBy')
+        && (isCreate
+          ? (d.assignedAt == request.time && d.status == 'current')
+          : (d.assignedAt == existing().assignedAt
+              && d.familyId == existing().familyId
+              && d.role == existing().role
+              && (d.status != 'ended' || existing().status == 'ended' || d.endedAt == request.time)));
+    }
+
+    function isValidMemberAssignmentHistory(entryId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'memberId', 'changedAt', 'changedBy', 'changedByName'])
+        && d.keys().hasOnly(['id', 'memberId', 'previousFamilyId', 'newFamilyId', 'previousFamilyName', 'newFamilyName', 'changedAt', 'changedBy', 'changedByName'])
+        && d.id == entryId
+        && isValidId(d.id)
+        && isValidId(d.memberId)
+        && isOptionalId(d, 'previousFamilyId')
+        && isOptionalId(d, 'newFamilyId')
+        && isOptionalString(d, 'previousFamilyName', 160)
+        && isOptionalString(d, 'newFamilyName', 160)
+        && d.changedAt == request.time
+        && isValidId(d.changedBy)
+        && isNonEmptyString(d.changedByName, 160);
+    }
+
+    function isValidParentAssignmentHistory(entryId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'assignmentId', 'familyId', 'familyName', 'parentName', 'action', 'role', 'changedAt', 'changedBy', 'changedByName'])
+        && d.keys().hasOnly(['id', 'assignmentId', 'familyId', 'familyName', 'memberId', 'parentName', 'action', 'role', 'changedAt', 'changedBy', 'changedByName'])
+        && d.id == entryId
+        && isValidId(d.id)
+        && isValidId(d.assignmentId)
+        && isValidId(d.familyId)
+        && isNonEmptyString(d.familyName, 160)
+        && isOptionalId(d, 'memberId')
+        && isNonEmptyString(d.parentName, 160)
+        && d.action in ['assigned', 'ended']
+        && d.role in ['mother', 'father']
+        && d.changedAt == request.time
+        && isValidId(d.changedBy)
+        && isNonEmptyString(d.changedByName, 160);
+    }
+
+    function isValidCompetitionPolicy(policyId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'version', 'name', 'status', 'startingPoints', 'comparisonMethod', 'pointsByStatus', 'allowManualAdjustments', 'notes', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'version', 'name', 'status', 'startingPoints', 'comparisonMethod', 'pointsByStatus', 'allowManualAdjustments', 'notes', 'approvedBy', 'approvedAt', 'createdAt', 'updatedAt'])
+        && d.id == policyId
+        && isValidId(d.id)
+        && d.version is int && d.version >= 1
+        && isNonEmptyString(d.name, 160)
+        && d.status in ['draft', 'approved', 'retired']
+        && d.startingPoints is int && d.startingPoints >= 0 && d.startingPoints <= 1000
+        && d.comparisonMethod in ['unconfigured', 'per-eligible-member-average', 'participation-rate-weighted']
+        && d.pointsByStatus is map
+        && d.allowManualAdjustments is bool
+        && d.notes is string && d.notes.size() <= 1000
+        && isOptionalId(d, 'approvedBy')
+        && isOptionalTimestamp(d, 'approvedAt')
+        && d.updatedAt == request.time
+        && (isCreate ? d.createdAt == request.time : d.createdAt == existing().createdAt);
+    }
+
+    function isValidSemester(semesterId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'name', 'startDate', 'status', 'startedAt', 'createdBy'])
+        && d.keys().hasOnly(['id', 'name', 'startDate', 'endDate', 'status', 'policyId', 'policyVersion', 'policySnapshot', 'startedAt', 'closedAt', 'finalFamilySnapshots', 'recognitionRecords', 'createdBy'])
+        && d.id == semesterId
+        && isValidId(d.id)
+        && isNonEmptyString(d.name, 160)
+        && isValidIsoDate(d.startDate)
+        && (!('endDate' in d) || d.endDate == null || isValidIsoDate(d.endDate))
+        && d.status in ['active', 'closed']
+        && isOptionalId(d, 'policyId')
+        && isOptionalInt(d, 'policyVersion')
+        && isOptionalMap(d, 'policySnapshot')
+        && isOptionalTimestamp(d, 'closedAt')
+        && isOptionalMap(d, 'finalFamilySnapshots')
+        && (!('recognitionRecords' in d) || d.recognitionRecords == null || (d.recognitionRecords is list && d.recognitionRecords.size() <= 50))
+        && isValidId(d.createdBy)
+        && (isCreate ? d.startedAt == request.time : d.startedAt == existing().startedAt);
+    }
+
+    function isValidActivity(activityId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'name', 'category', 'date', 'semesterId', 'participationRequirement', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['id', 'name', 'category', 'date', 'time', 'semesterId', 'familyId', 'participationRequirement', 'createdAt', 'createdBy'])
+        && d.id == activityId
+        && isValidId(d.id)
+        && isNonEmptyString(d.name, 160)
+        && d.category in ['department-program', 'family-meeting', 'service-teamwork', 'good-deeds']
+        && isValidIsoDate(d.date)
+        && isOptionalString(d, 'time', 20)
+        && isValidId(d.semesterId)
+        && isOptionalId(d, 'familyId')
+        && d.participationRequirement in ['optional', 'expected']
+        && isValidId(d.createdBy)
+        && (isCreate ? d.createdAt == request.time : d.createdAt == existing().createdAt);
+    }
+
+    function isValidParticipationRecord(recordId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'activityId', 'semesterId', 'memberId', 'memberName', 'status', 'recordedAt', 'recordedBy', 'recordedByName', 'revisions'])
+        && d.keys().hasOnly(['id', 'activityId', 'semesterId', 'memberId', 'memberName', 'familyIdAtTime', 'status', 'recordedAt', 'recordedBy', 'recordedByName', 'revisions'])
+        && d.id == recordId
+        && isValidId(d.id)
+        && isValidId(d.activityId)
+        && isValidId(d.semesterId)
+        && isValidId(d.memberId)
+        && isNonEmptyString(d.memberName, 160)
+        && isOptionalId(d, 'familyIdAtTime')
+        && d.status in ['not-recorded', 'participated', 'participated-on-time', 'participated-late', 'excused', 'did-not-participate']
+        && d.recordedAt == request.time
+        && isValidId(d.recordedBy)
+        && isNonEmptyString(d.recordedByName, 160)
+        && d.revisions is list
+        && d.revisions.size() <= 50
+        && (isCreate || (d.activityId == existing().activityId && d.memberId == existing().memberId && d.semesterId == existing().semesterId));
+    }
+
+    function isValidPointTransaction(txId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'semesterId', 'category', 'amount', 'source', 'reason', 'recordedAt', 'recordedBy', 'recordedByName'])
+        && d.keys().hasOnly(['id', 'semesterId', 'policyVersion', 'activityId', 'participationId', 'category', 'memberId', 'familyIdAtTime', 'amount', 'source', 'reversesTransactionId', 'reason', 'recordedAt', 'recordedBy', 'recordedByName'])
+        && d.id == txId
+        && isValidId(d.id)
+        && isValidId(d.semesterId)
+        && isOptionalInt(d, 'policyVersion')
+        && isOptionalId(d, 'activityId')
+        && isOptionalId(d, 'participationId')
+        && isNonEmptyString(d.category, 80)
+        && isOptionalId(d, 'memberId')
+        && isOptionalId(d, 'familyIdAtTime')
+        && d.amount is int && d.amount >= -1000 && d.amount <= 1000
+        && d.source in ['policy-opening', 'participation', 'service-contribution', 'team-contribution', 'leader-adjustment', 'reversal']
+        && isOptionalId(d, 'reversesTransactionId')
+        && isNonEmptyString(d.reason, 400)
+        && d.recordedAt == request.time
+        && isValidId(d.recordedBy)
+        && isNonEmptyString(d.recordedByName, 160);
+    }
+
+    function isValidInvitation(codeHash, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'targetEmail', 'role', 'status', 'expiresAt', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['id', 'targetEmail', 'role', 'memberId', 'memberFamilyId', 'parentFamilyIds', 'status', 'expiresAt', 'createdAt', 'createdBy', 'claimedByUid', 'claimedAt'])
+        && d.id == codeHash
+        && isValidId(d.id)
+        && isValidEmail(d.targetEmail)
+        && d.role in ['leader', 'member']
+        && isOptionalId(d, 'memberId')
+        && isOptionalId(d, 'memberFamilyId')
+        && (!('parentFamilyIds' in d) || d.parentFamilyIds == null || (d.parentFamilyIds is list && d.parentFamilyIds.size() <= 10))
+        && d.status in ['pending', 'claimed', 'revoked']
+        && d.expiresAt is timestamp
+        && isValidId(d.createdBy)
+        && isOptionalId(d, 'claimedByUid')
+        && isOptionalTimestamp(d, 'claimedAt')
+        && (isCreate
+          ? (d.createdAt == request.time && d.status == 'pending')
+          : (d.createdAt == existing().createdAt
+              && d.createdBy == existing().createdBy
+              && d.targetEmail == existing().targetEmail
+              && d.role == existing().role
+              && d.get('memberId', null) == existing().get('memberId', null)
+              && d.get('memberFamilyId', null) == existing().get('memberFamilyId', null)
+              && d.get('parentFamilyIds', []) == existing().get('parentFamilyIds', [])
+              && d.expiresAt == existing().expiresAt));
+    }
+
+    function isValidAuditLog(logId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'actorUid', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'])
+        && d.keys().hasOnly(['id', 'actorUid', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'])
+        && d.id == logId
+        && isValidId(d.id)
+        && d.actorUid == request.auth.uid
+        && isValidEmail(d.actorEmail)
+        && isNonEmptyString(d.action, 100)
+        && isNonEmptyString(d.targetCollection, 80)
+        && isValidId(d.targetId)
+        && isNonEmptyString(d.summary, 400)
+        && d.createdAt == request.time;
+    }
+
+    function isValidMemberPortal(code) {
+      let d = incoming();
+      return isValidMemberCode(code)
+        && d.keys().hasAll(['code', 'memberId', 'fullName', 'status', 'parents', 'familyMembers', 'individualPoints', 'familyPoints', 'evaluationLabel', 'attendanceRate', 'activities', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'memberId', 'fullName', 'status', 'photoDataUrl', 'familyId', 'familyName', 'parents', 'familyMembers', 'individualPoints', 'familyPoints', 'evaluationLabel', 'attendanceRate', 'activities', 'updatedAt'])
+        && d.code == code
+        && isValidId(d.memberId)
+        && isNonEmptyString(d.fullName, 160)
+        && d.status in ['active', 'inactive']
+        && isOptionalPhotoDataUrl(d, 'photoDataUrl')
+        && isOptionalId(d, 'familyId')
+        && isOptionalString(d, 'familyName', 160)
+        && d.parents is list && d.parents.size() <= 10
+        && d.familyMembers is list && d.familyMembers.size() <= 60
+        && d.individualPoints is int && d.individualPoints >= -100000 && d.individualPoints <= 100000
+        && d.familyPoints is int && d.familyPoints >= -100000 && d.familyPoints <= 100000
+        && isNonEmptyString(d.evaluationLabel, 40)
+        && d.attendanceRate is int && d.attendanceRate >= 0 && d.attendanceRate <= 100
+        && d.activities is list && d.activities.size() <= 60
+        && d.updatedAt == request.time;
+    }
+
+    function isValidPortalPhotoPatch(code) {
+      let d = incoming();
+      return isValidMemberCode(code)
+        && d.diff(existing()).affectedKeys().hasOnly(['photoDataUrl', 'updatedAt'])
+        && isOptionalPhotoDataUrl(d, 'photoDataUrl')
+        && d.updatedAt == request.time;
+    }
+
+    // =========================================================================
+    // CONNECTION HEALTH PROBE (Explicitly non-sensitive, read-only)
+    // =========================================================================
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // ONE-TIME FIRST-LEADER INITIALIZATION LOCK (Create once, immutable forever)
+    // =========================================================================
+    match /system/bootstrap {
+      allow get: if isVerified();
+      allow list: if false;
+      allow create: if isVerified() && !exists(/databases/$(database)/documents/system/bootstrap) && isValidBootstrapLock();
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 1. ADMINS (Department Leader Markers)
+    // =========================================================================
+    match /admins/{uid} {
+      allow get: if isLeader() || (isVerified() && request.auth.uid == uid);
+      allow list: if isLeader();
+      allow create: if isValidAdminMarker(uid) && (
+        isLeader() ||
+        (request.auth.uid == uid &&
+          incoming().email.lower() == authEmailLower() &&
+          isInitializingFirstLeader()) ||
+        (request.auth.uid == uid &&
+          incoming().email.lower() == authEmailLower() &&
+          ('claimedInvitationId' in incoming()) &&
+          incoming().claimedInvitationId is string &&
+          isClaimingValidInvitation(incoming().claimedInvitationId, 'leader', null, null, []))
+      );
+      allow update: if false;
+      allow delete: if isLeader() && request.auth.uid != uid;
+    }
+
+    // =========================================================================
+    // 2. USERS (Trusted Role / Scope Mappings)
+    // =========================================================================
+    match /users/{uid} {
+      allow get: if isLeader() || (isVerified() && request.auth.uid == uid);
+      allow list: if isLeader();
+
+      allow create: if isValidUserProfile(uid, true) && (
+        isLeader() ||
+        (isVerified() && request.auth.uid == uid &&
+          incoming().email.lower() == authEmailLower() &&
+          incoming().status == 'active' &&
+          incoming().isLeader == true &&
+          isInitializingFirstLeader()) ||
+        (isVerified() && request.auth.uid == uid &&
+          incoming().email.lower() == authEmailLower() &&
+          incoming().status == 'pending' &&
+          incoming().isLeader == false &&
+          (!('memberId' in incoming()) || incoming().memberId == null) &&
+          (!('memberFamilyId' in incoming()) || incoming().memberFamilyId == null) &&
+          incoming().parentFamilyIds.size() == 0) ||
+        (isVerified() && request.auth.uid == uid &&
+          incoming().email.lower() == authEmailLower() &&
+          incoming().status == 'active' &&
+          ('claimedInvitationId' in incoming()) &&
+          incoming().claimedInvitationId is string &&
+          isClaimingValidInvitation(
+            incoming().claimedInvitationId,
+            incoming().isLeader ? 'leader' : 'member',
+            incoming().get('memberId', null),
+            incoming().get('memberFamilyId', null),
+            incoming().parentFamilyIds
+          ))
+      );
+
+      allow update: if isValidUserProfile(uid, false) && (
+        isLeader() ||
+        (isVerified() && request.auth.uid == uid &&
+          existing().status == 'pending' &&
+          incoming().email == existing().email &&
+          incoming().status == 'active' &&
+          incoming().isLeader == true &&
+          isInitializingFirstLeader()) ||
+        (isVerified() && request.auth.uid == uid &&
+          incoming().email == existing().email &&
+          incoming().status == existing().status &&
+          incoming().isLeader == existing().isLeader &&
+          incoming().get('memberId', null) == existing().get('memberId', null) &&
+          incoming().get('memberFamilyId', null) == existing().get('memberFamilyId', null) &&
+          incoming().parentFamilyIds == existing().parentFamilyIds) ||
+        (isVerified() && request.auth.uid == uid &&
+          existing().status == 'pending' &&
+          incoming().email == existing().email &&
+          incoming().status == 'active' &&
+          ('claimedInvitationId' in incoming()) &&
+          incoming().claimedInvitationId is string &&
+          isClaimingValidInvitation(
+            incoming().claimedInvitationId,
+            incoming().isLeader ? 'leader' : 'member',
+            incoming().get('memberId', null),
+            incoming().get('memberFamilyId', null),
+            incoming().parentFamilyIds
+          ))
+      );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 3. MEMBERS (Non-private directory; phone numbers isolated in memberPrivate)
+    // =========================================================================
+    match /members/{memberId} {
+      allow get: if isLeader() || (
+        isActiveAccount() && (
+          myMemberId() == memberId ||
+          (existing().status == 'active' &&
+            ('familyId' in existing()) &&
+            existing().familyId is string &&
+            canAccessFamily(existing().familyId))
+        )
+      );
+
+      allow list: if isLeader() || (
+        isActiveAccount() &&
+        existing().status == 'active' &&
+        ('familyId' in existing()) &&
+        existing().familyId is string &&
+        canAccessFamily(existing().familyId)
+      );
+
+      allow create: if isLeader() && isValidMember(memberId, true);
+      allow update: if isLeader() && isValidMember(memberId, false);
+      allow delete: if isLeader() && isValidId(memberId) && isSyntheticSeedId(memberId);
+    }
+
+    // =========================================================================
+    // 4. MEMBER PRIVATE (Strictly Leader-Only Phone Numbers)
+    // =========================================================================
+    match /memberPrivate/{memberId} {
+      allow get, list: if isLeader();
+      allow create, update: if isLeader() && isValidMemberPrivate(memberId);
+      allow delete: if isLeader() && isValidId(memberId);
+    }
+
+    // =========================================================================
+    // 5. FAMILIES
+    // =========================================================================
+    match /families/{familyId} {
+      allow get: if isLeader() || canAccessFamily(familyId);
+      allow list: if isLeader();
+      allow create: if isLeader() && isValidFamily(familyId, true);
+      allow update: if isLeader() && isValidFamily(familyId, false);
+      allow delete: if isLeader() && isValidId(familyId) && isSyntheticSeedId(familyId);
+    }
+
+    // =========================================================================
+    // 6. FAMILY PARENT ASSIGNMENTS (Independent of Member.familyId)
+    // =========================================================================
+    match /familyParentAssignments/{assignmentId} {
+      allow get, list: if isLeader() || (
+        isActiveAccount() && (
+          (existing().status == 'current' && canAccessFamily(existing().familyId)) ||
+          (('memberId' in existing()) && existing().memberId == myMemberId() && myMemberId() != '') ||
+          (('parentUserId' in existing()) && existing().parentUserId == request.auth.uid)
+        )
+      );
+      allow create: if isLeader() && isValidParentAssignment(assignmentId, true);
+      allow update: if isLeader() && isValidParentAssignment(assignmentId, false);
+      allow delete: if isLeader() && isValidId(assignmentId) && isSyntheticSeedId(assignmentId);
+    }
+
+    // =========================================================================
+    // 7. MEMBER ASSIGNMENT HISTORY (Immutable Append-Only)
+    // =========================================================================
+    match /memberAssignmentHistory/{entryId} {
+      allow get, list: if isLeader() || (
+        isActiveAccount() &&
+        myMemberId() != '' &&
+        existing().memberId == myMemberId()
+      );
+      allow create: if isLeader() && isValidMemberAssignmentHistory(entryId);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 8. PARENT ASSIGNMENT HISTORY (Immutable Append-Only)
+    // =========================================================================
+    match /parentAssignmentHistory/{entryId} {
+      allow get, list: if isLeader() || (
+        isActiveAccount() &&
+        myMemberId() != '' &&
+        ('memberId' in existing()) &&
+        existing().memberId == myMemberId()
+      );
+      allow create: if isLeader() && isValidParentAssignmentHistory(entryId);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 9. COMPETITION POLICIES (Leader-Configured & Versioned)
+    // =========================================================================
+    match /competitionPolicies/{policyId} {
+      allow get, list: if isLeader() || (isActiveAccount() && existing().status == 'approved');
+      allow create: if isLeader() && isValidCompetitionPolicy(policyId, true);
+      allow update: if isLeader() && isValidCompetitionPolicy(policyId, false);
+      allow delete: if isLeader() && isValidId(policyId) && isSyntheticSeedId(policyId);
+    }
+
+    // =========================================================================
+    // 10. SEMESTERS
+    // =========================================================================
+    match /semesters/{semesterId} {
+      allow get, list: if isLeader() || isActiveAccount();
+      allow create: if isLeader() && isValidSemester(semesterId, true);
+      allow update: if isLeader() && isValidSemester(semesterId, false);
+      allow delete: if isLeader() && isValidId(semesterId) && isSyntheticSeedId(semesterId);
+    }
+
+    // =========================================================================
+    // 11. ACTIVITIES
+    // =========================================================================
+    match /activities/{activityId} {
+      allow get, list: if isLeader() || (
+        isActiveAccount() && (
+          existing().familyId == null ||
+          canAccessFamily(existing().familyId)
+        )
+      );
+      allow create: if isLeader() && isValidActivity(activityId, true);
+      allow update: if isLeader() && isValidActivity(activityId, false);
+      allow delete: if isLeader() && isValidId(activityId) && isSyntheticSeedId(activityId);
+    }
+
+    // =========================================================================
+    // 12. PARTICIPATION RECORDS
+    // =========================================================================
+    match /participationRecords/{recordId} {
+      allow get, list: if isLeader() || (
+        isActiveAccount() &&
+        myMemberId() != '' &&
+        existing().memberId == myMemberId()
+      );
+      allow create: if isLeader() && isValidParticipationRecord(recordId, true);
+      allow update: if isLeader() && isValidParticipationRecord(recordId, false);
+      allow delete: if isLeader() && isValidId(recordId) && isSyntheticSeedId(recordId);
+    }
+
+    // =========================================================================
+    // 13. POINT TRANSACTIONS (Strictly Append-Only Ledger)
+    // =========================================================================
+    match /pointTransactions/{txId} {
+      allow get, list: if isLeader() || (
+        isActiveAccount() &&
+        myMemberId() != '' &&
+        ('memberId' in existing()) &&
+        existing().memberId == myMemberId()
+      );
+      allow create: if isLeader() && isValidPointTransaction(txId);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 14. INVITATIONS (Leader-Issued One-Time Account Provisioning)
+    // =========================================================================
+    match /invitations/{codeHash} {
+      allow get: if isLeader() || (
+        isVerified() &&
+        existing().status == 'pending' &&
+        existing().targetEmail.lower() == authEmailLower() &&
+        existing().expiresAt > request.time
+      );
+      allow list: if isLeader();
+      allow create: if isLeader() && isValidInvitation(codeHash, true);
+      allow update: if isValidInvitation(codeHash, false) && (
+        isLeader() ||
+        (isVerified() &&
+          existing().status == 'pending' &&
+          existing().targetEmail.lower() == authEmailLower() &&
+          existing().expiresAt > request.time &&
+          incoming().status == 'claimed' &&
+          incoming().claimedByUid == request.auth.uid &&
+          incoming().claimedAt == request.time)
+      );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 15. AUDIT LOGS (Strictly Immutable Append-Only)
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get, list: if isLeader();
+      allow create: if isLeader() && isValidAuditLog(logId);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 16. MEMBER PORTALS (3-Digit Code Single-Document Lookup, Zero PII, No List)
+    // =========================================================================
+    match /memberPortals/{code} {
+      allow get: if isLeader() || isValidMemberCode(code);
+      allow list: if isLeader();
+      allow create: if isLeader() && isValidMemberPortal(code);
+      allow update: if (isLeader() && isValidMemberPortal(code)) || isValidPortalPhotoPatch(code);
+      allow delete: if isLeader() && isValidMemberCode(code);
+    }
+  }
+}

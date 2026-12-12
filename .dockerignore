@@ -1,0 +1,14 @@
+.git
+.vscode
+node_modules
+dist
+server-dist
+coverage
+.env
+.env.*
+!.env.example
+*.log
+*.dump
+*.sqlite
+*.db
+/local-private-data

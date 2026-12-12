@@ -1,0 +1,33 @@
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: love_sharing
+      POSTGRES_USER: love_sharing
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.docker.example to .env and set POSTGRES_PASSWORD}
+    volumes:
+      - love_sharing_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U love_sharing -d love_sharing"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://love_sharing:${POSTGRES_PASSWORD}@database:5432/love_sharing
+      NODE_ENV: development
+      PUBLIC_ORIGIN: http://localhost:3000
+      PORT: 3000
+      ADMIN_BOOTSTRAP_TOKEN: ${ADMIN_BOOTSTRAP_TOKEN:?Set ADMIN_BOOTSTRAP_TOKEN in .env}
+    ports:
+      - "3000:3000"
+
+volumes:
+  love_sharing_data:

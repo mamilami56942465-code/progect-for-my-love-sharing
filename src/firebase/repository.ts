@@ -1,0 +1,2481 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  Timestamp,
+  where,
+  writeBatch,
+  type DocumentData,
+} from 'firebase/firestore'
+import { db, FIREBASE_DATABASE_ID, FIREBASE_PROJECT_ID } from './config'
+import { handleFirestoreError, OperationType } from './errorHandler'
+import type {
+  AccountInvitationDoc,
+  AuditLogDoc,
+  FamilyDoc,
+  LeaderWorkspaceData,
+  MemberAssignmentHistoryDoc,
+  MemberCodePortalDoc,
+  MemberDoc,
+  MemberPortalData,
+  ParentAssignmentDoc,
+  ParentAssignmentHistoryDoc,
+  ScopedGuidedFamily,
+  SemesterDoc,
+  UserProfileDoc,
+} from './types'
+import {
+  calculateFairFamilyScores,
+  canArchiveFamily,
+  createReversalTransaction,
+  DEFAULT_MEMBER_STARTING_POINTS,
+  getPointsForParticipationStatus,
+  isPolicyConfigured,
+  validateActivityInput,
+  type ActivityCategory,
+  type ActivityRecord,
+  type ComparisonMethod,
+  type CompetitionPolicy,
+  type ExtendedParticipationStatus,
+  type LedgerPointTransaction,
+  type ParticipationEntry,
+  type ParticipationRequirement,
+  type PointsByStatusMap,
+  type PointTransactionSource,
+} from '../data/competitionPolicy'
+import { sha256StringHex, type DepartmentBackupPayload } from '../data/backupCrypto'
+import { isValidCalendarDate, todayAddisIsoDate } from '../data/dateUtils'
+import { LOVE_SHARE_2019_GROUPS } from '../data/loveShare2019Directory'
+import {
+  allocateNextMemberCode,
+  computeMemberPortalSnapshot,
+  isValidMemberCode,
+  LOVE_SHARE_2019_CODE_MAP,
+  normalizeMemberCode,
+  resolveMemberCode,
+} from '../data/memberCodeModel'
+
+export type ActorInfo = {
+  uid: string
+  email: string
+  displayName: string
+}
+
+function makeId(prefix: string): string {
+  const rand =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 14)
+      : Math.random().toString(36).slice(2, 14)
+  return `${prefix}-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '')
+}
+
+function toIso(value: unknown): string {
+  if (value instanceof Timestamp) return value.toDate().toISOString()
+  if (typeof value === 'string') return value
+  return new Date().toISOString()
+}
+
+function toNullableIso(value: unknown): string | null {
+  if (value == null) return null
+  if (value instanceof Timestamp) return value.toDate().toISOString()
+  if (typeof value === 'string') return value
+  return null
+}
+
+function normalizeUser(data: DocumentData): UserProfileDoc {
+  return {
+    uid: String(data.uid ?? ''),
+    email: String(data.email ?? ''),
+    displayName: String(data.displayName ?? ''),
+    status: (data.status as UserProfileDoc['status']) ?? 'pending',
+    isLeader: Boolean(data.isLeader),
+    memberId: typeof data.memberId === 'string' ? data.memberId : null,
+    memberFamilyId: typeof data.memberFamilyId === 'string' ? data.memberFamilyId : null,
+    parentFamilyIds: Array.isArray(data.parentFamilyIds) ? data.parentFamilyIds.map(String) : [],
+    claimedInvitationId: typeof data.claimedInvitationId === 'string' ? data.claimedInvitationId : null,
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+  }
+}
+
+function normalizeMember(data: DocumentData): MemberDoc {
+  const id = String(data.id ?? '')
+  const storedCode = typeof data.memberCode === 'string' ? data.memberCode : null
+  return {
+    id,
+    fullName: String(data.fullName ?? ''),
+    status: data.status === 'inactive' ? 'inactive' : 'active',
+    familyId: typeof data.familyId === 'string' ? data.familyId : null,
+    memberCode: resolveMemberCode(id, storedCode),
+    photoDataUrl: typeof data.photoDataUrl === 'string' ? data.photoDataUrl : null,
+    version: typeof data.version === 'number' ? data.version : 1,
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+    updatedBy: String(data.updatedBy ?? ''),
+  }
+}
+
+function normalizeMemberPortal(data: DocumentData): MemberCodePortalDoc {
+  return {
+    code: String(data.code ?? ''),
+    memberId: String(data.memberId ?? ''),
+    fullName: String(data.fullName ?? ''),
+    status: data.status === 'inactive' ? 'inactive' : 'active',
+    photoDataUrl: typeof data.photoDataUrl === 'string' ? data.photoDataUrl : null,
+    familyId: typeof data.familyId === 'string' ? data.familyId : null,
+    familyName: typeof data.familyName === 'string' ? data.familyName : null,
+    parents: Array.isArray(data.parents) ? data.parents : [],
+    familyMembers: Array.isArray(data.familyMembers) ? data.familyMembers : [],
+    individualPoints:
+      typeof data.individualPoints === 'number'
+        ? data.individualPoints
+        : DEFAULT_MEMBER_STARTING_POINTS,
+    familyPoints: typeof data.familyPoints === 'number' ? data.familyPoints : 0,
+    evaluationLabel: typeof data.evaluationLabel === 'string' ? data.evaluationLabel : 'Pending',
+    attendanceRate: typeof data.attendanceRate === 'number' ? data.attendanceRate : 0,
+    activities: Array.isArray(data.activities) ? data.activities : [],
+    updatedAt: toIso(data.updatedAt),
+  }
+}
+
+function normalizeFamily(data: DocumentData): FamilyDoc {
+  return {
+    id: String(data.id ?? ''),
+    name: String(data.name ?? ''),
+    status: data.status === 'archived' ? 'archived' : 'active',
+    version: typeof data.version === 'number' ? data.version : 1,
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+    updatedBy: String(data.updatedBy ?? ''),
+  }
+}
+
+function normalizeParentAssignment(data: DocumentData): ParentAssignmentDoc {
+  return {
+    id: String(data.id ?? ''),
+    familyId: String(data.familyId ?? ''),
+    memberId: typeof data.memberId === 'string' ? data.memberId : null,
+    parentUserId: typeof data.parentUserId === 'string' ? data.parentUserId : null,
+    parentName: String(data.parentName ?? ''),
+    role: data.role === 'mother' ? 'mother' : 'father',
+    status: data.status === 'ended' ? 'ended' : 'current',
+    assignedAt: toIso(data.assignedAt),
+    assignedBy: String(data.assignedBy ?? ''),
+    endedAt: toNullableIso(data.endedAt),
+    endedBy: typeof data.endedBy === 'string' ? data.endedBy : null,
+  }
+}
+
+function normalizePolicy(data: DocumentData): CompetitionPolicy {
+  return {
+    id: String(data.id ?? ''),
+    version: typeof data.version === 'number' ? data.version : 1,
+    name: String(data.name ?? ''),
+    status: (data.status as CompetitionPolicy['status']) ?? 'draft',
+    startingPoints:
+      typeof data.startingPoints === 'number'
+        ? data.startingPoints
+        : DEFAULT_MEMBER_STARTING_POINTS,
+    comparisonMethod: (data.comparisonMethod as ComparisonMethod) ?? 'unconfigured',
+    pointsByStatus: (data.pointsByStatus as PointsByStatusMap) ?? {
+      'not-recorded': 0,
+      participated: 0,
+      'participated-on-time': 0,
+      'participated-late': 0,
+      excused: 0,
+      'did-not-participate': 0,
+    },
+    allowManualAdjustments: Boolean(data.allowManualAdjustments),
+    notes: String(data.notes ?? ''),
+    approvedBy: typeof data.approvedBy === 'string' ? data.approvedBy : null,
+    approvedAt: toNullableIso(data.approvedAt),
+    createdAt: toIso(data.createdAt),
+    updatedAt: toIso(data.updatedAt),
+  }
+}
+
+function normalizeSemester(data: DocumentData): SemesterDoc {
+  return {
+    id: String(data.id ?? ''),
+    name: String(data.name ?? ''),
+    startDate: String(data.startDate ?? ''),
+    endDate: typeof data.endDate === 'string' ? data.endDate : null,
+    status: data.status === 'closed' ? 'closed' : 'active',
+    policyId: typeof data.policyId === 'string' ? data.policyId : null,
+    policyVersion: typeof data.policyVersion === 'number' ? data.policyVersion : null,
+    policySnapshot: (data.policySnapshot as Record<string, unknown> | null) ?? null,
+    startedAt: toIso(data.startedAt),
+    closedAt: toNullableIso(data.closedAt),
+    finalFamilySnapshots: (data.finalFamilySnapshots as Record<string, unknown> | null) ?? null,
+    recognitionRecords: Array.isArray(data.recognitionRecords) ? data.recognitionRecords : [],
+    createdBy: String(data.createdBy ?? ''),
+  }
+}
+
+function normalizeActivity(data: DocumentData): ActivityRecord {
+  return {
+    id: String(data.id ?? ''),
+    name: String(data.name ?? ''),
+    category: (data.category as ActivityCategory) ?? 'department-program',
+    date: String(data.date ?? ''),
+    time: typeof data.time === 'string' ? data.time : '',
+    semesterId: String(data.semesterId ?? ''),
+    familyId: typeof data.familyId === 'string' ? data.familyId : null,
+    participationRequirement:
+      data.participationRequirement === 'optional' ? 'optional' : 'expected',
+    createdAt: toIso(data.createdAt),
+    createdBy: String(data.createdBy ?? ''),
+  }
+}
+
+function normalizeParticipation(data: DocumentData): ParticipationEntry {
+  return {
+    id: String(data.id ?? ''),
+    activityId: String(data.activityId ?? ''),
+    semesterId: String(data.semesterId ?? ''),
+    memberId: String(data.memberId ?? ''),
+    memberName: String(data.memberName ?? ''),
+    familyIdAtTime: typeof data.familyIdAtTime === 'string' ? data.familyIdAtTime : null,
+    status: (data.status as ExtendedParticipationStatus) ?? 'not-recorded',
+    recordedAt: toIso(data.recordedAt),
+    recordedBy: String(data.recordedBy ?? ''),
+    recordedByName: String(data.recordedByName ?? ''),
+    revisions: Array.isArray(data.revisions) ? data.revisions : [],
+  }
+}
+
+function normalizePointTx(data: DocumentData): LedgerPointTransaction {
+  return {
+    id: String(data.id ?? ''),
+    semesterId: String(data.semesterId ?? ''),
+    policyVersion: typeof data.policyVersion === 'number' ? data.policyVersion : null,
+    activityId: typeof data.activityId === 'string' ? data.activityId : null,
+    participationId: typeof data.participationId === 'string' ? data.participationId : null,
+    category: String(data.category ?? 'general'),
+    memberId: typeof data.memberId === 'string' ? data.memberId : null,
+    familyIdAtTime: typeof data.familyIdAtTime === 'string' ? data.familyIdAtTime : null,
+    amount: typeof data.amount === 'number' ? data.amount : 0,
+    source: (data.source as PointTransactionSource) ?? 'leader-adjustment',
+    reversesTransactionId:
+      typeof data.reversesTransactionId === 'string' ? data.reversesTransactionId : null,
+    reason: String(data.reason ?? ''),
+    recordedAt: toIso(data.recordedAt),
+    recordedBy: String(data.recordedBy ?? ''),
+    recordedByName: String(data.recordedByName ?? ''),
+  }
+}
+
+function normalizeInvitation(data: DocumentData): AccountInvitationDoc {
+  return {
+    id: String(data.id ?? ''),
+    targetEmail: String(data.targetEmail ?? ''),
+    role: data.role === 'leader' ? 'leader' : 'member',
+    memberId: typeof data.memberId === 'string' ? data.memberId : null,
+    memberFamilyId: typeof data.memberFamilyId === 'string' ? data.memberFamilyId : null,
+    parentFamilyIds: Array.isArray(data.parentFamilyIds) ? data.parentFamilyIds.map(String) : [],
+    status: (data.status as AccountInvitationDoc['status']) ?? 'pending',
+    expiresAt: toIso(data.expiresAt),
+    createdAt: toIso(data.createdAt),
+    createdBy: String(data.createdBy ?? ''),
+    claimedByUid: typeof data.claimedByUid === 'string' ? data.claimedByUid : null,
+    claimedAt: toNullableIso(data.claimedAt),
+  }
+}
+
+function normalizeAuditLog(data: DocumentData): AuditLogDoc {
+  return {
+    id: String(data.id ?? ''),
+    actorUid: String(data.actorUid ?? ''),
+    actorEmail: String(data.actorEmail ?? ''),
+    action: String(data.action ?? ''),
+    targetCollection: String(data.targetCollection ?? ''),
+    targetId: String(data.targetId ?? ''),
+    summary: String(data.summary ?? ''),
+    createdAt: toIso(data.createdAt),
+  }
+}
+
+function auditLogPayload(
+  actor: ActorInfo,
+  action: string,
+  targetCollection: string,
+  targetId: string,
+  summary: string,
+) {
+  const id = makeId('log')
+  return {
+    id,
+    data: {
+      id,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      action: action.slice(0, 100),
+      targetCollection: targetCollection.slice(0, 80),
+      targetId: targetId.slice(0, 128),
+      summary: summary.slice(0, 400),
+      createdAt: serverTimestamp(),
+    },
+  }
+}
+
+export function subscribeLeaderWorkspace(
+  onData: (data: LeaderWorkspaceData) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  const state: LeaderWorkspaceData = {
+    members: [],
+    memberPrivateMap: {},
+    families: [],
+    parentAssignments: [],
+    memberAssignmentHistory: [],
+    parentAssignmentHistory: [],
+    competitionPolicies: [],
+    semesters: [],
+    activities: [],
+    participationRecords: [],
+    pointTransactions: [],
+    users: [],
+    invitations: [],
+    auditLogs: [],
+  }
+
+  const emit = () => onData({ ...state })
+
+  const unsubs = [
+    onSnapshot(
+      collection(db, 'members'),
+      (snap) => {
+        state.members = snap.docs
+          .map((d) => normalizeMember(d.data()))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'memberPrivate'),
+      (snap) => {
+        const next: Record<string, string> = {}
+        for (const d of snap.docs) {
+          const phone = d.data().phoneNumber
+          if (typeof phone === 'string' && phone.trim()) {
+            next[d.id] = phone.trim()
+          }
+        }
+        state.memberPrivateMap = next
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'families'),
+      (snap) => {
+        state.families = snap.docs
+          .map((d) => normalizeFamily(d.data()))
+          .sort((a, b) => a.name.localeCompare(b.name))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'familyParentAssignments'),
+      (snap) => {
+        state.parentAssignments = snap.docs.map((d) => normalizeParentAssignment(d.data()))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'memberAssignmentHistory'),
+      (snap) => {
+        state.memberAssignmentHistory = snap.docs
+          .map((d) => {
+            const raw = d.data()
+            return {
+              id: String(raw.id ?? d.id),
+              memberId: String(raw.memberId ?? ''),
+              previousFamilyId: typeof raw.previousFamilyId === 'string' ? raw.previousFamilyId : null,
+              newFamilyId: typeof raw.newFamilyId === 'string' ? raw.newFamilyId : null,
+              previousFamilyName: typeof raw.previousFamilyName === 'string' ? raw.previousFamilyName : null,
+              newFamilyName: typeof raw.newFamilyName === 'string' ? raw.newFamilyName : null,
+              changedAt: toIso(raw.changedAt),
+              changedBy: String(raw.changedBy ?? ''),
+              changedByName: String(raw.changedByName ?? ''),
+            } satisfies MemberAssignmentHistoryDoc
+          })
+          .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'parentAssignmentHistory'),
+      (snap) => {
+        state.parentAssignmentHistory = snap.docs
+          .map((d) => {
+            const raw = d.data()
+            return {
+              id: String(raw.id ?? d.id),
+              assignmentId: String(raw.assignmentId ?? ''),
+              familyId: String(raw.familyId ?? ''),
+              familyName: String(raw.familyName ?? ''),
+              memberId: typeof raw.memberId === 'string' ? raw.memberId : null,
+              parentName: String(raw.parentName ?? ''),
+              action: raw.action === 'ended' ? 'ended' : 'assigned',
+              role: raw.role === 'mother' ? 'mother' : 'father',
+              changedAt: toIso(raw.changedAt),
+              changedBy: String(raw.changedBy ?? ''),
+              changedByName: String(raw.changedByName ?? ''),
+            } satisfies ParentAssignmentHistoryDoc
+          })
+          .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'competitionPolicies'),
+      (snap) => {
+        state.competitionPolicies = snap.docs
+          .map((d) => normalizePolicy(d.data()))
+          .sort((a, b) => b.version - a.version)
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'semesters'),
+      (snap) => {
+        state.semesters = snap.docs
+          .map((d) => normalizeSemester(d.data()))
+          .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'activities'),
+      (snap) => {
+        state.activities = snap.docs
+          .map((d) => normalizeActivity(d.data()))
+          .sort((a, b) => b.date.localeCompare(a.date))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'participationRecords'),
+      (snap) => {
+        state.participationRecords = snap.docs.map((d) => normalizeParticipation(d.data()))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'pointTransactions'),
+      (snap) => {
+        state.pointTransactions = snap.docs
+          .map((d) => normalizePointTx(d.data()))
+          .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'users'),
+      (snap) => {
+        state.users = snap.docs
+          .map((d) => normalizeUser(d.data()))
+          .sort((a, b) => a.email.localeCompare(b.email))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'invitations'),
+      (snap) => {
+        state.invitations = snap.docs
+          .map((d) => normalizeInvitation(d.data()))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+    onSnapshot(
+      collection(db, 'auditLogs'),
+      (snap) => {
+        state.auditLogs = snap.docs
+          .map((d) => normalizeAuditLog(d.data()))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        emit()
+      },
+      (err) => onError(err),
+    ),
+  ]
+
+  return () => {
+    for (const unsub of unsubs) unsub()
+  }
+}
+
+/**
+ * Strictly role-scoped loader for Ordinary Members and Family Parents.
+ * NEVER queries memberPrivate or the full directory.
+ */
+export async function loadScopedMemberOrParentPortal(
+  profile: UserProfileDoc,
+): Promise<MemberPortalData> {
+  try {
+    let ownMember: MemberDoc | null = null
+    let ownFamily: FamilyDoc | null = null
+    let familyPeers: MemberDoc[] = []
+    let familyParents: ParentAssignmentDoc[] = []
+    let ownParticipations: ParticipationEntry[] = []
+    let ownTransactions: LedgerPointTransaction[] = []
+    let ownAssignmentHistory: MemberAssignmentHistoryDoc[] = []
+
+    if (profile.memberId) {
+      const memberSnap = await getDoc(doc(db, 'members', profile.memberId))
+      if (memberSnap.exists()) {
+        ownMember = normalizeMember(memberSnap.data())
+      }
+
+      const [partSnap, txSnap, histSnap] = await Promise.all([
+        getDocs(query(collection(db, 'participationRecords'), where('memberId', '==', profile.memberId))),
+        getDocs(query(collection(db, 'pointTransactions'), where('memberId', '==', profile.memberId))),
+        getDocs(query(collection(db, 'memberAssignmentHistory'), where('memberId', '==', profile.memberId))),
+      ])
+
+      ownParticipations = partSnap.docs
+        .map((d) => normalizeParticipation(d.data()))
+        .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+      ownTransactions = txSnap.docs
+        .map((d) => normalizePointTx(d.data()))
+        .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+      ownAssignmentHistory = histSnap.docs
+        .map((d) => {
+          const raw = d.data()
+          return {
+            id: String(raw.id ?? d.id),
+            memberId: String(raw.memberId ?? ''),
+            previousFamilyId: typeof raw.previousFamilyId === 'string' ? raw.previousFamilyId : null,
+            newFamilyId: typeof raw.newFamilyId === 'string' ? raw.newFamilyId : null,
+            previousFamilyName: typeof raw.previousFamilyName === 'string' ? raw.previousFamilyName : null,
+            newFamilyName: typeof raw.newFamilyName === 'string' ? raw.newFamilyName : null,
+            changedAt: toIso(raw.changedAt),
+            changedBy: String(raw.changedBy ?? ''),
+            changedByName: String(raw.changedByName ?? ''),
+          } satisfies MemberAssignmentHistoryDoc
+        })
+        .sort((a, b) => b.changedAt.localeCompare(a.changedAt))
+    }
+
+    if (profile.memberFamilyId) {
+      const famSnap = await getDoc(doc(db, 'families', profile.memberFamilyId))
+      if (famSnap.exists()) {
+        ownFamily = normalizeFamily(famSnap.data())
+      }
+      const [peersSnap, parentsSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'members'),
+            where('status', '==', 'active'),
+            where('familyId', '==', profile.memberFamilyId),
+          ),
+        ),
+        getDocs(
+          query(
+            collection(db, 'familyParentAssignments'),
+            where('familyId', '==', profile.memberFamilyId),
+            where('status', '==', 'current'),
+          ),
+        ),
+      ])
+      familyPeers = peersSnap.docs
+        .map((d) => normalizeMember(d.data()))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+      familyParents = parentsSnap.docs.map((d) => normalizeParentAssignment(d.data()))
+    }
+
+    // Load guided families for Family Parents (independent of own memberFamilyId!)
+    const guidedFamilies: ScopedGuidedFamily[] = []
+    for (const guidedFamilyId of profile.parentFamilyIds) {
+      const famSnap = await getDoc(doc(db, 'families', guidedFamilyId))
+      if (!famSnap.exists()) continue
+      const family = normalizeFamily(famSnap.data())
+      const [membersSnap, parentsSnap, famActivitiesSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, 'members'),
+            where('status', '==', 'active'),
+            where('familyId', '==', guidedFamilyId),
+          ),
+        ),
+        getDocs(
+          query(
+            collection(db, 'familyParentAssignments'),
+            where('familyId', '==', guidedFamilyId),
+            where('status', '==', 'current'),
+          ),
+        ),
+        getDocs(query(collection(db, 'activities'), where('familyId', '==', guidedFamilyId))),
+      ])
+
+      guidedFamilies.push({
+        family,
+        activeMembers: membersSnap.docs
+          .map((d) => normalizeMember(d.data()))
+          .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+        currentParents: parentsSnap.docs.map((d) => normalizeParentAssignment(d.data())),
+        activities: famActivitiesSnap.docs
+          .map((d) => normalizeActivity(d.data()))
+          .sort((a, b) => b.date.localeCompare(a.date)),
+      })
+    }
+
+    // Department-wide activities + own family activities
+    const deptActSnap = await getDocs(
+      query(collection(db, 'activities'), where('familyId', '==', null)),
+    )
+    const activityMap = new Map<string, ActivityRecord>()
+    for (const d of deptActSnap.docs) {
+      const act = normalizeActivity(d.data())
+      activityMap.set(act.id, act)
+    }
+    if (profile.memberFamilyId) {
+      const ownFamActSnap = await getDocs(
+        query(collection(db, 'activities'), where('familyId', '==', profile.memberFamilyId)),
+      )
+      for (const d of ownFamActSnap.docs) {
+        const act = normalizeActivity(d.data())
+        activityMap.set(act.id, act)
+      }
+    }
+
+    const [semestersSnap, policiesSnap] = await Promise.all([
+      getDocs(collection(db, 'semesters')),
+      getDocs(query(collection(db, 'competitionPolicies'), where('status', '==', 'approved'))),
+    ])
+
+    const semesters = semestersSnap.docs
+      .map((d) => normalizeSemester(d.data()))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    const activeSemester = semesters.find((s) => s.status === 'active') ?? semesters[0] ?? null
+    const approvedPolicy =
+      policiesSnap.docs
+        .map((d) => normalizePolicy(d.data()))
+        .sort((a, b) => b.version - a.version)[0] ?? null
+
+    return {
+      ownMember,
+      ownFamily,
+      familyPeers,
+      familyParents,
+      guidedFamilies,
+      activities: Array.from(activityMap.values()).sort((a, b) => b.date.localeCompare(a.date)),
+      ownParticipations,
+      ownTransactions,
+      ownAssignmentHistory,
+      activeSemester,
+      approvedPolicy,
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'scoped-portal')
+  }
+}
+
+/**
+ * Live listener for Google-signed-in Members / Family Parents.
+ * Re-loads their strictly role-scoped portal whenever leader-assigned activities,
+ * participation records, or point transactions change.
+ */
+export function subscribeScopedMemberOrParentPortal(
+  profile: UserProfileDoc,
+  onData: (data: MemberPortalData) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  let cancelled = false
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  const triggerRefresh = () => {
+    if (cancelled) return
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      void loadScopedMemberOrParentPortal(profile)
+        .then((data) => {
+          if (!cancelled) onData(data)
+        })
+        .catch((err) => {
+          if (!cancelled) onError(err)
+        })
+    }, 120)
+  }
+
+  triggerRefresh()
+
+  const unsubs: Array<() => void> = [
+    onSnapshot(
+      query(collection(db, 'activities'), where('familyId', '==', null)),
+      () => triggerRefresh(),
+      (err) => onError(err),
+    ),
+  ]
+
+  if (profile.memberFamilyId) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'activities'), where('familyId', '==', profile.memberFamilyId)),
+        () => triggerRefresh(),
+        (err) => onError(err),
+      ),
+    )
+  }
+
+  if (profile.memberId) {
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'participationRecords'), where('memberId', '==', profile.memberId)),
+        () => triggerRefresh(),
+        (err) => onError(err),
+      ),
+      onSnapshot(
+        query(collection(db, 'pointTransactions'), where('memberId', '==', profile.memberId)),
+        () => triggerRefresh(),
+        (err) => onError(err),
+      ),
+    )
+  }
+
+  return () => {
+    cancelled = true
+    if (timer) clearTimeout(timer)
+    for (const unsub of unsubs) unsub()
+  }
+}
+
+// =============================================================================
+// LEADER WRITE MUTATIONS (ATOMIC + AUDIT-LOGGED)
+// =============================================================================
+
+async function syncLinkedUsersForMember(
+  batch: ReturnType<typeof writeBatch>,
+  allUsers: UserProfileDoc[],
+  memberId: string,
+  nextMemberFamilyId: string | null,
+  nextParentFamilyIds?: string[],
+) {
+  for (const user of allUsers) {
+    if (user.memberId !== memberId) continue
+    batch.update(doc(db, 'users', user.uid), {
+      memberFamilyId: nextMemberFamilyId,
+      parentFamilyIds: nextParentFamilyIds ?? user.parentFamilyIds,
+      updatedAt: serverTimestamp(),
+    })
+  }
+}
+
+export async function loadMemberPortalByCode(
+  rawCode: string,
+): Promise<MemberCodePortalDoc | null> {
+  const code = normalizeMemberCode(rawCode)
+  if (!isValidMemberCode(code)) {
+    throw new Error('Enter a 3-digit ID number.')
+  }
+  try {
+    const snap = await getDoc(doc(db, 'memberPortals', code))
+    if (!snap.exists()) return null
+    return normalizeMemberPortal(snap.data())
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `memberPortals/${code}`)
+  }
+}
+
+/**
+ * Real-time listener on memberPortals/{code}.
+ * Whenever the leader assigns a new task/activity, records participation,
+ * or updates points, the member's screen updates automatically without reload.
+ */
+export function subscribeMemberPortalByCode(
+  rawCode: string,
+  onData: (portal: MemberCodePortalDoc | null) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  const code = normalizeMemberCode(rawCode)
+  if (!isValidMemberCode(code)) {
+    onError(new Error('Enter a 3-digit ID number.'))
+    return () => {}
+  }
+
+  return onSnapshot(
+    doc(db, 'memberPortals', code),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null)
+        return
+      }
+      onData(normalizeMemberPortal(snap.data()))
+    },
+    (err) => onError(err),
+  )
+}
+
+export async function updateMemberPortalPhoto(
+  rawCode: string,
+  photoDataUrl: string | null,
+): Promise<void> {
+  const code = normalizeMemberCode(rawCode)
+  if (!isValidMemberCode(code)) {
+    throw new Error('Invalid member ID.')
+  }
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'memberPortals', code), {
+      photoDataUrl,
+      updatedAt: serverTimestamp(),
+    })
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `memberPortals/${code}`)
+  }
+}
+
+export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<{
+  codesBackfilled: number
+  portalsSynced: number
+}> {
+  try {
+    const [
+      membersSnap,
+      familiesSnap,
+      parentsSnap,
+      activitiesSnap,
+      participationSnap,
+      pointTxSnap,
+      semestersSnap,
+      policiesSnap,
+      existingPortalsSnap,
+    ] = await Promise.all([
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'families')),
+      getDocs(collection(db, 'familyParentAssignments')),
+      getDocs(collection(db, 'activities')),
+      getDocs(collection(db, 'participationRecords')),
+      getDocs(collection(db, 'pointTransactions')),
+      getDocs(collection(db, 'semesters')),
+      getDocs(collection(db, 'competitionPolicies')),
+      getDocs(collection(db, 'memberPortals')),
+    ])
+
+    const existingPhotosByCode = new Map<string, string | null>()
+    for (const portalDoc of existingPortalsSnap.docs) {
+      const photo = portalDoc.data().photoDataUrl
+      existingPhotosByCode.set(portalDoc.id, typeof photo === 'string' ? photo : null)
+    }
+
+    const rawMembers = membersSnap.docs.map((d) => ({
+      id: d.id,
+      raw: d.data(),
+      normalized: normalizeMember(d.data()),
+    }))
+    const families = familiesSnap.docs.map((d) => normalizeFamily(d.data()))
+    const parents = parentsSnap.docs.map((d) => normalizeParentAssignment(d.data()))
+    const activities = activitiesSnap.docs.map((d) => normalizeActivity(d.data()))
+    const participationRecords = participationSnap.docs.map((d) => normalizeParticipation(d.data()))
+    const pointTransactions = pointTxSnap.docs.map((d) => normalizePointTx(d.data()))
+    const semesters = semestersSnap.docs
+      .map((d) => normalizeSemester(d.data()))
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    const policies = policiesSnap.docs
+      .map((d) => normalizePolicy(d.data()))
+      .sort((a, b) => b.version - a.version)
+
+    const activeSemester = semesters.find((s) => s.status === 'active') ?? semesters[0] ?? null
+    const approvedPolicy = policies.find((p) => isPolicyConfigured(p)) ?? null
+
+    const usedCodes = new Set<string>()
+    for (const item of rawMembers) {
+      const code = item.normalized.memberCode
+      if (isValidMemberCode(code)) usedCodes.add(code)
+    }
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+    let codesBackfilled = 0
+    const allNormalizedMembers = rawMembers.map((r) => r.normalized)
+
+    for (const item of rawMembers) {
+      const member = item.normalized
+      let code = member.memberCode ?? null
+      const storedOnDoc = typeof item.raw.memberCode === 'string' ? item.raw.memberCode : null
+
+      if (!isValidMemberCode(code)) {
+        code = allocateNextMemberCode(usedCodes)
+        usedCodes.add(code)
+      }
+
+      if (storedOnDoc !== code) {
+        codesBackfilled += 1
+        const nextVersion = (typeof item.raw.version === 'number' ? item.raw.version : 1) + 1
+        const assignedCode = code
+        ops.push((b) =>
+          b.update(doc(db, 'members', member.id), {
+            memberCode: assignedCode,
+            version: nextVersion,
+            updatedAt: serverTimestamp(),
+            updatedBy: actor.uid,
+          }),
+        )
+      }
+
+      const snapshot = computeMemberPortalSnapshot({
+        member,
+        code,
+        existingPhotoDataUrl: existingPhotosByCode.get(code) ?? member.photoDataUrl ?? null,
+        families,
+        members: allNormalizedMembers,
+        parentAssignments: parents,
+        activities,
+        participationRecords,
+        pointTransactions,
+        activeSemesterId: activeSemester?.id ?? null,
+        approvedPolicy,
+      })
+
+      ops.push((b) =>
+        b.set(doc(db, 'memberPortals', code), {
+          code: snapshot.code,
+          memberId: snapshot.memberId,
+          fullName: snapshot.fullName,
+          status: snapshot.status,
+          photoDataUrl: snapshot.photoDataUrl,
+          familyId: snapshot.familyId,
+          familyName: snapshot.familyName,
+          parents: snapshot.parents,
+          familyMembers: snapshot.familyMembers,
+          individualPoints: snapshot.individualPoints,
+          familyPoints: snapshot.familyPoints,
+          evaluationLabel: snapshot.evaluationLabel,
+          attendanceRate: snapshot.attendanceRate,
+          activities: snapshot.activities,
+          updatedAt: serverTimestamp(),
+        }),
+      )
+    }
+
+    if (ops.length > 0) {
+      await commitOperationsInChunks(ops)
+    }
+    return { codesBackfilled, portalsSynced: rawMembers.length }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'memberPortals')
+  }
+}
+
+export async function addMemberRecord(
+  actor: ActorInfo,
+  input: { fullName: string; phoneNumber: string },
+  existingCodes: string[] = [],
+): Promise<{ memberId: string; memberCode: string }> {
+  const fullName = input.fullName.trim().slice(0, 160)
+  if (!fullName) throw new Error('Enter the member full name.')
+
+  const memberId = makeId('mem')
+  const phoneNumber = input.phoneNumber.trim().slice(0, 40)
+  const memberCode = allocateNextMemberCode(existingCodes)
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'members', memberId), {
+      id: memberId,
+      fullName,
+      status: 'active',
+      familyId: null,
+      memberCode,
+      photoDataUrl: null,
+      version: 1,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
+    })
+
+    batch.set(doc(db, 'memberPortals', memberCode), {
+      code: memberCode,
+      memberId,
+      fullName,
+      status: 'active',
+      photoDataUrl: null,
+      familyId: null,
+      familyName: null,
+      parents: [],
+      familyMembers: [],
+      individualPoints: DEFAULT_MEMBER_STARTING_POINTS,
+      familyPoints: 0,
+      evaluationLabel: 'Pending',
+      attendanceRate: 0,
+      activities: [],
+      updatedAt: serverTimestamp(),
+    })
+
+    if (phoneNumber) {
+      batch.set(doc(db, 'memberPrivate', memberId), {
+        memberId,
+        phoneNumber,
+        updatedAt: serverTimestamp(),
+        updatedBy: actor.uid,
+      })
+    }
+
+    const log = auditLogPayload(
+      actor,
+      'member.created',
+      'members',
+      memberId,
+      `Added active member ${fullName} (#${memberCode}).`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return { memberId, memberCode }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `members/${memberId}`)
+  }
+}
+
+export async function updateMemberRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    memberId: string
+    fullName: string
+    phoneNumber: string
+    status: 'active' | 'inactive'
+  },
+): Promise<void> {
+  const existing = workspace.members.find((m) => m.id === input.memberId)
+  if (!existing) throw new Error('Member record not found.')
+
+  const fullName = input.fullName.trim().slice(0, 160)
+  if (!fullName) throw new Error('Enter the member full name.')
+  const phoneNumber = input.phoneNumber.trim().slice(0, 40)
+
+  const isInactivating = existing.status === 'active' && input.status === 'inactive'
+  const nextFamilyId = isInactivating ? null : existing.familyId
+
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'members', existing.id), {
+      fullName,
+      status: input.status,
+      familyId: nextFamilyId,
+      version: existing.version + 1,
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
+    })
+
+    if (phoneNumber) {
+      batch.set(doc(db, 'memberPrivate', existing.id), {
+        memberId: existing.id,
+        phoneNumber,
+        updatedAt: serverTimestamp(),
+        updatedBy: actor.uid,
+      })
+    } else if (workspace.memberPrivateMap[existing.id]) {
+      await deleteDoc(doc(db, 'memberPrivate', existing.id))
+    }
+
+    if (isInactivating) {
+      if (existing.familyId) {
+        const prevFam = workspace.families.find((f) => f.id === existing.familyId)
+        const histId = makeId('mah')
+        batch.set(doc(db, 'memberAssignmentHistory', histId), {
+          id: histId,
+          memberId: existing.id,
+          previousFamilyId: existing.familyId,
+          newFamilyId: null,
+          previousFamilyName: prevFam?.name ?? null,
+          newFamilyName: null,
+          changedAt: serverTimestamp(),
+          changedBy: actor.uid,
+          changedByName: actor.displayName,
+        })
+      }
+
+      // End all current parent assignments for this inactivated member
+      const currentParentRoles = workspace.parentAssignments.filter(
+        (p) => p.memberId === existing.id && p.status === 'current',
+      )
+      for (const assignment of currentParentRoles) {
+        const fam = workspace.families.find((f) => f.id === assignment.familyId)
+        batch.update(doc(db, 'familyParentAssignments', assignment.id), {
+          status: 'ended',
+          endedAt: serverTimestamp(),
+          endedBy: actor.uid,
+        })
+        const phId = makeId('pah')
+        batch.set(doc(db, 'parentAssignmentHistory', phId), {
+          id: phId,
+          assignmentId: assignment.id,
+          familyId: assignment.familyId,
+          familyName: fam?.name ?? assignment.familyId,
+          memberId: existing.id,
+          parentName: fullName,
+          action: 'ended',
+          role: assignment.role,
+          changedAt: serverTimestamp(),
+          changedBy: actor.uid,
+          changedByName: actor.displayName,
+        })
+      }
+
+      await syncLinkedUsersForMember(batch, workspace.users, existing.id, null, [])
+    }
+
+    const log = auditLogPayload(
+      actor,
+      isInactivating ? 'member.inactivated' : 'member.updated',
+      'members',
+      existing.id,
+      isInactivating
+        ? `Marked ${fullName} inactive and cleared active family/parent roles while preserving history.`
+        : `Updated member record for ${fullName} (status: ${input.status}).`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members/${existing.id}`)
+  }
+}
+
+export async function createFamilyRecord(actor: ActorInfo, name: string): Promise<string> {
+  const trimmed = name.trim().slice(0, 160)
+  if (!trimmed) throw new Error('Enter a family name.')
+  const id = makeId('fam')
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'families', id), {
+      id,
+      name: trimmed,
+      status: 'active',
+      version: 1,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
+    })
+    const log = auditLogPayload(actor, 'family.created', 'families', id, `Created family ${trimmed}.`)
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return id
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `families/${id}`)
+  }
+}
+
+export async function renameFamilyRecord(
+  actor: ActorInfo,
+  family: FamilyDoc,
+  nextName: string,
+): Promise<void> {
+  const trimmed = nextName.trim().slice(0, 160)
+  if (!trimmed) throw new Error('Enter a family name.')
+
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'families', family.id), {
+      name: trimmed,
+      version: family.version + 1,
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
+    })
+    const log = auditLogPayload(
+      actor,
+      'family.renamed',
+      'families',
+      family.id,
+      `Renamed family from "${family.name}" to "${trimmed}".`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `families/${family.id}`)
+  }
+}
+
+export async function archiveFamilyRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  familyId: string,
+): Promise<void> {
+  const family = workspace.families.find((f) => f.id === familyId)
+  if (!family) throw new Error('Family not found.')
+
+  const guard = canArchiveFamily({
+    familyId,
+    members: workspace.members,
+    parentAssignments: workspace.parentAssignments,
+  })
+  if (!guard.allowed) {
+    throw new Error(guard.reason)
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const famRef = doc(db, 'families', familyId)
+      const famSnap = await tx.get(famRef)
+      if (!famSnap.exists()) throw new Error('Family not found.')
+      const currentVersion = Number(famSnap.data().version ?? 1)
+      tx.update(famRef, {
+        status: 'archived',
+        version: currentVersion + 1,
+        updatedAt: serverTimestamp(),
+        updatedBy: actor.uid,
+      })
+      const log = auditLogPayload(
+        actor,
+        'family.archived',
+        'families',
+        familyId,
+        `Archived empty family "${family.name}".`,
+      )
+      tx.set(doc(db, 'auditLogs', log.id), log.data)
+    })
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `families/${familyId}`)
+  }
+}
+
+export async function assignMemberFamilyRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  memberId: string,
+  targetFamilyId: string | null,
+): Promise<void> {
+  const member = workspace.members.find((m) => m.id === memberId)
+  if (!member) throw new Error('Member not found.')
+  if (targetFamilyId && member.status !== 'active') {
+    throw new Error('Inactive members cannot be assigned to a family.')
+  }
+  const targetFamily = targetFamilyId
+    ? workspace.families.find((f) => f.id === targetFamilyId && f.status === 'active')
+    : null
+  if (targetFamilyId && !targetFamily) {
+    throw new Error('Target family must be active.')
+  }
+  if (member.familyId === targetFamilyId) return
+
+  const previousFamily = member.familyId
+    ? workspace.families.find((f) => f.id === member.familyId)
+    : null
+
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'members', member.id), {
+      familyId: targetFamilyId,
+      version: member.version + 1,
+      updatedAt: serverTimestamp(),
+      updatedBy: actor.uid,
+    })
+
+    const histId = makeId('mah')
+    batch.set(doc(db, 'memberAssignmentHistory', histId), {
+      id: histId,
+      memberId: member.id,
+      previousFamilyId: member.familyId,
+      newFamilyId: targetFamilyId,
+      previousFamilyName: previousFamily?.name ?? null,
+      newFamilyName: targetFamily?.name ?? null,
+      changedAt: serverTimestamp(),
+      changedBy: actor.uid,
+      changedByName: actor.displayName,
+    })
+
+    await syncLinkedUsersForMember(batch, workspace.users, member.id, targetFamilyId)
+
+    const log = auditLogPayload(
+      actor,
+      targetFamilyId ? 'member.family_assigned' : 'member.family_unassigned',
+      'members',
+      member.id,
+      targetFamilyId
+        ? `Assigned ${member.fullName} to ${targetFamily?.name ?? targetFamilyId}.`
+        : `Unassigned ${member.fullName} from ${previousFamily?.name ?? 'previous family'}.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `members/${member.id}`)
+  }
+}
+
+export async function assignFamilyParentRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    familyId: string
+    memberId: string
+    role: 'mother' | 'father'
+  },
+): Promise<void> {
+  const family = workspace.families.find((f) => f.id === input.familyId && f.status === 'active')
+  if (!family) throw new Error('Select an active family.')
+
+  const member = workspace.members.find((m) => m.id === input.memberId && m.status === 'active')
+  if (!member) throw new Error('Select an active member to serve as family parent.')
+
+  const duplicate = workspace.parentAssignments.some(
+    (p) => p.familyId === family.id && p.memberId === member.id && p.status === 'current',
+  )
+  if (duplicate) {
+    throw new Error(`${member.fullName} is already assigned as a current parent for ${family.name}.`)
+  }
+
+  const linkedUser = workspace.users.find((u) => u.memberId === member.id)
+  const assignmentId = makeId('par')
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'familyParentAssignments', assignmentId), {
+      id: assignmentId,
+      familyId: family.id,
+      memberId: member.id,
+      parentUserId: linkedUser?.uid ?? null,
+      parentName: member.fullName,
+      role: input.role,
+      status: 'current',
+      assignedAt: serverTimestamp(),
+      assignedBy: actor.uid,
+      endedAt: null,
+      endedBy: null,
+    })
+
+    const phId = makeId('pah')
+    batch.set(doc(db, 'parentAssignmentHistory', phId), {
+      id: phId,
+      assignmentId,
+      familyId: family.id,
+      familyName: family.name,
+      memberId: member.id,
+      parentName: member.fullName,
+      action: 'assigned',
+      role: input.role,
+      changedAt: serverTimestamp(),
+      changedBy: actor.uid,
+      changedByName: actor.displayName,
+    })
+
+    if (linkedUser) {
+      const nextParentIds = Array.from(new Set([...linkedUser.parentFamilyIds, family.id])).slice(0, 10)
+      batch.update(doc(db, 'users', linkedUser.uid), {
+        parentFamilyIds: nextParentIds,
+        updatedAt: serverTimestamp(),
+      })
+    }
+
+    const log = auditLogPayload(
+      actor,
+      'parent.assigned',
+      'familyParentAssignments',
+      assignmentId,
+      `Assigned ${member.fullName} as ${input.role === 'mother' ? 'Mother' : 'Father'} for ${family.name}.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `familyParentAssignments/${assignmentId}`)
+  }
+}
+
+export async function endFamilyParentRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  assignmentId: string,
+): Promise<void> {
+  const assignment = workspace.parentAssignments.find(
+    (p) => p.id === assignmentId && p.status === 'current',
+  )
+  if (!assignment) throw new Error('Current parent assignment not found.')
+  const family = workspace.families.find((f) => f.id === assignment.familyId)
+
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'familyParentAssignments', assignment.id), {
+      status: 'ended',
+      endedAt: serverTimestamp(),
+      endedBy: actor.uid,
+    })
+
+    const phId = makeId('pah')
+    batch.set(doc(db, 'parentAssignmentHistory', phId), {
+      id: phId,
+      assignmentId: assignment.id,
+      familyId: assignment.familyId,
+      familyName: family?.name ?? assignment.familyId,
+      memberId: assignment.memberId,
+      parentName: assignment.parentName,
+      action: 'ended',
+      role: assignment.role,
+      changedAt: serverTimestamp(),
+      changedBy: actor.uid,
+      changedByName: actor.displayName,
+    })
+
+    if (assignment.memberId) {
+      const remainingParentFamilies = workspace.parentAssignments
+        .filter(
+          (p) =>
+            p.memberId === assignment.memberId &&
+            p.status === 'current' &&
+            p.id !== assignment.id,
+        )
+        .map((p) => p.familyId)
+      const linkedUsers = workspace.users.filter((u) => u.memberId === assignment.memberId)
+      for (const user of linkedUsers) {
+        batch.update(doc(db, 'users', user.uid), {
+          parentFamilyIds: Array.from(new Set(remainingParentFamilies)).slice(0, 10),
+          updatedAt: serverTimestamp(),
+        })
+      }
+    }
+
+    const log = auditLogPayload(
+      actor,
+      'parent.ended',
+      'familyParentAssignments',
+      assignment.id,
+      `Ended ${assignment.role === 'mother' ? 'Mother' : 'Father'} responsibility for ${assignment.parentName} in ${family?.name ?? assignment.familyId}.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `familyParentAssignments/${assignment.id}`)
+  }
+}
+
+export async function saveCompetitionPolicyRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    name: string
+    startingPoints: number
+    comparisonMethod: ComparisonMethod
+    pointsByStatus: PointsByStatusMap
+    allowManualAdjustments: boolean
+    notes: string
+    approveImmediately: boolean
+  },
+): Promise<string> {
+  const trimmedName = input.name.trim().slice(0, 160)
+  if (!trimmedName) throw new Error('Enter a policy name.')
+  if (input.approveImmediately && input.comparisonMethod === 'unconfigured') {
+    throw new Error('Select a fair comparison method before approving this policy.')
+  }
+
+  const nextVersion =
+    workspace.competitionPolicies.reduce((max, p) => Math.max(max, p.version), 0) + 1
+  const id = makeId('pol')
+
+  try {
+    const batch = writeBatch(db)
+    if (input.approveImmediately) {
+      for (const existing of workspace.competitionPolicies) {
+        if (existing.status === 'approved') {
+          batch.update(doc(db, 'competitionPolicies', existing.id), {
+            status: 'retired',
+            updatedAt: serverTimestamp(),
+          })
+        }
+      }
+    }
+
+    batch.set(doc(db, 'competitionPolicies', id), {
+      id,
+      version: nextVersion,
+      name: trimmedName,
+      status: input.approveImmediately ? 'approved' : 'draft',
+      startingPoints: Math.max(0, Math.min(1000, Math.round(input.startingPoints))),
+      comparisonMethod: input.comparisonMethod,
+      pointsByStatus: input.pointsByStatus,
+      allowManualAdjustments: input.allowManualAdjustments,
+      notes: input.notes.trim().slice(0, 1000),
+      approvedBy: input.approveImmediately ? actor.uid : null,
+      approvedAt: input.approveImmediately ? serverTimestamp() : null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+
+    const log = auditLogPayload(
+      actor,
+      input.approveImmediately ? 'policy.approved' : 'policy.draft_saved',
+      'competitionPolicies',
+      id,
+      `${input.approveImmediately ? 'Approved' : 'Saved draft'} competition policy "${trimmedName}" (v${nextVersion}).`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return id
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `competitionPolicies/${id}`)
+  }
+}
+
+export async function startSemesterRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: { name: string; startDate: string },
+): Promise<string> {
+  const trimmed = input.name.trim().slice(0, 160)
+  if (!trimmed) throw new Error('Enter a semester name.')
+  if (!isValidCalendarDate(input.startDate)) {
+    throw new Error('Enter a valid calendar start date (YYYY-MM-DD).')
+  }
+  if (workspace.semesters.some((s) => s.status === 'active')) {
+    throw new Error('Close the current active semester before starting a new one.')
+  }
+
+  const approvedPolicy =
+    workspace.competitionPolicies.find((p) => isPolicyConfigured(p)) ?? null
+  const id = makeId('sem')
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'semesters', id), {
+      id,
+      name: trimmed,
+      startDate: input.startDate,
+      endDate: null,
+      status: 'active',
+      policyId: approvedPolicy?.id ?? null,
+      policyVersion: approvedPolicy?.version ?? null,
+      policySnapshot: approvedPolicy
+        ? {
+            name: approvedPolicy.name,
+            version: approvedPolicy.version,
+            comparisonMethod: approvedPolicy.comparisonMethod,
+            startingPoints: approvedPolicy.startingPoints,
+            pointsByStatus: approvedPolicy.pointsByStatus,
+          }
+        : null,
+      startedAt: serverTimestamp(),
+      closedAt: null,
+      finalFamilySnapshots: null,
+      recognitionRecords: [],
+      createdBy: actor.uid,
+    })
+
+    const log = auditLogPayload(
+      actor,
+      'semester.started',
+      'semesters',
+      id,
+      `Started semester "${trimmed}" (${approvedPolicy ? `policy v${approvedPolicy.version}` : 'no competition policy configured yet'}).`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return id
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `semesters/${id}`)
+  }
+}
+
+export async function closeSemesterRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  semester: SemesterDoc,
+  endDate: string,
+): Promise<void> {
+  if (!isValidCalendarDate(endDate)) {
+    throw new Error('Enter a valid closing calendar date (YYYY-MM-DD).')
+  }
+  const policy =
+    workspace.competitionPolicies.find((p) => p.id === semester.policyId) ??
+    workspace.competitionPolicies.find((p) => isPolicyConfigured(p)) ??
+    null
+
+  const report = calculateFairFamilyScores({
+    policy,
+    semesterId: semester.id,
+    families: workspace.families,
+    members: workspace.members,
+    participationRecords: workspace.participationRecords,
+    transactions: workspace.pointTransactions,
+  })
+
+  const snapshots = report.configured
+    ? Object.fromEntries(
+        report.families.map((f) => [
+          f.familyId,
+          {
+            familyName: f.familyName,
+            normalizedScore: f.normalizedScore,
+            rawPoints: f.rawPoints,
+            eligibleMemberCount: f.eligibleMemberCount,
+            participationRatePercent: f.participationRatePercent,
+          },
+        ]),
+      )
+    : null
+
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'semesters', semester.id), {
+      status: 'closed',
+      endDate,
+      closedAt: serverTimestamp(),
+      finalFamilySnapshots: snapshots,
+    })
+    const log = auditLogPayload(
+      actor,
+      'semester.closed',
+      'semesters',
+      semester.id,
+      `Closed semester "${semester.name}" and froze final records.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `semesters/${semester.id}`)
+  }
+}
+
+export async function createActivityRecord(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    name: string
+    category: ActivityCategory
+    date: string
+    time: string
+    semesterId: string
+    familyId: string | null
+    participationRequirement: ParticipationRequirement
+  },
+): Promise<string> {
+  const activeFamilyIds = new Set(
+    workspace.families.filter((f) => f.status === 'active').map((f) => f.id),
+  )
+  const validationError = validateActivityInput({
+    name: input.name,
+    category: input.category,
+    date: input.date,
+    time: input.time,
+    familyId: input.category === 'family-meeting' ? input.familyId : null,
+    activeFamilyIds,
+  })
+  if (validationError) throw new Error(validationError)
+
+  const id = makeId('act')
+  const effectiveFamilyId = input.category === 'family-meeting' ? input.familyId : null
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'activities', id), {
+      id,
+      name: input.name.trim().slice(0, 160),
+      category: input.category,
+      date: input.date,
+      time: input.time.trim().slice(0, 20),
+      semesterId: input.semesterId,
+      familyId: effectiveFamilyId,
+      participationRequirement: input.participationRequirement,
+      createdAt: serverTimestamp(),
+      createdBy: actor.uid,
+    })
+
+    const log = auditLogPayload(
+      actor,
+      'activity.created',
+      'activities',
+      id,
+      `Created activity "${input.name.trim()}" on ${input.date}.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return id
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `activities/${id}`)
+  }
+}
+
+export async function recordMemberParticipation(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    activity: ActivityRecord
+    member: MemberDoc
+    status: ExtendedParticipationStatus
+    note?: string
+  },
+): Promise<void> {
+  const recordId = `part_${input.activity.id}_${input.member.id}`.replace(/[^a-zA-Z0-9_-]/g, '')
+  const existing = workspace.participationRecords.find(
+    (r) => r.activityId === input.activity.id && r.memberId === input.member.id,
+  )
+  if (existing && existing.status === input.status) return
+
+  const semester = workspace.semesters.find((s) => s.id === input.activity.semesterId)
+  const approvedPolicy =
+    workspace.competitionPolicies.find((p) => p.id === semester?.policyId && isPolicyConfigured(p)) ??
+    workspace.competitionPolicies.find((p) => isPolicyConfigured(p)) ??
+    null
+
+  const nextRevisions = existing
+    ? [
+        ...existing.revisions.slice(-49),
+        {
+          previousStatus: existing.status,
+          newStatus: input.status,
+          changedAt: new Date().toISOString(),
+          changedBy: actor.uid,
+          changedByName: actor.displayName,
+          ...(input.note?.trim() ? { note: input.note.trim().slice(0, 200) } : {}),
+        },
+      ]
+    : []
+
+  const familyIdAtTime = existing ? existing.familyIdAtTime : input.member.familyId
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'participationRecords', existing?.id ?? recordId), {
+      id: existing?.id ?? recordId,
+      activityId: input.activity.id,
+      semesterId: input.activity.semesterId,
+      memberId: input.member.id,
+      memberName: input.member.fullName,
+      familyIdAtTime,
+      status: input.status,
+      recordedAt: serverTimestamp(),
+      recordedBy: actor.uid,
+      recordedByName: actor.displayName,
+      revisions: nextRevisions,
+    })
+
+    // Only emit point transactions when an approved competition policy is configured!
+    if (approvedPolicy) {
+      const previousPoints = existing
+        ? getPointsForParticipationStatus(approvedPolicy, existing.status)
+        : 0
+      const nextPoints = getPointsForParticipationStatus(approvedPolicy, input.status)
+      const delta = nextPoints - previousPoints
+
+      if (delta !== 0) {
+        const txId = makeId('tx')
+        batch.set(doc(db, 'pointTransactions', txId), {
+          id: txId,
+          semesterId: input.activity.semesterId,
+          policyVersion: approvedPolicy.version,
+          activityId: input.activity.id,
+          participationId: existing?.id ?? recordId,
+          category: input.activity.category,
+          memberId: input.member.id,
+          familyIdAtTime,
+          amount: delta,
+          source: 'participation',
+          reversesTransactionId: null,
+          reason: `${input.activity.name}: ${input.status} (policy v${approvedPolicy.version})`,
+          recordedAt: serverTimestamp(),
+          recordedBy: actor.uid,
+          recordedByName: actor.displayName,
+        })
+      }
+    }
+
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `participationRecords/${recordId}`)
+  }
+}
+
+export async function recordManualPointTransaction(
+  actor: ActorInfo,
+  input: {
+    semesterId: string
+    memberId: string | null
+    familyIdAtTime: string | null
+    category: string
+    amount: number
+    source: PointTransactionSource
+    reason: string
+  },
+): Promise<string> {
+  const trimmedReason = input.reason.trim().slice(0, 400)
+  if (!trimmedReason) throw new Error('Enter a clear reason for this contribution entry.')
+  const rounded = Math.round(input.amount)
+  if (!Number.isFinite(rounded) || rounded === 0 || rounded < -1000 || rounded > 1000) {
+    throw new Error('Amount must be a non-zero integer between -1000 and 1000.')
+  }
+
+  const txId = makeId('tx')
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'pointTransactions', txId), {
+      id: txId,
+      semesterId: input.semesterId,
+      policyVersion: null,
+      activityId: null,
+      participationId: null,
+      category: input.category.slice(0, 80),
+      memberId: input.memberId,
+      familyIdAtTime: input.familyIdAtTime,
+      amount: rounded,
+      source: input.source,
+      reversesTransactionId: null,
+      reason: trimmedReason,
+      recordedAt: serverTimestamp(),
+      recordedBy: actor.uid,
+      recordedByName: actor.displayName,
+    })
+
+    const log = auditLogPayload(
+      actor,
+      'points.recorded',
+      'pointTransactions',
+      txId,
+      `Recorded ${rounded > 0 ? `+${rounded}` : rounded} contribution entry (${trimmedReason}).`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return txId
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `pointTransactions/${txId}`)
+  }
+}
+
+export async function reversePointTransactionRecord(
+  actor: ActorInfo,
+  original: LedgerPointTransaction,
+  reason: string,
+): Promise<string> {
+  const txId = makeId('txrev')
+  const reversal = createReversalTransaction({
+    id: txId,
+    original,
+    reason,
+    recordedAt: new Date().toISOString(),
+    recordedBy: actor.uid,
+    recordedByName: actor.displayName,
+  })
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'pointTransactions', txId), {
+      ...reversal,
+      recordedAt: serverTimestamp(),
+    })
+
+    const log = auditLogPayload(
+      actor,
+      'points.reversed',
+      'pointTransactions',
+      txId,
+      `Reversed transaction ${original.id} (${reversal.amount}): ${reversal.reason}`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+    return txId
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `pointTransactions/${txId}`)
+  }
+}
+
+// =============================================================================
+// LEADER ACCOUNT PROVISIONING & INVITATIONS
+// =============================================================================
+
+export async function createAccountInvitation(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    targetEmail: string
+    role: 'leader' | 'member'
+    memberId: string | null
+    expiresHours?: number
+  },
+): Promise<{ rawCode: string; codeHash: string; expiresAt: string }> {
+  const targetEmail = input.targetEmail.trim().toLowerCase()
+  if (!targetEmail || !targetEmail.includes('@')) {
+    throw new Error('Enter a valid email address.')
+  }
+
+  const linkedMember = input.memberId
+    ? workspace.members.find((m) => m.id === input.memberId)
+    : null
+  const parentFamilyIds = input.memberId
+    ? Array.from(
+        new Set(
+          workspace.parentAssignments
+            .filter((p) => p.memberId === input.memberId && p.status === 'current')
+            .map((p) => p.familyId),
+        ),
+      ).slice(0, 10)
+    : []
+
+  const randomBytes = new Uint8Array(12)
+  globalThis.crypto.getRandomValues(randomBytes)
+  const rawToken = Array.from(randomBytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase()
+  const rawCode = `LS-${rawToken.slice(0, 6)}-${rawToken.slice(6, 12)}`
+  const codeHash = await sha256StringHex(rawCode)
+
+  const hours = input.expiresHours ?? 24
+  const expiresDate = new Date(Date.now() + hours * 3600 * 1000)
+
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'invitations', codeHash), {
+      id: codeHash,
+      targetEmail,
+      role: input.role,
+      memberId: linkedMember?.id ?? null,
+      memberFamilyId: linkedMember?.familyId ?? null,
+      parentFamilyIds,
+      status: 'pending',
+      expiresAt: Timestamp.fromDate(expiresDate),
+      createdAt: serverTimestamp(),
+      createdBy: actor.uid,
+      claimedByUid: null,
+      claimedAt: null,
+    })
+
+    const log = auditLogPayload(
+      actor,
+      'account.invitation_created',
+      'invitations',
+      codeHash,
+      `Issued 24h ${input.role} invitation for ${targetEmail}.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+
+    return { rawCode, codeHash, expiresAt: expiresDate.toISOString() }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `invitations/${codeHash}`)
+  }
+}
+
+export async function approveOrUpdateUserAccess(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    targetUser: UserProfileDoc
+    status: UserProfileDoc['status']
+    isLeader: boolean
+    memberId: string | null
+  },
+): Promise<void> {
+  // Prevent removing last active leader
+  const activeLeaders = workspace.users.filter((u) => u.status === 'active' && u.isLeader)
+  const isRemovingLeaderAuthority =
+    input.targetUser.isLeader &&
+    input.targetUser.status === 'active' &&
+    (!input.isLeader || input.status !== 'active')
+
+  if (isRemovingLeaderAuthority && activeLeaders.length <= 1) {
+    throw new Error(
+      'Cannot remove or revoke the last active department leader. Provision another active leader first.',
+    )
+  }
+
+  const linkedMember = input.memberId
+    ? workspace.members.find((m) => m.id === input.memberId)
+    : null
+  const parentFamilyIds = input.memberId
+    ? Array.from(
+        new Set(
+          workspace.parentAssignments
+            .filter((p) => p.memberId === input.memberId && p.status === 'current')
+            .map((p) => p.familyId),
+        ),
+      ).slice(0, 10)
+    : []
+
+  try {
+    const batch = writeBatch(db)
+    batch.update(doc(db, 'users', input.targetUser.uid), {
+      status: input.status,
+      isLeader: input.isLeader,
+      memberId: linkedMember?.id ?? null,
+      memberFamilyId: linkedMember?.familyId ?? null,
+      parentFamilyIds,
+      updatedAt: serverTimestamp(),
+    })
+
+    if (input.isLeader && input.status === 'active') {
+      batch.set(doc(db, 'admins', input.targetUser.uid), {
+        uid: input.targetUser.uid,
+        email: input.targetUser.email,
+        grantedAt: serverTimestamp(),
+        grantedBy: actor.uid,
+      })
+    } else if (input.targetUser.uid !== actor.uid) {
+      batch.delete(doc(db, 'admins', input.targetUser.uid))
+    }
+
+    const log = auditLogPayload(
+      actor,
+      'account.access_updated',
+      'users',
+      input.targetUser.uid,
+      `Updated access for ${input.targetUser.email}: status=${input.status}, leader=${input.isLeader ? 'yes' : 'no'}.`,
+    )
+    batch.set(doc(db, 'auditLogs', log.id), log.data)
+    await batch.commit()
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${input.targetUser.uid}`)
+  }
+}
+
+const SYNTHETIC_SEED_EXACT_IDS = new Set([
+  'fam-grace',
+  'fam-hope',
+  'fam-peace',
+  'fam-joy',
+  'fam-mercy',
+  'fam-faith',
+  'fam-unity',
+  'fam-compassion',
+  'fam-archive-2024',
+  'pol-draft-2026-s1',
+  'sem-2026-s1',
+  'act-welcome-gathering',
+  'act-grace-meeting-1',
+  'act-campus-care',
+])
+
+export function isSyntheticSeedId(docId: string): boolean {
+  return docId.startsWith('syn-') || SYNTHETIC_SEED_EXACT_IDS.has(docId)
+}
+
+export function hasSyntheticSeedRecords(workspace: LeaderWorkspaceData): boolean {
+  return (
+    workspace.families.some((f) => isSyntheticSeedId(f.id)) ||
+    workspace.members.some((m) => isSyntheticSeedId(m.id)) ||
+    workspace.parentAssignments.some((p) => isSyntheticSeedId(p.id)) ||
+    workspace.semesters.some((s) => isSyntheticSeedId(s.id)) ||
+    workspace.activities.some((a) => isSyntheticSeedId(a.id)) ||
+    workspace.competitionPolicies.some((p) => isSyntheticSeedId(p.id)) ||
+    workspace.participationRecords.some((r) => isSyntheticSeedId(r.id))
+  )
+}
+
+export type LoveShare2019ImportResult = {
+  removedCount: number
+  familiesAdded: number
+  membersAdded: number
+  parentsAdded: number
+  phonesAdded: number
+  semesterCreated: boolean
+}
+
+async function commitOperationsInChunks(
+  operations: Array<(batch: ReturnType<typeof writeBatch>) => void>,
+): Promise<void> {
+  const CHUNK_SIZE = 350
+  for (let i = 0; i < operations.length; i += CHUNK_SIZE) {
+    const batch = writeBatch(db)
+    for (const op of operations.slice(i, i + CHUNK_SIZE)) op(batch)
+    await batch.commit()
+  }
+}
+
+export async function purgeSyntheticSeedAndSyncLoveShare2019(
+  actor: ActorInfo,
+): Promise<LoveShare2019ImportResult> {
+  try {
+    const [
+      familiesSnap,
+      membersSnap,
+      memberPrivateSnap,
+      parentsSnap,
+      policiesSnap,
+      semestersSnap,
+      activitiesSnap,
+      participationSnap,
+      usersSnap,
+    ] = await Promise.all([
+      getDocs(collection(db, 'families')),
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'memberPrivate')),
+      getDocs(collection(db, 'familyParentAssignments')),
+      getDocs(collection(db, 'competitionPolicies')),
+      getDocs(collection(db, 'semesters')),
+      getDocs(collection(db, 'activities')),
+      getDocs(collection(db, 'participationRecords')),
+      getDocs(collection(db, 'users')),
+    ])
+
+    const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+    let removedCount = 0
+
+    const queueSyntheticDeletes = (
+      collectionName: string,
+      snap: Awaited<ReturnType<typeof getDocs>>,
+    ) => {
+      for (const docSnap of snap.docs) {
+        if (isSyntheticSeedId(docSnap.id)) {
+          removedCount += 1
+          deleteOps.push((b) => b.delete(doc(db, collectionName, docSnap.id)))
+        }
+      }
+    }
+
+    queueSyntheticDeletes('participationRecords', participationSnap)
+    queueSyntheticDeletes('activities', activitiesSnap)
+    queueSyntheticDeletes('familyParentAssignments', parentsSnap)
+    queueSyntheticDeletes('memberPrivate', memberPrivateSnap)
+    queueSyntheticDeletes('members', membersSnap)
+    queueSyntheticDeletes('families', familiesSnap)
+    queueSyntheticDeletes('competitionPolicies', policiesSnap)
+    queueSyntheticDeletes('semesters', semestersSnap)
+
+    // Clear any dangling synthetic references on user profiles
+    for (const userDoc of usersSnap.docs) {
+      const data = userDoc.data()
+      const memberId = typeof data.memberId === 'string' ? data.memberId : null
+      const memberFamilyId = typeof data.memberFamilyId === 'string' ? data.memberFamilyId : null
+      const parentFamilyIds = Array.isArray(data.parentFamilyIds)
+        ? data.parentFamilyIds.map(String)
+        : []
+
+      const needsMemberClear = Boolean(memberId && isSyntheticSeedId(memberId))
+      const needsFamilyClear = Boolean(memberFamilyId && isSyntheticSeedId(memberFamilyId))
+      const filteredParents = parentFamilyIds.filter((fid) => !isSyntheticSeedId(fid))
+      const needsParentsClear = filteredParents.length !== parentFamilyIds.length
+
+      if (needsMemberClear || needsFamilyClear || needsParentsClear) {
+        deleteOps.push((b) =>
+          b.update(doc(db, 'users', userDoc.id), {
+            memberId: needsMemberClear ? null : memberId,
+            memberFamilyId: needsFamilyClear ? null : memberFamilyId,
+            parentFamilyIds: filteredParents,
+            updatedAt: serverTimestamp(),
+          }),
+        )
+      }
+    }
+
+    if (deleteOps.length > 0) {
+      await commitOperationsInChunks(deleteOps)
+    }
+
+    const existingFamiliesById = new Map(
+      familiesSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => [d.id, d.data()]),
+    )
+    const existingMemberIds = new Set(
+      membersSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => d.id),
+    )
+    const existingParentsById = new Map(
+      parentsSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => [d.id, d.data()]),
+    )
+    const existingPrivateIds = new Set(
+      memberPrivateSnap.docs
+        .filter((d) => !isSyntheticSeedId(d.id))
+        .filter((d) => {
+          const phone = d.data().phoneNumber
+          return typeof phone === 'string' && phone.trim().length > 0
+        })
+        .map((d) => d.id),
+    )
+    const nonSyntheticSemesters = semestersSnap.docs
+      .filter((d) => !isSyntheticSeedId(d.id))
+      .map((d) => normalizeSemester(d.data()))
+    const hasActiveSemester = nonSyntheticSemesters.some((s) => s.status === 'active')
+    const has2019Semester = nonSyntheticSemesters.some((s) => s.id === 'sem-love-share-2019')
+
+    const createOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+    let familiesAdded = 0
+    let membersAdded = 0
+    let parentsAdded = 0
+    let phonesAdded = 0
+    let semesterCreated = false
+
+    for (const group of LOVE_SHARE_2019_GROUPS) {
+      const existingFamily = existingFamiliesById.get(group.id)
+      if (!existingFamily) {
+        familiesAdded += 1
+        createOps.push((b) =>
+          b.set(doc(db, 'families', group.id), {
+            id: group.id,
+            name: group.name,
+            status: 'active',
+            version: 1,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            updatedBy: actor.uid,
+          }),
+        )
+      } else if (group.id === 'ls2019-fam-7' && existingFamily.name === 'Group 7 (Dave & Sis)') {
+        const nextVersion = (typeof existingFamily.version === 'number' ? existingFamily.version : 1) + 1
+        createOps.push((b) =>
+          b.update(doc(db, 'families', group.id), {
+            name: group.name,
+            version: nextVersion,
+            updatedAt: serverTimestamp(),
+            updatedBy: actor.uid,
+          }),
+        )
+      }
+
+      for (const parent of group.parents) {
+        const existingParent = existingParentsById.get(parent.id)
+        if (!existingParent) {
+          parentsAdded += 1
+          createOps.push((b) =>
+            b.set(doc(db, 'familyParentAssignments', parent.id), {
+              id: parent.id,
+              familyId: group.id,
+              memberId: parent.memberId,
+              parentUserId: null,
+              parentName: parent.parentName,
+              role: parent.role,
+              status: 'current',
+              assignedAt: serverTimestamp(),
+              assignedBy: actor.uid,
+              endedAt: null,
+              endedBy: null,
+            }),
+          )
+
+          const phId = makeId('pah')
+          createOps.push((b) =>
+            b.set(doc(db, 'parentAssignmentHistory', phId), {
+              id: phId,
+              assignmentId: parent.id,
+              familyId: group.id,
+              familyName: group.name,
+              memberId: parent.memberId,
+              parentName: parent.parentName,
+              action: 'assigned',
+              role: parent.role,
+              changedAt: serverTimestamp(),
+              changedBy: actor.uid,
+              changedByName: actor.displayName,
+            }),
+          )
+        } else if (
+          existingParent.memberId !== parent.memberId ||
+          (parent.id === 'ls2019-par-g7-2' && existingParent.parentName === 'Sis')
+        ) {
+          createOps.push((b) =>
+            b.update(doc(db, 'familyParentAssignments', parent.id), {
+              memberId: parent.memberId,
+              parentName: parent.parentName,
+            }),
+          )
+        }
+      }
+
+      for (const member of group.members) {
+        if (!existingMemberIds.has(member.id)) {
+          membersAdded += 1
+          const assignedCode = LOVE_SHARE_2019_CODE_MAP[member.id] ?? null
+          createOps.push((b) =>
+            b.set(doc(db, 'members', member.id), {
+              id: member.id,
+              fullName: member.fullName,
+              status: 'active',
+              familyId: group.id,
+              memberCode: assignedCode,
+              photoDataUrl: null,
+              version: 1,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+              updatedBy: actor.uid,
+            }),
+          )
+
+          const mahId = makeId('mah')
+          createOps.push((b) =>
+            b.set(doc(db, 'memberAssignmentHistory', mahId), {
+              id: mahId,
+              memberId: member.id,
+              previousFamilyId: null,
+              newFamilyId: group.id,
+              previousFamilyName: null,
+              newFamilyName: group.name,
+              changedAt: serverTimestamp(),
+              changedBy: actor.uid,
+              changedByName: actor.displayName,
+            }),
+          )
+        }
+
+        if (member.phoneNumber && !existingPrivateIds.has(member.id)) {
+          phonesAdded += 1
+          const phoneNumber = member.phoneNumber
+          createOps.push((b) =>
+            b.set(doc(db, 'memberPrivate', member.id), {
+              memberId: member.id,
+              phoneNumber,
+              updatedAt: serverTimestamp(),
+              updatedBy: actor.uid,
+            }),
+          )
+        }
+      }
+    }
+
+    if (!hasActiveSemester && !has2019Semester) {
+      semesterCreated = true
+      createOps.push((b) =>
+        b.set(doc(db, 'semesters', 'sem-love-share-2019'), {
+          id: 'sem-love-share-2019',
+          name: 'Love Share 2019',
+          startDate: todayAddisIsoDate(),
+          endDate: null,
+          status: 'active',
+          policyId: null,
+          policyVersion: null,
+          policySnapshot: null,
+          startedAt: serverTimestamp(),
+          closedAt: null,
+          finalFamilySnapshots: null,
+          recognitionRecords: [],
+          createdBy: actor.uid,
+        }),
+      )
+    }
+
+    if (removedCount === 0 && createOps.length === 0) {
+      return {
+        removedCount: 0,
+        familiesAdded: 0,
+        membersAdded: 0,
+        parentsAdded: 0,
+        phonesAdded: 0,
+        semesterCreated: false,
+      }
+    }
+
+    const summaryParts: string[] = []
+    if (removedCount > 0) {
+      summaryParts.push(`removed ${removedCount} pre-created sample records`)
+    }
+    if (familiesAdded > 0 || membersAdded > 0 || parentsAdded > 0 || phonesAdded > 0) {
+      summaryParts.push(
+        `imported Love Share 2019 directory (${familiesAdded} families, ${parentsAdded} parents, ${membersAdded} members, ${phonesAdded} leader-only phones)`,
+      )
+    }
+    const log = auditLogPayload(
+      actor,
+      removedCount > 0 ? 'directory.synthetic_purged_and_synced' : 'directory.love_share_2019_imported',
+      'families',
+      'love-share-2019',
+      `Synced Love Share 2019 directory: ${summaryParts.join('; ') || 'updated parent links and records'}.`,
+    )
+    createOps.push((b) => b.set(doc(db, 'auditLogs', log.id), log.data))
+
+    await commitOperationsInChunks(createOps)
+    await syncMemberPortalsFromFirestore(actor)
+    return { removedCount, familiesAdded, membersAdded, parentsAdded, phonesAdded, semesterCreated }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'love-share-2019-sync')
+  }
+}
+
+export async function ensureOnlyLoveShare2019Directory(
+  actor: ActorInfo,
+): Promise<LoveShare2019ImportResult | null> {
+  try {
+    const [familiesSnap, membersSnap, parentsSnap, semestersSnap, activitiesSnap, policiesSnap, portalsSnap] =
+      await Promise.all([
+        getDocs(collection(db, 'families')),
+        getDocs(collection(db, 'members')),
+        getDocs(collection(db, 'familyParentAssignments')),
+        getDocs(collection(db, 'semesters')),
+        getDocs(collection(db, 'activities')),
+        getDocs(collection(db, 'competitionPolicies')),
+        getDocs(collection(db, 'memberPortals')),
+      ])
+
+    const hasSynthetic =
+      familiesSnap.docs.some((d) => isSyntheticSeedId(d.id)) ||
+      membersSnap.docs.some((d) => isSyntheticSeedId(d.id)) ||
+      parentsSnap.docs.some((d) => isSyntheticSeedId(d.id)) ||
+      semestersSnap.docs.some((d) => isSyntheticSeedId(d.id)) ||
+      activitiesSnap.docs.some((d) => isSyntheticSeedId(d.id)) ||
+      policiesSnap.docs.some((d) => isSyntheticSeedId(d.id))
+
+    const isEmpty = familiesSnap.empty && membersSnap.empty
+
+    const existingMemberIds = new Set(membersSnap.docs.map((d) => d.id))
+    const existingParentsById = new Map(parentsSnap.docs.map((d) => [d.id, d.data()]))
+    const existingFamiliesById = new Map(familiesSnap.docs.map((d) => [d.id, d.data()]))
+
+    const missingDirectoryUpdates = LOVE_SHARE_2019_GROUPS.some((group) => {
+      const fam = existingFamiliesById.get(group.id)
+      if (!fam) return true
+      if (group.id === 'ls2019-fam-7' && fam.name === 'Group 7 (Dave & Sis)') return true
+      if (group.members.some((m) => !existingMemberIds.has(m.id))) return true
+      if (
+        group.parents.some((p) => {
+          const par = existingParentsById.get(p.id)
+          return !par || par.memberId !== p.memberId || (p.id === 'ls2019-par-g7-2' && par.parentName === 'Sis')
+        })
+      ) {
+        return true
+      }
+      return false
+    })
+
+    if (hasSynthetic || isEmpty || missingDirectoryUpdates) {
+      return await purgeSyntheticSeedAndSyncLoveShare2019(actor)
+    }
+
+    const needsCodeOrPortalSync =
+      portalsSnap.size < membersSnap.size ||
+      membersSnap.docs.some((d) => !isValidMemberCode(d.data().memberCode)) ||
+      portalsSnap.docs.some((d) => d.data().individualPoints === 0 && d.data().familyPoints === 0)
+
+    if (needsCodeOrPortalSync) {
+      await syncMemberPortalsFromFirestore(actor)
+    }
+
+    return null
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'love-share-2019-autosync')
+  }
+}
+
+export async function importLoveShare2019DirectoryIntoFirestore(
+  actor: ActorInfo,
+): Promise<LoveShare2019ImportResult> {
+  return purgeSyntheticSeedAndSyncLoveShare2019(actor)
+}
+
+export function buildBackupPayloadFromWorkspace(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+): DepartmentBackupPayload {
+  return {
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    exportedBy: actor.email,
+    projectId: FIREBASE_PROJECT_ID,
+    databaseId: FIREBASE_DATABASE_ID,
+    collections: {
+      members: workspace.members,
+      memberPrivate: Object.entries(workspace.memberPrivateMap).map(([memberId, phoneNumber]) => ({
+        memberId,
+        phoneNumber,
+      })),
+      families: workspace.families,
+      familyParentAssignments: workspace.parentAssignments,
+      memberAssignmentHistory: workspace.memberAssignmentHistory,
+      parentAssignmentHistory: workspace.parentAssignmentHistory,
+      competitionPolicies: workspace.competitionPolicies,
+      semesters: workspace.semesters,
+      activities: workspace.activities,
+      participationRecords: workspace.participationRecords,
+      pointTransactions: workspace.pointTransactions,
+      users: workspace.users,
+      auditLogs: workspace.auditLogs,
+    },
+  }
+}

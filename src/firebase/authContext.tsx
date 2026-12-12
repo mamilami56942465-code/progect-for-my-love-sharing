@@ -1,0 +1,449 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react'
+import {
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+  type User,
+} from 'firebase/auth'
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  serverTimestamp,
+  Timestamp,
+  writeBatch,
+} from 'firebase/firestore'
+import {
+  auth,
+  BOOTSTRAPPED_LEADER_EMAIL,
+  db,
+  GOOGLE_PROVIDER,
+} from './config'
+import type { UserProfileDoc } from './types'
+import { extractUserFacingError } from './errorHandler'
+import { sha256StringHex } from '../data/backupCrypto'
+
+type AuthContextValue = {
+  firebaseUser: User | null
+  profile: UserProfileDoc | null
+  loading: boolean
+  authError: string
+  canInitializeFirstLeader: boolean
+  clearAuthError: () => void
+  signInWithGoogle: () => Promise<void>
+  signInWithEmailPassword: (email: string, password: string) => Promise<void>
+  sendResetEmail: (email: string) => Promise<void>
+  initializeAsFirstLeader: () => Promise<void>
+  claimInvitationCode: (rawCode: string) => Promise<void>
+  signOut: () => Promise<void>
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null)
+
+function toIso(value: unknown): string {
+  if (value instanceof Timestamp) return value.toDate().toISOString()
+  if (typeof value === 'string') return value
+  return new Date().toISOString()
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null)
+  const [profile, setProfile] = useState<UserProfileDoc | null>(null)
+  const [canInitializeFirstLeader, setCanInitializeFirstLeader] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [authError, setAuthError] = useState('')
+
+  const clearAuthError = useCallback(() => setAuthError(''), [])
+
+  useEffect(() => {
+    let unsubProfile: (() => void) | null = null
+
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (unsubProfile) {
+        unsubProfile()
+        unsubProfile = null
+      }
+
+      setFirebaseUser(user)
+      setAuthError('')
+
+      if (!user) {
+        setProfile(null)
+        setCanInitializeFirstLeader(false)
+        setLoading(false)
+        return
+      }
+
+      if (!user.emailVerified) {
+        setProfile(null)
+        setCanInitializeFirstLeader(false)
+        setLoading(false)
+        return
+      }
+
+      const emailLower = (user.email ?? '').trim().toLowerCase()
+      const displayName = (user.displayName ?? emailLower.split('@')[0] ?? 'Fellowship Member')
+        .trim()
+        .slice(0, 160)
+      const isBootstrapOwner = emailLower === BOOTSTRAPPED_LEADER_EMAIL.toLowerCase()
+
+      try {
+        const [userSnap, bootstrapSnap] = await Promise.all([
+          getDoc(doc(db, 'users', user.uid)),
+          getDoc(doc(db, 'system', 'bootstrap')),
+        ])
+
+        const bootstrapExists = bootstrapSnap.exists()
+        setCanInitializeFirstLeader(!bootstrapExists)
+
+        const userRef = doc(db, 'users', user.uid)
+
+        if (!userSnap.exists()) {
+          const batch = writeBatch(db)
+          if (isBootstrapOwner) {
+            if (!bootstrapExists) {
+              batch.set(doc(db, 'system', 'bootstrap'), {
+                initializedByUid: user.uid,
+                initializedByEmail: emailLower,
+                initializedAt: serverTimestamp(),
+              })
+            }
+            batch.set(doc(db, 'admins', user.uid), {
+              uid: user.uid,
+              email: emailLower,
+              grantedAt: serverTimestamp(),
+              grantedBy: user.uid,
+            })
+            batch.set(userRef, {
+              uid: user.uid,
+              email: emailLower,
+              displayName,
+              status: 'active',
+              isLeader: true,
+              memberId: null,
+              memberFamilyId: null,
+              parentFamilyIds: [],
+              claimedInvitationId: null,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+            await batch.commit()
+            setCanInitializeFirstLeader(false)
+          } else {
+            batch.set(userRef, {
+              uid: user.uid,
+              email: emailLower,
+              displayName,
+              status: 'pending',
+              isLeader: false,
+              memberId: null,
+              memberFamilyId: null,
+              parentFamilyIds: [],
+              claimedInvitationId: null,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            })
+            await batch.commit()
+          }
+        } else if (
+          isBootstrapOwner &&
+          (userSnap.data().status !== 'active' || !userSnap.data().isLeader)
+        ) {
+          // Self-heal primary owner account if it was previously created in pending state
+          const batch = writeBatch(db)
+          if (!bootstrapExists) {
+            batch.set(doc(db, 'system', 'bootstrap'), {
+              initializedByUid: user.uid,
+              initializedByEmail: emailLower,
+              initializedAt: serverTimestamp(),
+            })
+          }
+          batch.set(doc(db, 'admins', user.uid), {
+            uid: user.uid,
+            email: emailLower,
+            grantedAt: serverTimestamp(),
+            grantedBy: user.uid,
+          })
+          batch.update(userRef, {
+            status: 'active',
+            isLeader: true,
+            updatedAt: serverTimestamp(),
+          })
+          await batch.commit()
+          setCanInitializeFirstLeader(false)
+        }
+      } catch (err) {
+        setAuthError(extractUserFacingError(err))
+      }
+
+      unsubProfile = onSnapshot(
+        doc(db, 'users', user.uid),
+        (snap) => {
+          if (!snap.exists()) {
+            setProfile(null)
+          } else {
+            const data = snap.data()
+            setProfile({
+              uid: String(data.uid ?? user.uid),
+              email: String(data.email ?? emailLower),
+              displayName: String(data.displayName ?? displayName),
+              status: (data.status as UserProfileDoc['status']) ?? 'pending',
+              isLeader: Boolean(data.isLeader) || isBootstrapOwner,
+              memberId: typeof data.memberId === 'string' ? data.memberId : null,
+              memberFamilyId: typeof data.memberFamilyId === 'string' ? data.memberFamilyId : null,
+              parentFamilyIds: Array.isArray(data.parentFamilyIds)
+                ? data.parentFamilyIds.map(String)
+                : [],
+              claimedInvitationId:
+                typeof data.claimedInvitationId === 'string' ? data.claimedInvitationId : null,
+              createdAt: toIso(data.createdAt),
+              updatedAt: toIso(data.updatedAt),
+            })
+          }
+          setLoading(false)
+        },
+        (err) => {
+          setAuthError(extractUserFacingError(err))
+          setLoading(false)
+        },
+      )
+    })
+
+    return () => {
+      unsubAuth()
+      if (unsubProfile) unsubProfile()
+    }
+  }, [])
+
+  const signInWithGoogle = useCallback(async () => {
+    setAuthError('')
+    try {
+      await signInWithPopup(auth, GOOGLE_PROVIDER)
+    } catch (err) {
+      setAuthError(extractUserFacingError(err))
+    }
+  }, [])
+
+  const signInWithEmailPassword = useCallback(async (email: string, password: string) => {
+    setAuthError('')
+    try {
+      await signInWithEmailAndPassword(auth, email.trim(), password)
+    } catch (err) {
+      setAuthError(extractUserFacingError(err))
+    }
+  }, [])
+
+  const sendResetEmail = useCallback(async (email: string) => {
+    setAuthError('')
+    const trimmed = email.trim()
+    if (!trimmed) {
+      setAuthError('Enter your email address to request a password reset link.')
+      return
+    }
+    try {
+      await sendPasswordResetEmail(auth, trimmed)
+    } catch (err) {
+      setAuthError(extractUserFacingError(err))
+      throw err
+    }
+  }, [])
+
+  const initializeAsFirstLeader = useCallback(async () => {
+    setAuthError('')
+    if (!firebaseUser || !firebaseUser.email || !firebaseUser.emailVerified) {
+      throw new Error('Sign in with a verified email address first.')
+    }
+    const emailLower = firebaseUser.email.trim().toLowerCase()
+    const displayName = (
+      firebaseUser.displayName ??
+      emailLower.split('@')[0] ??
+      'Department Leader'
+    )
+      .trim()
+      .slice(0, 160)
+
+    const userRef = doc(db, 'users', firebaseUser.uid)
+    const userSnap = await getDoc(userRef)
+
+    const batch = writeBatch(db)
+    batch.set(doc(db, 'system', 'bootstrap'), {
+      initializedByUid: firebaseUser.uid,
+      initializedByEmail: emailLower,
+      initializedAt: serverTimestamp(),
+    })
+    batch.set(doc(db, 'admins', firebaseUser.uid), {
+      uid: firebaseUser.uid,
+      email: emailLower,
+      grantedAt: serverTimestamp(),
+      grantedBy: firebaseUser.uid,
+    })
+
+    if (userSnap.exists()) {
+      batch.update(userRef, {
+        status: 'active',
+        isLeader: true,
+        updatedAt: serverTimestamp(),
+      })
+    } else {
+      batch.set(userRef, {
+        uid: firebaseUser.uid,
+        email: emailLower,
+        displayName,
+        status: 'active',
+        isLeader: true,
+        memberId: null,
+        memberFamilyId: null,
+        parentFamilyIds: [],
+        claimedInvitationId: null,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    }
+
+    await batch.commit()
+    setCanInitializeFirstLeader(false)
+  }, [firebaseUser])
+
+  const claimInvitationCode = useCallback(
+    async (rawCode: string) => {
+      setAuthError('')
+      if (!firebaseUser || !firebaseUser.email || !firebaseUser.emailVerified) {
+        throw new Error('Sign in with a verified email address before claiming an invitation.')
+      }
+      const normalized = rawCode.trim().toUpperCase()
+      if (!normalized) {
+        throw new Error('Enter the one-time invitation code given by department leadership.')
+      }
+
+      const codeHash = await sha256StringHex(normalized)
+      const invRef = doc(db, 'invitations', codeHash)
+      const invSnap = await getDoc(invRef)
+      if (!invSnap.exists()) {
+        throw new Error(
+          'Invitation code not found, expired, or issued for a different email address.',
+        )
+      }
+
+      const inv = invSnap.data()
+      if (inv.status !== 'pending') {
+        throw new Error('This invitation code has already been used or revoked.')
+      }
+
+      const userRef = doc(db, 'users', firebaseUser.uid)
+      const userSnap = await getDoc(userRef)
+      const displayName = (
+        firebaseUser.displayName ??
+        firebaseUser.email.split('@')[0] ??
+        'Fellowship Member'
+      )
+        .trim()
+        .slice(0, 160)
+      const isLeader = inv.role === 'leader'
+      const memberId = typeof inv.memberId === 'string' ? inv.memberId : null
+      const memberFamilyId = typeof inv.memberFamilyId === 'string' ? inv.memberFamilyId : null
+      const parentFamilyIds = Array.isArray(inv.parentFamilyIds)
+        ? inv.parentFamilyIds.map(String)
+        : []
+
+      const batch = writeBatch(db)
+      batch.update(invRef, {
+        status: 'claimed',
+        claimedByUid: firebaseUser.uid,
+        claimedAt: serverTimestamp(),
+      })
+
+      if (userSnap.exists()) {
+        batch.update(userRef, {
+          status: 'active',
+          isLeader,
+          memberId,
+          memberFamilyId,
+          parentFamilyIds,
+          claimedInvitationId: codeHash,
+          updatedAt: serverTimestamp(),
+        })
+      } else {
+        batch.set(userRef, {
+          uid: firebaseUser.uid,
+          email: firebaseUser.email.toLowerCase(),
+          displayName,
+          status: 'active',
+          isLeader,
+          memberId,
+          memberFamilyId,
+          parentFamilyIds,
+          claimedInvitationId: codeHash,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      }
+
+      if (isLeader) {
+        batch.set(doc(db, 'admins', firebaseUser.uid), {
+          uid: firebaseUser.uid,
+          email: firebaseUser.email.toLowerCase(),
+          grantedAt: serverTimestamp(),
+          grantedBy: String(inv.createdBy ?? firebaseUser.uid),
+          claimedInvitationId: codeHash,
+        })
+      }
+
+      await batch.commit()
+    },
+    [firebaseUser],
+  )
+
+  const signOut = useCallback(async () => {
+    setAuthError('')
+    await firebaseSignOut(auth)
+  }, [])
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      firebaseUser,
+      profile,
+      loading,
+      authError,
+      canInitializeFirstLeader,
+      clearAuthError,
+      signInWithGoogle,
+      signInWithEmailPassword,
+      sendResetEmail,
+      initializeAsFirstLeader,
+      claimInvitationCode,
+      signOut,
+    }),
+    [
+      firebaseUser,
+      profile,
+      loading,
+      authError,
+      canInitializeFirstLeader,
+      clearAuthError,
+      signInWithGoogle,
+      signInWithEmailPassword,
+      sendResetEmail,
+      initializeAsFirstLeader,
+      claimInvitationCode,
+      signOut,
+    ],
+  )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext)
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider')
+  return ctx
+}

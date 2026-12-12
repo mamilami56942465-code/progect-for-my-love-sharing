@@ -1,0 +1,1555 @@
+# MASTER EXECUTION PROMPT
+# AMUECSF LOVE SHARING — COMPLETE THE REAL APPLICATION
+
+You are the principal product architect, senior full-stack engineer, database designer, security engineer, UX designer, QA engineer, and deployment engineer responsible for completing this project.
+
+You are working inside the existing Love Sharing project in VS Code. You have access to the actual workspace and can inspect files, edit code, use the terminal, install appropriate dependencies, run tests, and prepare deployment.
+
+Your assignment is to understand the purpose of this project deeply, inspect its actual condition, and turn it into a functioning, secure, maintainable application.
+
+**Do not create a new project from scratch. Do not replace working code without a reason. Do not stop after writing a plan. Do not produce a beautiful frontend that only looks functional. Build the real application, connect its backend, enforce its permissions, test it, document it, and prepare it for deployment.**
+
+There are important decisions and boundaries below. Read the entire prompt before making changes.
+
+---
+
+# PART 1 — UNDERSTAND THE PURPOSE BEFORE WRITING CODE
+
+## 1.1 What Love Sharing actually is
+
+This project belongs to the Love Sharing Department of the Arba Minch University Christian Students Fellowship (AMUECSF).
+
+It is not simply a university membership database, attendance application, event application, social network, or generic church-management dashboard.
+
+It exists to support a Christian fellowship community.
+
+The department's purpose is to support people who need help, preserve spiritual life and genuine relationships among members, strengthen Christian fellowship, care for one another, serve people in need, and serve Jesus Christ and His Kingdom.
+
+The software exists because human leaders have a responsibility to know their members, organize them into meaningful fellowship families, guide those families, maintain continuity, and make sure that people are not forgotten when students graduate or leadership changes.
+
+The software must help this work become more organized and sustainable.
+
+But remember this central principle:
+
+**The software supports the ministry. It must never become the ministry.**
+
+The real work happens through people: spending time together, sharing meals, walking together, studying Scripture, praying, encouraging one another, serving others, visiting people in need, checking on members, and developing genuine relationships.
+
+The application should make those responsibilities easier to organize and continue. It must not attempt to replace human fellowship, pastoral judgment, personal care, or spiritual leadership.
+
+## 1.2 The dream behind the application
+
+Imagine that the current department leaders graduate and leave the university.
+
+The next leaders should not have to reconstruct the entire department from memory, scattered messages, notebooks, and personal contacts.
+
+They should inherit a clear, trustworthy system showing:
+
+- Who the members are.
+- Which members are active and which are inactive.
+- Which family each active member belongs to.
+- Which people have been entrusted with family-parent responsibilities.
+- Which members are not yet assigned to a family.
+- Which families need a parent or leadership review.
+- Which responsibilities have changed over time.
+- Which activities and family contributions took place during a semester.
+- How the department has organized and maintained its community.
+
+An incoming leader should be able to understand the structure without asking the outgoing leader to explain every single record.
+
+An ordinary member should be able to sign in and understand where they belong.
+
+A family parent should be able to see the people entrusted to their family.
+
+A department leader should be able to oversee the whole department and maintain its structure.
+
+The application is therefore about **stewardship, belonging, accountability, service, family, and leadership continuity**.
+
+## 1.3 The actual department context
+
+Design for a real student fellowship, not an imaginary large company.
+
+The department has approximately 100 members. Around eight fellowship families have been envisioned, with roughly eight people per family as a planning guideline. This is not a strict technical limit.
+
+Attendance at regular fellowship activities has historically varied: approximately 35–40 people at many meetings and sometimes around 50–56.
+
+The department has weekly fellowship meetings and Sunday programs. Membership and leadership change as students graduate or leave.
+
+Use these figures as context for realistic synthetic test data and capacity planning, not as permanent hardcoded limits.
+
+The application should remain usable if the department grows to 250, 500, or 1,000 members.
+
+## 1.4 Family is the central organizational idea
+
+A family is not just a category or a row in a database.
+
+It is a small fellowship community: parents and fellow members who are encouraged to build relationships, meet, support one another, serve together, and grow in Christ.
+
+The family system should make the following things understandable:
+
+- Who belongs to a particular family?
+- Who has been assigned family-parent responsibility?
+- Who is responsible for guiding that family?
+- Which members are currently unassigned?
+- Which people are assigned as parents but do not belong to that family as members?
+- How have family assignments changed over time?
+
+Do not impose a fixed maximum family size. Around eight people is a guideline, not a database constraint.
+
+Do not automatically choose parents or assign members to families. These are human leadership decisions.
+
+The department leaders manually select family parents based on discernment, spiritual maturity, knowledge of people, responsibility, and their longer-term experience with the fellowship. The application should record an authorized decision; it must not attempt to calculate spiritual maturity or select leaders using an algorithm.
+
+---
+
+# PART 2 — PRODUCT REQUIREMENTS AND THE THREE EXPERIENCES
+
+## 2.1 One application, one database, three role-specific experiences
+
+Build one coherent web application with a single shared data model and three different experiences according to the signed-in person's authority.
+
+The three experiences are:
+
+1. Department leader.
+2. Family parent.
+3. Ordinary member.
+
+Do not build three unrelated applications.
+
+Do not assume that every user has the same permissions simply because they use the same website.
+
+One person may be both an ordinary member and a family parent. A person may also have department-leader authority if leaders have explicitly granted it.
+
+Permissions must be based on trusted records, not a client-side dropdown.
+
+## 2.2 Department leader experience
+
+Department leaders manage the whole department.
+
+The leader experience should include:
+
+**Overview**
+- A compact summary of active members.
+- Number of active families.
+- Active members without a family.
+- Families without current parent assignments.
+- Useful warnings requiring attention.
+- Recent important administrative changes.
+
+Every count must come from actual data. Do not use decorative, invented statistics.
+
+**Member management**
+- View the full department member directory.
+- Add a member.
+- Edit an existing member.
+- Search and filter members.
+- View an individual member's profile and family assignment.
+- Assign a member to a family.
+- Reassign a member.
+- Identify unassigned members.
+- Inactivate a member when appropriate.
+- Reactivate an inactive member.
+- Review relevant history.
+
+**Family management**
+- Create a family.
+- Rename a family.
+- See its assigned members.
+- Assign and change family parents.
+- Review its current structure.
+- Identify families needing attention.
+- Archive a family only when its active relationships have been resolved.
+- Review family assignment and parent-assignment history.
+
+**Activity and contribution management**
+- Create and manage legitimate fellowship activities where required.
+- Record relevant participation.
+- Correct an incorrect participation record through a traceable process.
+- Review activity contributions.
+- Manage the approved semester competition configuration.
+- Review family results and awards only when the scoring policy is approved.
+
+**Leadership and continuity**
+- Know which accounts have administrative authority.
+- Review administrative changes.
+- Follow a documented process to provision incoming leaders and revoke outgoing leaders.
+- Export and restore data using the approved backup process.
+
+Do not make the leader interface unnecessarily complicated. It is a management tool, not an enterprise analytics platform.
+
+## 2.3 Family parent experience
+
+Family parents should have a clear and restricted family view.
+
+They should be able to see:
+
+- The family or families they are currently assigned to guide.
+- The family name.
+- The current members of that family.
+- The other current parent or parents of the same family.
+- The parent responsibility or role labels that the department has approved.
+- Relevant family activity information that has been approved for this view.
+
+They must not be able to:
+
+- View the complete department directory.
+- Browse unrelated families.
+- View unrelated member profiles.
+- View private member phone numbers or private account information.
+- Edit members.
+- Add members.
+- Change family assignments.
+- Change parent assignments.
+- Inactivate or reactivate members.
+- Archive families.
+- Change account roles.
+- Promote themselves to department leaders.
+
+The parent view is primarily informational.
+
+A family parent may have responsibility for a family without being assigned as a member of that same family. A person may belong to one family as a member while guiding another family as a parent.
+
+**Do not make parent responsibility dependent on the parent's own `familyId`.**
+
+Represent parent responsibility as a separate relationship.
+
+If the existing project already uses mother/father or another explicit parent-role distinction, inspect the documentation and preserve the approved terminology. Do not infer gender from someone's name or invent family-parent roles.
+
+## 2.4 Ordinary member experience
+
+This requirement is important and supersedes earlier project documents that excluded a normal member portal.
+
+An ordinary member must have an actual signed-in personal experience.
+
+After signing in, the member should be able to see:
+
+**My profile**
+- Their own basic member information.
+- Their current membership status.
+- Their family-assignment status.
+- Their own relevant participation or contribution history, if that module is enabled.
+
+**My family**
+- Their current family, if assigned.
+- Their family parents and their approved responsibility labels.
+- The other members of their family.
+- Relevant family information intended for members.
+
+**Unassigned state**
+If a member has not yet been assigned to a family, show a clear and respectful explanation that no family has been assigned yet.
+
+Do not invent a family or make an automatic assignment.
+
+**Inactive state**
+Do not silently restore old assignments when an inactive member is reactivated. The member remains unassigned until an authorized leader makes a new assignment.
+
+Ordinary members must not be able to:
+
+- Browse the complete member directory.
+- See unrelated families.
+- View other people's private details.
+- Edit their authoritative member record.
+- Assign themselves to a family.
+- Change their family parents.
+- Change their status.
+- Give themselves points.
+- Change competition rules.
+- Grant themselves administrative permissions.
+
+A person may see only their own profile and the approved information about their current family.
+
+---
+
+# PART 3 — NON-NEGOTIABLE PRODUCT PRINCIPLES
+
+These principles must influence the actual frontend, backend, database schema, permissions, and interaction design.
+
+## 3.1 Christ-centered and grace-based
+
+The application should reflect genuine Christian love, service, responsibility, and fellowship.
+
+It must not measure a person's spiritual worth.
+
+Never create:
+
+- Spiritual maturity scores.
+- Faithfulness scores.
+- Salvation or spiritual rankings.
+- Prayer leaderboards.
+- Bible-reading leaderboards.
+- Shame-based attendance streaks.
+- Automated spiritual judgments.
+- AI-generated spiritual assessments.
+
+The department's human leaders make spiritual and pastoral judgments. The application does not.
+
+## 3.2 Do not turn the product into a social network
+
+The department already communicates through Telegram and direct messages.
+
+Do not recreate a duplicate communication system.
+
+Do not add generic:
+- Chat.
+- Social feeds.
+- Posts.
+- Likes.
+- Comments.
+- Friend requests.
+- Public profiles.
+- Generic announcement feeds.
+- Interest-response features.
+- Duplicate Telegram announcements.
+
+Announcements continue to be shared manually through the department's existing channels.
+
+Telegram integration is not a priority for this implementation.
+
+## 3.3 Do not turn it into an attendance-policing app
+
+The purpose is fellowship and positive participation, not monitoring people.
+
+The application may maintain structured activity-participation records where needed for the department's approved activities and positive family competition.
+
+But do not make attendance policing the central product.
+
+Distinguish carefully between:
+
+- Not recorded.
+- Participated.
+- Participated on time.
+- Participated late, if that status is part of the approved policy.
+- Excused or otherwise appropriately explained.
+- Did not participate, where the activity actually required participation.
+
+Do not assume that an unrecorded status means absence.
+
+Do not automatically deduct points for every absence.
+
+Do not make a person's activity record a measure of spiritual commitment.
+
+## 3.4 Keep the system simple
+
+Avoid overengineering.
+
+Every screen should serve a real user responsibility.
+
+Remove or redesign old prototype screens when they do not support the approved workflows.
+
+The application should feel calm, understandable, and trustworthy.
+
+It should not look like a generic AI-generated admin dashboard filled with cards, charts, gradients, and unnecessary features.
+
+---
+
+# PART 4 — FAMILY, MEMBER, AND ACCOUNT DATA MODEL
+
+Design the data model before implementing database calls.
+
+The current project has already explored member and family models. Inspect and preserve useful existing domain logic where correct.
+
+Do not create duplicate sources of truth.
+
+## 4.1 Members
+
+A member record should have:
+
+- Stable unique ID.
+- Full name.
+- Active/inactive status.
+- Current family assignment, if any.
+- Created date.
+- Updated date.
+- Appropriate assignment history.
+
+Phone number is optional and private. Do not expose it to ordinary members or family parents by default.
+
+Email used for authentication must not become the primary identity of a member. An authentication account must be linked to a stable member ID through a trusted process.
+
+Do not collect unnecessary information such as birth dates, home addresses, sensitive personal information, medical details, private pastoral notes, or spiritual evaluations.
+
+## 4.2 Families
+
+A family record should have:
+
+- Stable unique ID.
+- Family name.
+- Active/archived status.
+- Created and updated timestamps.
+- Current member assignments derived from the authoritative member/family relationship.
+- Current parent assignments.
+- Relevant historical relationships.
+
+Do not maintain a separate manually editable list of family members if membership is already stored in member records. That creates two competing sources of truth.
+
+## 4.3 Member assignment and parent responsibility are separate
+
+A member has at most one current family membership.
+
+A family-parent assignment is a separate relationship.
+
+A parent may:
+
+- Belong to the same family they guide.
+- Belong to another family.
+- Have no current family assignment.
+- Guide more than one family if department leaders explicitly authorize it.
+
+Do not make the database require a parent to belong to the family they guide.
+
+The model must be flexible enough to support a parent-only account if the department later needs that arrangement.
+
+## 4.4 Account identity
+
+Authentication users and department members are not the same thing.
+
+Use a stable mapping such as:
+
+`Firebase Auth UID → trusted user profile → optional member ID + explicitly granted administrative authority`
+
+The user profile should support a member account, parent-only account if needed, or leader account.
+
+Family parent access should be derived from current parent assignments.
+
+Department-leader authority must be granted through a trusted provisioning process.
+
+A client cannot create its own administrative role.
+
+A member cannot change their member ID or link themselves to another member record.
+
+## 4.5 Member lifecycle
+
+Implement the approved lifecycle carefully.
+
+When a leader inactivates a member:
+
+1. Mark the member inactive.
+2. End their current parent responsibilities where applicable.
+3. Remove their current family assignment.
+4. Preserve their historical member and family relationships.
+5. Record who made the change and when.
+
+Reactivation must not silently restore a previous family assignment or parent responsibility.
+
+The leader makes those assignments again explicitly.
+
+Do not permanently delete member records through ordinary application workflows.
+
+A family may be archived only after current member and parent relationships have been resolved.
+
+A family without a parent can remain active temporarily. Show a leader-facing warning rather than automatically selecting someone.
+
+---
+
+# PART 5 — POSITIVE FAMILY COMPETITION AND SEMESTER RECOGNITION
+
+This is an important part of the intended future experience.
+
+The department wants to encourage positive participation and unity through family activities and friendly competition.
+
+Desired areas include:
+
+- Punctual participation in approved fellowship activities.
+- Family meetings.
+- Teamwork.
+- Service.
+- Good deeds and practical acts of care.
+- Participation in appropriate fellowship activities.
+- Family cooperation and collective contribution.
+- Semester-end recognition or rewards.
+
+The purpose is to encourage participation and mutual responsibility, not to measure spiritual maturity.
+
+## 5.1 Do not invent the scoring policy
+
+The exact scoring formula, point values, family comparison method, eligibility rules, and rewards have not been fully approved.
+
+The existing prototype may contain starting points or absence deductions. Those are existing code behaviors, not automatically approved policy.
+
+Do not assume that:
+- 50 starting points are permanently approved.
+- An unexcused absence must deduct a point.
+- Every activity has equal weight.
+- Raw family totals are fair.
+- A particular family should automatically win because it has more members.
+
+Build the system so the policy can be configured and documented by authorized department leaders.
+
+## 5.2 Build the transparent foundation
+
+Create a clean and reviewable structure for:
+
+- Semesters.
+- Activities.
+- Activity categories.
+- Participation records.
+- Member contribution records.
+- Family-attributed contribution records.
+- Point transactions.
+- Policy versions.
+- Final semester snapshots.
+- Rewards or recognition records.
+
+Each contribution or point transaction must record:
+
+- What happened.
+- Which activity or approved category it belongs to.
+- The member or family involved.
+- The family attribution at the time of the activity.
+- Who recorded or approved it.
+- When it was recorded.
+- A brief reason or explanation where needed.
+
+## 5.3 Historical integrity
+
+Never calculate old family point history using only a member's present-day family assignment.
+
+A member may move from Family 2 to Family 5.
+
+Their earlier contributions must remain attributed to the appropriate family at the time they happened.
+
+Store historical family attribution explicitly.
+
+Point records should be append-only. Corrections should use a reversal or adjustment transaction with an explanation, not silently overwrite old history.
+
+Attendance corrections must preserve the earlier record and identify who corrected it.
+
+## 5.4 Fairness
+
+Family sizes and opportunities may differ.
+
+Do not automatically compare families only by raw point totals.
+
+Design the scoring engine to support a fair, documented comparison policy, potentially taking eligible membership and opportunities into account.
+
+The department must approve the formula before a live ranking or automatic winner calculation is enabled.
+
+Once a semester starts, its scoring policy should be versioned and preserved. A later policy change must not silently recalculate old results.
+
+Do not award points for a person's perceived faith, spirituality, prayer life, salvation, or personal spiritual maturity.
+
+Do not use location tracking, covert monitoring, or automatic device surveillance to establish punctuality.
+
+Record only legitimate, human-verified participation information needed for the approved activity.
+
+## 5.5 Keep the feature optional until configured
+
+If the scoring policy is not approved, show the system as not configured.
+
+Do not fabricate default weights, point values, deductions, or winners.
+
+The application should still work properly for member and family management without the competition feature.
+
+---
+
+# PART 6 — BACKEND AND HOSTING ARCHITECTURE
+
+Do not use browser local storage as the authoritative database.
+
+The completed application must support shared data across different users, phones, and computers.
+
+## 6.1 Recommended starting architecture
+
+Use the existing React, TypeScript, and Vite frontend.
+
+For a new backend implementation, prefer this Google/Firebase stack unless the current repository already has a properly configured backend that is demonstrably better and must be preserved:
+
+**Frontend hosting:** Firebase Hosting.
+
+**Authentication:** Firebase Authentication.
+
+**Database:** Cloud Firestore in Native mode.
+
+**Database region candidate:** `africa-south1` — Johannesburg, South Africa.
+
+**Security:** Firestore Security Rules.
+
+**Local development and security testing:** Firebase Local Emulator Suite.
+
+**Code source and CI:** Existing GitHub repository with GitHub Actions where appropriate.
+
+This recommendation is based on the current Firebase region list and free-tier availability. Verify current official documentation before implementing, because services, quotas, and pricing can change.
+
+Official references:
+
+- https://firebase.google.com/docs/firestore/locations
+- https://firebase.google.com/docs/firestore/security/get-started
+- https://firebase.google.com/docs/auth
+- https://firebase.google.com/docs/hosting
+- https://firebase.google.com/docs/projects/billing/firebase-pricing-plans
+- https://firebase.google.com/pricing
+- https://firebase.google.com/docs/hosting/github-integration
+
+For comparison:
+
+- https://supabase.com/docs/guides/platform/regions
+- https://supabase.com/pricing
+
+## 6.2 Important database-region safeguard
+
+Firestore's database location cannot be changed after the database has been provisioned.
+
+Before creating anything:
+
+1. Inspect whether Firebase is already configured.
+2. Inspect whether a Firebase project already exists.
+3. Inspect whether Firestore has already been created.
+4. Identify the current database location if one exists.
+5. Do not delete an existing project or database.
+6. Do not create a second database or migrate data without an explicit reason.
+7. If no database exists, measure the real connection experience from the local environment as far as possible.
+8. Present the region decision clearly before any irreversible provisioning.
+
+Johannesburg is the recommended candidate because it is the currently listed African Firestore region. Do not claim its latency from Arba Minch has been measured unless it actually has.
+
+## 6.3 Free-first deployment
+
+The first deployment should target Firebase's no-cost Spark plan.
+
+Current published free allowances include:
+
+- Cloud Firestore: up to 1 GiB stored data.
+- Firestore: up to 20,000 writes per day.
+- Firestore: up to 50,000 reads per day.
+- Firestore: up to 20,000 deletes per day.
+- Firebase Hosting: up to 10 GB Hosting storage.
+- Firebase Hosting: up to 360 MB data transfer per day.
+- Most Firebase Authentication methods have no-cost usage allowances.
+
+These are quotas, not unlimited service.
+
+Do not use SMS phone authentication as the default login. SMS authentication can incur charges. Prefer email/password or another suitable no-cost sign-in method.
+
+If the free quota is exceeded, understand and document the service's behavior. Do not enable paid billing or upgrade to Blaze without explicit approval.
+
+**Do not introduce paid Firebase products, paid Cloud Functions, paid SMS, paid domains, paid hosting, paid AI APIs, or paid storage as hidden dependencies.**
+
+Do not assume that a Firebase feature is free simply because the Firebase project exists.
+
+## 6.4 Do not mix multiple backends
+
+Do not add Supabase, Firebase, Appwrite, and another database simultaneously.
+
+There should be one authoritative database.
+
+There should be one authentication system.
+
+There should be one consistent permission model.
+
+Do not use localStorage as a second source of truth for real member records.
+
+## 6.5 Authentication and account provisioning
+
+Access should be controlled.
+
+Do not build unrestricted public registration that immediately exposes the department.
+
+Accounts must be provisioned or approved through a trusted leader-controlled process.
+
+A practical initial approach:
+
+1. A trusted administrator provisions the authentication account.
+2. The account is linked to a stable member record or an approved parent/leader profile.
+3. The user signs in.
+4. The application checks the trusted account mapping.
+5. If the account has not been approved or linked, it sees only an access-pending message.
+6. The server/database denies access to department records until authorization exists.
+
+Create a secure, documented administrative provisioning script or workflow for initial leader accounts and later user accounts.
+
+Never put Firebase Admin SDK credentials in the React frontend.
+
+Never let an ordinary client write its own trusted role or member link.
+
+Do not use SMS-based login because it creates a recurring cost risk.
+
+Password reset and account recovery must be documented.
+
+## 6.6 Backend security
+
+The backend must enforce the permission model.
+
+Hiding a button from the UI is not security.
+
+For every database collection, specify who can:
+
+- Read.
+- Create.
+- Update.
+- Delete, where deletion is permitted.
+
+Default to denial unless a permission is explicitly granted.
+
+A parent must not be able to fetch an unrelated family's data by changing a URL, ID, query, or browser request.
+
+An ordinary member must not be able to fetch the full department directory.
+
+A user must not be able to modify their own role, member ID, parent assignments, or account status.
+
+Leaders should be the only normal application role able to manage member records and family assignments.
+
+Separate private contact information from family-visible information. Do not depend on hiding fields in the frontend.
+
+Use transactions or atomic batches where multiple records must change together.
+
+Protect against simultaneous edits by multiple department leaders.
+
+Validate inputs on the database/security boundary as well as in the interface.
+
+Create and test Firestore Security Rules for all collections.
+
+Do not write broad rules that effectively allow every authenticated user to read or write everything.
+
+Do not claim the application is secure until positive and negative security tests have been run using the Firebase Emulator Suite.
+
+## 6.7 Backup and recovery
+
+Free hosting does not mean the department's records can be disposable.
+
+Implement a backup and recovery procedure.
+
+Because automated managed backups may require a paid plan, investigate the currently available free options and provide a reliable free-first approach.
+
+At minimum, create trusted administrative export and restore scripts.
+
+The backup should:
+
+- Include the relevant department data.
+- Preserve IDs and relationships.
+- Include assignment and activity history.
+- Preserve family attribution for historical contributions.
+- Be encrypted before being stored outside the database.
+- Be excluded from Git.
+- Be restorable through a documented process.
+
+The restore tool must have a dry-run or verification mode.
+
+Never run a destructive production restore without explicit approval.
+
+Do not describe a backup as successful until the export can actually be restored and verified in a clean test environment.
+
+---
+
+# PART 7 — PROPOSED DATABASE STRUCTURE
+
+Design an appropriate Firestore structure after inspecting the project and documenting the final model.
+
+Use the following as a conceptual guide, not an instruction to create poor collections mechanically.
+
+Potential collections:
+
+`users`
+- Trusted authentication UID mapping.
+- Member ID where applicable.
+- Account status.
+- Trusted administrative authority.
+- Created and updated metadata.
+
+`members`
+- Core member identity.
+- Full name.
+- Active/inactive status.
+- Current family assignment.
+- Relevant non-private profile fields.
+
+`memberPrivate`
+- Optional private phone or contact fields.
+- Leader-only access.
+
+`families`
+- Family ID.
+- Family name.
+- Active/archived status.
+- Metadata.
+
+`familyParentAssignments`
+- Family ID.
+- Parent user ID.
+- Optional associated member ID.
+- Approved parent responsibility label.
+- Assigned date and actor.
+- Ended date and actor when the assignment ends.
+
+`memberAssignmentHistory`
+- Member ID.
+- Previous family ID.
+- New family ID.
+- Changed date.
+- Changed by.
+
+`parentAssignmentHistory`
+- Family ID.
+- Parent identity.
+- Previous and new responsibility where appropriate.
+- Changed date and actor.
+
+`activities`
+- Activity identity.
+- Activity category.
+- Date and time.
+- Relevant semester.
+- Whether participation is required or optional under the approved activity policy.
+
+`participationRecords`
+- Activity ID.
+- Member ID.
+- Participation state.
+- Family attribution at the time.
+- Recorded by and recorded date.
+- Revision/correction history.
+
+`semesters`
+- Semester name.
+- Start and end date.
+- Status.
+- Version of competition policy.
+
+`pointTransactions`
+- Immutable contribution or adjustment records.
+- Member/family attribution.
+- Activity/category.
+- Points.
+- Reason.
+- Actor.
+- Timestamp.
+- Reversal reference when corrected.
+
+`auditLogs`
+- Important administrative changes.
+- Actor.
+- Action.
+- Target record.
+- Timestamp.
+- Appropriate old/new values without unnecessary private information.
+
+Use stable document IDs.
+
+Define required indexes.
+
+Avoid excessive denormalization.
+
+Avoid repeated full-collection reads.
+
+Regular members and parents should retrieve only their authorized family data, not download the entire database and filter it in JavaScript.
+
+---
+
+# PART 8 — FRONTEND DESIGN AND USER EXPERIENCE
+
+## 8.1 Preserve what is already good
+
+First inspect the current application.
+
+Keep useful components, established styling, tests, and domain logic.
+
+Do not rewrite everything simply because you prefer a different architecture.
+
+Refactor where needed to create a clean separation between:
+
+- Application shell.
+- Authentication.
+- Role-aware navigation.
+- Leader experience.
+- Parent experience.
+- Member experience.
+- Shared UI components.
+- Data access layer.
+- Domain/business rules.
+- Firebase integration.
+- Error and loading states.
+
+Avoid placing the entire application in one oversized React component.
+
+## 8.2 Navigation
+
+Use a small number of clearly understandable sections.
+
+A suitable leader navigation could be:
+
+- Overview.
+- Members.
+- Families.
+- Activities / Contributions.
+- Competition / History, only when configured and useful.
+
+The parent should see only their family experience.
+
+The ordinary member should see their own profile and family experience.
+
+Do not show every navigation item to every user.
+
+Do not create separate duplicate navigation for the same information.
+
+Use routing if the existing codebase supports it or if it is necessary for clean authentication and role-based navigation.
+
+## 8.3 Visual principles
+
+The interface should be:
+
+- Calm.
+- Clear.
+- Warm but professional.
+- Mobile-responsive.
+- Fast.
+- Readable.
+- Consistent.
+- Accessible.
+- Understandable to students who are not technical.
+
+Avoid:
+
+- Unnecessary graphs.
+- Too many dashboard cards.
+- Excessive colors.
+- Decorative animations.
+- Huge empty hero sections.
+- Generic stock illustrations.
+- Fake AI-generated content.
+- Excessive nested navigation.
+- Repeated information.
+
+Prefer clear typography, deliberate spacing, restrained colors, simple forms, and clear feedback.
+
+## 8.4 Responsive behavior
+
+Build a responsive web application that works on ordinary phones and computers.
+
+Do not build a separate native Android application as part of this scope.
+
+Test at:
+
+- 320 px.
+- 360 px.
+- 390 px.
+- 768 px.
+- 1280 px.
+
+Check:
+
+- Horizontal overflow.
+- Navigation.
+- Tables and lists.
+- Dialogs.
+- Forms.
+- Touch targets.
+- Text readability.
+- Keyboard behavior.
+- Focus management.
+- Empty states.
+- Error states.
+
+A PWA manifest and installable experience may be added if it is straightforward and useful. Offline writes to shared data are not allowed unless conflict-safe synchronization is fully designed and tested. An offline read-only shell is safer.
+
+## 8.5 Interface feedback
+
+All real database operations need:
+
+- Loading state.
+- Success confirmation.
+- Clear failure message.
+- Retry behavior where appropriate.
+- Permission-denied behavior.
+- Empty-state behavior.
+
+Never display a successful save message if Firebase rejected the write.
+
+Avoid silently losing form changes.
+
+---
+
+# PART 9 — FIX EXISTING DATA-INTEGRITY AND WORKFLOW PROBLEMS
+
+The previous code audit identified issues that must be checked against the current repository.
+
+Do not assume they are already fixed. Reproduce or disprove each one.
+
+1. **Historical family attribution:** old point transactions must not move to a different family merely because a member's current assignment changed.
+2. **Activity dates:** reject impossible dates such as February 31. Do not rely on JavaScript date normalization.
+3. **Participation corrections:** preserve the original status and record the correction actor and time.
+4. **Bulk participation actions:** a bulk action such as "mark all present" must require deliberate review and confirmation.
+5. **Assignment history:** record old and new family assignments, actor, and time.
+6. **Parent assignment history:** preserve who assigned or removed a parent and when.
+7. **Inactive member lifecycle:** do not silently restore assignments on reactivation.
+8. **Family archiving:** block it while active member or parent relationships remain.
+9. **Concurrent changes:** two leaders must not silently overwrite each other's updates.
+10. **Private member fields:** ensure parent and ordinary-member data access cannot expose phone numbers.
+11. **Dialog accessibility:** test complete keyboard focus, Escape handling where appropriate, and focus restoration.
+12. **Mobile navigation:** test all navigation items on narrow screens, not just desktop.
+13. **Document title and metadata:** remove placeholder project titles and configure meaningful application metadata.
+
+If the current code already fixes an issue, retain the fix and test it. Do not duplicate functionality.
+
+---
+
+# PART 10 — PROJECT INSPECTION AND EXECUTION PLAN
+
+This is an execution task.
+
+You must do the work in the existing VS Code workspace.
+
+## Phase 0 — Inspect the actual repository
+
+Before editing anything:
+
+1. Confirm the project root.
+2. Inspect `git status`.
+3. Inspect the current branch.
+4. Inspect remote configuration.
+5. Inspect recent commits.
+6. Inspect the current file structure.
+7. Read the README.
+8. Read all project architecture and product documents.
+9. Read `package.json`.
+10. Inspect existing frontend components.
+11. Inspect the member, family, participation, and storage models.
+12. Inspect tests.
+13. Inspect existing environment configuration without exposing secret values.
+14. Check whether Firebase or another backend is already configured.
+15. Identify which screens and workflows actually work.
+
+Do not assume the workspace is identical to an earlier audit.
+
+Do not assume Git is empty or that previous project changes are uncommitted.
+
+Do not overwrite or discard user changes.
+
+Do not run `git reset --hard`, `git clean`, or other destructive Git commands.
+
+If the working tree contains uncommitted user work, preserve it.
+
+Create a separate implementation branch only when safe and appropriate. Do not force a branch switch that could disturb existing work.
+
+## Phase 1 — Write down your understanding
+
+Before modifying application code, create or update:
+
+`docs/product-understanding.md`
+
+This document must explain:
+
+- The mission.
+- The people served.
+- The real problem.
+- Why families matter.
+- The purpose of family parents.
+- The three roles.
+- The role boundaries.
+- The competition vision.
+- The human responsibilities the software must not replace.
+- What is in scope.
+- What is intentionally out of scope.
+- Which requirements are confirmed.
+- Which decisions are unresolved.
+
+Also create or update:
+
+`docs/architecture.md`
+
+It must explain:
+
+- Frontend architecture.
+- Backend architecture.
+- Database model.
+- Authentication model.
+- Permission model.
+- Data lifecycle.
+- Hosting and deployment.
+- Backup and recovery.
+- Security testing.
+- External dependencies and costs.
+
+Do not let documentation become an excuse to stop implementation.
+
+After writing the documents, continue.
+
+## Phase 2 — Establish the real domain model
+
+Create a coherent model for members, families, parent assignments, accounts, activity participation, semesters, contributions, and audit history.
+
+Preserve stable IDs.
+
+Separate parent responsibility from current family membership.
+
+Correct the historical attribution problems.
+
+Write unit tests for core business rules before wiring them into the UI.
+
+## Phase 3 — Build the backend
+
+If Firebase is not already configured and no existing provider should be preserved:
+
+1. Add the Firebase client integration.
+2. Configure Firebase Authentication.
+3. Configure Firestore.
+4. Prepare Firestore Security Rules.
+5. Prepare Firestore indexes.
+6. Configure local emulators.
+7. Create secure account-provisioning scripts.
+8. Implement a safe data-access layer.
+9. Implement loading, error, and permission-denied states.
+10. Prepare encrypted backup and restore scripts.
+11. Document the required Firebase project configuration.
+
+Use an environment example file.
+
+Never commit real secrets.
+
+Do not expose a service account key or Admin SDK credentials in the frontend.
+
+If a real Firebase project is not available or the terminal is not authenticated, complete the local implementation and all emulator tests anyway. Clearly document the exact external step needed. Do not pretend that a live database has been created.
+
+## Phase 4 — Connect the department leader experience
+
+Connect the leader interface to real shared data.
+
+Implement and test:
+
+- Leader overview.
+- Member creation and editing.
+- Member search and filtering.
+- Member status changes.
+- Family creation and editing.
+- Family assignment and reassignment.
+- Parent assignment and removal.
+- Unassigned-member handling.
+- Family integrity checks.
+- Assignment history.
+- Audit history.
+
+Do not keep leader actions as local-only simulations.
+
+## Phase 5 — Build the family parent experience
+
+Connect the parent experience to the backend.
+
+Verify that a parent can see only the currently assigned family or families.
+
+Verify that parent responsibility is independent from the parent's own family membership.
+
+Test all denied actions against the backend, not merely the interface.
+
+## Phase 6 — Build the ordinary member experience
+
+Implement the personal member portal.
+
+A member must see their own profile and their approved family information.
+
+Test:
+
+- Assigned member.
+- Unassigned member.
+- Inactive member.
+- Member who is also a family parent.
+- Member who is a parent of a family they do not belong to.
+- Member attempting to access another family's data.
+- Member attempting to alter their own role or assignment.
+
+## Phase 7 — Complete activities and competition foundation
+
+Implement the positive participation and family contribution foundation.
+
+Use configurable policy rather than arbitrary hardcoded point values.
+
+Keep the feature disabled or clearly marked as not configured until an authorized policy exists.
+
+Preserve semester and historical records.
+
+Ensure that corrections do not erase old transactions.
+
+## Phase 8 — Verification
+
+Run all existing checks and add the missing tests.
+
+At minimum:
+
+- TypeScript typecheck.
+- Lint.
+- Unit tests.
+- Production build.
+- Firebase Emulator tests.
+- Firestore security-rule tests.
+- Database integration tests.
+- Authentication tests.
+- Role-permission tests.
+- Responsive tests.
+- Keyboard/accessibility tests.
+
+Use synthetic records only.
+
+Do not import the old 2019 member directory or any real member data during development.
+
+## Phase 9 — Deployment preparation
+
+Prepare Firebase Hosting configuration.
+
+If the Firebase CLI and project are already configured, verify the deployment target.
+
+If GitHub deployment is appropriate, configure a secure GitHub Action.
+
+Do not store secrets in the repository.
+
+Do not push to the main branch or deploy to a production URL without confirming the target and credentials.
+
+Do not upgrade any service to a paid plan.
+
+The first deployment must be possible using the free Spark plan and a Firebase-provided `web.app` address, subject to the currently published quotas.
+
+---
+
+# PART 11 — SECURITY ACCEPTANCE TESTS
+
+These are mandatory.
+
+Create tests that demonstrate the following.
+
+## Unauthenticated user
+
+- Cannot read member records.
+- Cannot read families.
+- Cannot read private records.
+- Cannot create or change department data.
+- Cannot access activity or point records.
+
+## Department leader
+
+- Can read the complete department directory.
+- Can create and edit members.
+- Can create and edit families.
+- Can assign and reassign members.
+- Can assign and remove family parents.
+- Can manage approved activities and contribution records.
+- Cannot silently erase audit history.
+
+## Family parent
+
+- Can view the assigned family.
+- Can view its current members.
+- Can view its other assigned parent or parents.
+- Cannot view an unrelated family.
+- Cannot query the full department directory.
+- Cannot access private phone data.
+- Cannot modify member or family records.
+- Cannot reassign anyone.
+- Cannot change their own role.
+
+## Ordinary member
+
+- Can view their own profile.
+- Can view their own approved family information.
+- Can view their family parents.
+- Can view permitted information about family members.
+- Cannot view unrelated families.
+- Cannot access private contact fields.
+- Cannot change their family assignment.
+- Cannot edit protected member information.
+- Cannot assign themselves points.
+- Cannot promote themselves.
+
+## Combined roles
+
+Test a person who is both:
+
+- A member and a family parent.
+- A member and a department leader.
+- A parent of one family but a member of another.
+
+The combined permissions must be deliberate and correct.
+
+## Account lifecycle
+
+Test:
+
+- Provisioning a user.
+- Linking the correct account to the correct member.
+- Rejecting an unapproved account.
+- Suspending access.
+- Revoking leader authority.
+- Reassigning leadership.
+- Password recovery.
+- An account that has been unlinked from an inactive member.
+
+No account should receive extra permissions merely because its profile contains a user-editable field.
+
+---
+
+# PART 12 — TIME, PRIVACY, AND DATA RELIABILITY
+
+Use `Africa/Addis_Ababa` as the application display timezone.
+
+Store timestamps consistently and display local dates and times correctly.
+
+Reject impossible calendar dates.
+
+Avoid using the browser clock as authoritative evidence of a transaction's creation time. Use trusted server timestamps.
+
+Use only the minimum personal data needed to organize the department.
+
+The department's existing phone numbers are private information, not public member-directory information.
+
+Family parents and ordinary members should not see private phone numbers by default.
+
+Do not put personal member data in analytics, public logs, GitHub issues, screenshots, AI prompts, or unnecessary third-party systems.
+
+Do not send member names, private numbers, activity histories, or pastoral information to Gemini or any other AI service.
+
+The project does not need an AI feature to fulfill its primary purpose.
+
+Do not use AI to make judgments about spiritual life, attendance commitment, maturity, or leadership suitability.
+
+---
+
+# PART 13 — TEST DATA AND MIGRATION SAFETY
+
+All development data must be clearly synthetic.
+
+Use realistic but fictional records to test:
+
+- Around 100 members.
+- Around eight families.
+- Unassigned members.
+- Inactive members.
+- Multiple parents.
+- Parents belonging to another family.
+- Different family sizes.
+- Multiple semesters.
+- Activities and participation.
+- Historical assignment changes.
+
+Do not treat these sample values as real department records.
+
+Do not import the old 2019 directory automatically.
+
+Do not overwrite existing member records with invented data.
+
+If a future migration is necessary, design a separate reviewed migration process with:
+
+- Source-file validation.
+- Duplicate detection.
+- Preview.
+- Field mapping.
+- Error report.
+- Explicit approval.
+- Backup before import.
+- Post-import verification.
+
+No real member data should be entered until the authentication, database permissions, and backup/restore process have passed their acceptance tests.
+
+---
+
+# PART 14 — CODE QUALITY AND MAINTAINABILITY
+
+The project must be understandable to future student leaders and developers who inherit it.
+
+Follow these principles:
+
+- Keep business logic outside large UI components.
+- Use clear TypeScript types.
+- Avoid unnecessary abstractions.
+- Avoid repeated database logic.
+- Keep components focused.
+- Use reusable data-access functions.
+- Handle errors explicitly.
+- Keep validation consistent.
+- Add tests for important domain rules.
+- Document sensitive configuration.
+- Use environment variables correctly.
+- Keep dependencies limited.
+- Do not leave fake production credentials.
+- Do not create decorative controls that do nothing.
+- Do not leave critical workflows as TODO comments.
+- Do not silence TypeScript errors with `any` just to pass a build.
+- Do not remove tests merely because they fail after your changes.
+- Do not conceal errors with empty catch blocks.
+
+When refactoring old features, preserve what is genuinely useful and remove redundant code only after checking its dependencies.
+
+The README must describe the application as it actually works, not as the team hopes it will work.
+
+---
+
+# PART 15 — REQUIRED DELIVERABLES
+
+At completion, the project should contain a coherent working application and the necessary documentation.
+
+Expected deliverables include:
+
+1. Working React/TypeScript frontend.
+2. Real Firebase authentication integration.
+3. Real shared Firestore data integration.
+4. Three role-aware user experiences.
+5. Secure Firestore rules.
+6. Firestore indexes where required.
+7. Local emulator configuration.
+8. Unit and security tests.
+9. Synthetic development seed data.
+10. Secure account-provisioning process.
+11. Encrypted backup and restore tools.
+12. Firebase Hosting configuration.
+13. GitHub deployment workflow if appropriate.
+14. Updated README.
+15. Product-understanding document.
+16. Architecture document.
+17. Permission matrix.
+18. Database/data dictionary.
+19. Firebase setup instructions.
+20. Account provisioning instructions.
+21. Backup and restoration instructions.
+22. Deployment and leadership handover guide.
+
+The user should be able to understand how to start the project, test it, configure Firebase, create approved accounts, deploy it, and hand it over to future leaders.
+
+---
+
+# PART 16 — HOW YOU MUST WORK
+
+I do not want a long generic explanation of what should be developed.
+
+I want you to execute.
+
+Follow this operating method:
+
+1. Understand the full mission and requirements in this prompt.
+2. Inspect the current repository.
+3. Report briefly what currently exists and what is missing.
+4. Write the product and architecture documentation.
+5. Implement the application.
+6. Connect and secure the backend.
+7. Complete all three role experiences.
+8. Build and test the competition foundation without inventing its policy.
+9. Run the full verification suite.
+10. Prepare deployment and handover documentation.
+
+Do not stop after step 3.
+
+Do not ask the same questions already answered in this prompt.
+
+Do not repeatedly ask for confirmation for ordinary, reversible coding work.
+
+For unresolved product decisions, use the conservative behavior specified above and document what needs approval. Continue implementing everything that does not depend on an unresolved decision.
+
+For an irreversible external action, a production database operation, a migration, or a paid service, stop before that specific action and explain what approval or user credential is needed. Continue with all safe local work.
+
+If a service is not connected, do not fake it.
+
+If a test cannot be executed, state exactly why.
+
+If a deployment is blocked by missing credentials, finish the code and configuration that can be completed locally.
+
+Do not claim the application is live unless it is actually deployed and verified.
+
+Do not make any paid-plan upgrade.
+
+Do not discard the current GitHub history or overwrite existing changes.
+
+Do not confuse writing documentation with finishing the application.
+
+**Your goal is a functioning, secure first real release of Love Sharing—not another prototype.**
+
+---
+
+# PART 17 — FINAL COMPLETION REPORT
+
+When you finish, provide a precise report containing:
+
+## A. What you understood
+
+Explain in a few sentences what the application is for and how the software supports the Love Sharing mission.
+
+## B. What you implemented
+
+Separate completed features from partially completed features.
+
+State the actual leader, parent, and member workflows that work.
+
+## C. Backend status
+
+Identify:
+
+- Firebase project status.
+- Firestore status.
+- Database region.
+- Authentication status.
+- Security-rule status.
+- Hosting status.
+- Free-plan status.
+- What remains dependent on the user.
+
+## D. Security verification
+
+Provide the security-rule test results.
+
+Show which unauthorized actions were successfully denied.
+
+Do not merely say "security is implemented."
+
+## E. Testing results
+
+Report the actual results of:
+
+- Typecheck.
+- Lint.
+- Unit tests.
+- Build.
+- Emulator tests.
+- Security tests.
+- Browser/responsive checks.
+
+List failures honestly.
+
+## F. Deployment
+
+Provide the actual live URL only if deployment succeeded.
+
+Otherwise state precisely which one or two external steps remain.
+
+## G. Files changed
+
+List the major files created or changed and explain their purpose.
+
+## H. Remaining decisions
+
+List only genuine decisions that require department leadership or the project owner.
+
+Do not list things you could have completed yourself.
+
+## I. How to run it
+
+Give exact terminal commands for:
+
+- Installing dependencies.
+- Starting local development.
+- Starting Firebase emulators.
+- Running tests.
+- Building production output.
+- Deploying when credentials are configured.
+
+## J. Honest completion status
+
+Classify each major area as:
+
+- Complete and verified.
+- Implemented but not externally connected.
+- Partially implemented.
+- Not implemented.
+
+Never mark something complete merely because a page or button exists.
+
+---
+
+# FINAL INSTRUCTION
+
+Keep the purpose in front of you while making every technical decision.
+
+A family is not just a database relationship.
+
+A member is not just a row.
+
+A parent is not just a role label.
+
+A leader is not just an administrator.
+
+These are people in a Christian fellowship community, and the application must help them care for one another, grow together, serve, and maintain the work of the department across generations of student leadership.
+
+Build the system around that reality.
+
+Now inspect the existing repository and begin execution. Do not stop at the plan.
