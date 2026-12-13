@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import {
   CalendarCheck,
+  Compass,
   Home,
   LayoutGrid,
   LogOut,
@@ -10,7 +11,13 @@ import {
 } from 'lucide-react'
 import { PWAInstallButton } from './PWAInstallButton'
 
-export type LeaderTab = 'overview' | 'members' | 'families' | 'activities' | 'continuity'
+export type LeaderTab =
+  | 'overview'
+  | 'members'
+  | 'families'
+  | 'activities'
+  | 'mystery'
+  | 'continuity'
 
 const NAV_ITEMS: Array<{
   id: LeaderTab
@@ -22,6 +29,7 @@ const NAV_ITEMS: Array<{
   { id: 'members', label: 'Members', shortLabel: 'Members', icon: Users },
   { id: 'families', label: 'Families', shortLabel: 'Families', icon: Home },
   { id: 'activities', label: 'Activities', shortLabel: 'Events', icon: CalendarCheck },
+  { id: 'mystery', label: 'Mystery Quest', shortLabel: 'Quest', icon: Compass },
   { id: 'continuity', label: 'Access', shortLabel: 'Access', icon: Shield },
 ]
 

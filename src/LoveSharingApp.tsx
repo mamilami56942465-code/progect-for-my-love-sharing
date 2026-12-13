@@ -43,6 +43,30 @@ import { LeaderContinuityView } from './components/LeaderContinuityView'
 import { CodeMemberProfileView, MemberPortalView } from './components/MemberPortalView'
 import { OfflineIndicator } from './components/PWAInstallButton'
 import { PreviewWorkbench, type PreviewRole } from './components/PreviewWorkbench'
+import { MysteryQuestEntryCard } from './mysteryQuest/components/MysteryQuestEntryCard'
+import { MysteryQuestLeaderView } from './mysteryQuest/components/MysteryQuestLeaderView'
+import { MysteryQuestMemberHub } from './mysteryQuest/components/MysteryQuestMemberHub'
+import {
+  addLateMemberToSessionRecord,
+  addMysteryContributionRecord,
+  advanceMysterySessionStageRecord,
+  authorizeMysteryRevealRecord,
+  completeMysterySessionRecord,
+  createMysterySeasonRecord,
+  releaseOrReassignClueRecord,
+  saveMysteryDefinitionRecord,
+  scheduleMysterySessionRecord,
+  seedSeason1CatalogToFirestore,
+  shareOwnClueRecord,
+  submitOfficialMysteryAnswerRecord,
+  subscribeLeaderMysteryWorkspace,
+  subscribeMemberMysteryPortal,
+  unlockMysterySessionHintRecord,
+  updateMysterySessionStatusRecord,
+  updateMysteryStatusRecord,
+  type LeaderMysteryWorkspaceData,
+  type MemberMysteryPortalData,
+} from './mysteryQuest/repository'
 
 const MEMBER_CODE_STORAGE_KEY = 'ls_member_code_v1'
 
@@ -121,6 +145,22 @@ function AuthenticatedWorkspace() {
   const [dataError, setDataError] = useState('')
   const [seedBusy, setSeedBusy] = useState(false)
   const autoSyncedUidRef = useRef<string | null>(null)
+  const [leaderMystery, setLeaderMystery] = useState<LeaderMysteryWorkspaceData>({
+    seasons: [],
+    library: [],
+    sessions: [],
+    cluesBySessionId: {},
+    history: [],
+  })
+  const [memberMystery, setMemberMystery] = useState<MemberMysteryPortalData>({
+    activeSession: null,
+    clues: [],
+    contributions: [],
+    submission: null,
+    solution: null,
+    history: [],
+  })
+  const [memberMysteryOpen, setMemberMysteryOpen] = useState(false)
 
   const isLeaderActive = Boolean(
     firebaseUser?.emailVerified && profile?.status === 'active' && profile.isLeader,
@@ -199,6 +239,15 @@ function AuthenticatedWorkspace() {
   }, [isLeaderActive, firebaseUser, profile])
 
   useEffect(() => {
+    if (!isLeaderActive) return
+    const unsub = subscribeLeaderMysteryWorkspace(
+      (data) => setLeaderMystery(data),
+      (err) => setDataError(extractUserFacingError(err)),
+    )
+    return unsub
+  }, [isLeaderActive])
+
+  useEffect(() => {
     if (!isMemberOrParentActive || !profile) {
       return
     }
@@ -212,6 +261,19 @@ function AuthenticatedWorkspace() {
     )
     return unsub
   }, [isMemberOrParentActive, profile])
+
+  const memberMysteryFamilyId =
+    profile?.memberFamilyId ?? portal?.ownFamily?.id ?? profile?.parentFamilyIds?.[0] ?? null
+
+  useEffect(() => {
+    if (!isMemberOrParentActive || !profile || !memberMysteryFamilyId) return
+    const unsub = subscribeMemberMysteryPortal(
+      { familyId: memberMysteryFamilyId, memberId: profile.memberId },
+      (data) => setMemberMystery(data),
+      () => {},
+    )
+    return unsub
+  }, [isMemberOrParentActive, memberMysteryFamilyId, profile])
 
   const handleMemberCodeSubmit = async (code: string) => {
     setCodeError('')
@@ -267,6 +329,18 @@ function AuthenticatedWorkspace() {
           setCodePortal((prev) => (prev ? { ...prev, photoDataUrl } : prev))
         }}
         onSignOut={handleCodeSignOut}
+        mysteryEntrySlot={
+          <MysteryQuestEntryCard
+            familyName={codePortal.familyName ?? 'Your Family'}
+            activeSession={null}
+            completedCount={0}
+            requiresGoogleSignIn
+            onOpenQuest={() => {}}
+            onRequestGoogleSignIn={() => {
+              void signInWithGoogle()
+            }}
+          />
+        }
       />
     )
   }
@@ -317,7 +391,88 @@ function AuthenticatedWorkspace() {
       )
     }
 
-    return <MemberPortalView profile={profile} portal={portal} onSignOut={signOut} />
+    const familyName = portal.ownFamily?.name ?? 'Your Family'
+    const viewerIsFamilyParent = Boolean(
+      memberMysteryFamilyId && profile.parentFamilyIds.includes(memberMysteryFamilyId),
+    )
+
+    return (
+      <MemberPortalView
+        profile={profile}
+        portal={portal}
+        onSignOut={signOut}
+        mysteryEntrySlot={
+          memberMysteryFamilyId ? (
+            <MysteryQuestEntryCard
+              familyName={familyName}
+              activeSession={memberMystery.activeSession}
+              completedCount={memberMystery.history.length}
+              onOpenQuest={() => setMemberMysteryOpen(true)}
+            />
+          ) : null
+        }
+        mysteryFullView={
+          memberMysteryOpen && memberMysteryFamilyId ? (
+            <MysteryQuestMemberHub
+              familyName={familyName}
+              viewerMemberId={profile.memberId}
+              viewerName={portal.ownMember?.fullName ?? profile.displayName}
+              viewerIsFamilyParent={viewerIsFamilyParent}
+              viewerIsLeader={false}
+              session={memberMystery.activeSession}
+              clues={memberMystery.clues}
+              contributions={memberMystery.contributions}
+              submission={memberMystery.submission}
+              solution={memberMystery.solution}
+              history={memberMystery.history}
+              onBack={() => setMemberMysteryOpen(false)}
+              onShareClue={async (clueId, sharedNote, discussed) => {
+                if (!memberMystery.activeSession) return
+                await shareOwnClueRecord({
+                  sessionId: memberMystery.activeSession.id,
+                  clueId,
+                  sharedNote,
+                  discussed,
+                })
+              }}
+              onAddContribution={async (payload) => {
+                if (!memberMystery.activeSession) return
+                await addMysteryContributionRecord({
+                  sessionId: memberMystery.activeSession.id,
+                  familyId: memberMystery.activeSession.familyId,
+                  authorUid: firebaseUser.uid,
+                  authorMemberId: profile.memberId,
+                  authorName: portal.ownMember?.fullName ?? profile.displayName,
+                  ...payload,
+                })
+              }}
+              onAdvanceStage={async (nextStage) => {
+                if (!memberMystery.activeSession) return
+                await advanceMysterySessionStageRecord(memberMystery.activeSession.id, nextStage)
+              }}
+              onUnlockHint={async (nextLevel) => {
+                if (!memberMystery.activeSession) return
+                await unlockMysterySessionHintRecord(memberMystery.activeSession.id, nextLevel)
+              }}
+              onSubmitOfficialAnswer={async (payload) => {
+                if (!memberMystery.activeSession) return
+                await submitOfficialMysteryAnswerRecord({
+                  session: memberMystery.activeSession,
+                  actorUid: firebaseUser.uid,
+                  actorMemberId: profile.memberId,
+                  actorName: portal.ownMember?.fullName ?? profile.displayName,
+                  ...payload,
+                })
+              }}
+              onCompleteSession={async () => {
+                if (!memberMystery.activeSession) return
+                await completeMysterySessionRecord(memberMystery.activeSession.id)
+              }}
+            />
+          ) : null
+        }
+      />
+    )
   }
 
   const actor: ActorInfo = {
@@ -526,6 +681,105 @@ function AuthenticatedWorkspace() {
                   () => resetAllMembersToStartingPoints(actor, 50),
                   'All members set to 50 pts.',
                   false,
+                )
+              }}
+            />
+          ) : null}
+
+          {activeTab === 'mystery' ? (
+            <MysteryQuestLeaderView
+              families={workspace.families}
+              members={workspace.members}
+              seasons={leaderMystery.seasons}
+              library={leaderMystery.library}
+              sessions={leaderMystery.sessions}
+              cluesBySessionId={leaderMystery.cluesBySessionId}
+              history={leaderMystery.history}
+              onSeedSeason1Catalog={async () => {
+                await runAction(
+                  () => seedSeason1CatalogToFirestore(actor),
+                  'Synced 52-week Season 1 Mystery Quest catalog.',
+                )
+              }}
+              onCreateSeason={async (payload) => {
+                await runAction(
+                  () => createMysterySeasonRecord(actor, payload),
+                  `Created Season ${payload.seasonNumber}.`,
+                )
+              }}
+              onSaveMystery={async (mystery) => {
+                await runAction(
+                  () => saveMysteryDefinitionRecord(actor, mystery, leaderMystery.library),
+                  `Saved mystery "${mystery.title}".`,
+                )
+              }}
+              onUpdateMysteryStatus={async (mysteryId, status) => {
+                await runAction(
+                  () => updateMysteryStatusRecord(actor, mysteryId, status),
+                  `Updated mystery status to ${status}.`,
+                )
+              }}
+              onScheduleSession={async (payload) => {
+                await runAction(
+                  () =>
+                    scheduleMysterySessionRecord(actor, {
+                      ...payload,
+                      existingSessions: leaderMystery.sessions,
+                      existingHistory: leaderMystery.history,
+                    }),
+                  `Assigned "${payload.mystery.title}" to ${payload.family.name}.`,
+                )
+              }}
+              onUpdateSessionStatus={async (sessionId, status) => {
+                await runAction(
+                  () => updateMysterySessionStatusRecord(sessionId, status),
+                  `Session updated to ${status}.`,
+                )
+              }}
+              onAdvanceSessionStage={async (sessionId, nextStage) => {
+                await runAction(
+                  () => advanceMysterySessionStageRecord(sessionId, nextStage),
+                  `Session advanced to Stage ${nextStage}.`,
+                )
+              }}
+              onUnlockSessionHint={async (sessionId, nextLevel) => {
+                await runAction(
+                  () => unlockMysterySessionHintRecord(sessionId, nextLevel),
+                  `Unlocked Hint ${nextLevel}.`,
+                )
+              }}
+              onReleaseOrReassignClue={async (payload) => {
+                const existingClue = (leaderMystery.cluesBySessionId[payload.sessionId] ?? []).find(
+                  (c) => c.id === payload.clueId,
+                )
+                if (!existingClue) return
+                await runAction(
+                  () => releaseOrReassignClueRecord({ ...payload, existingClue }),
+                  'Updated clue assignment.',
+                )
+              }}
+              onAddLateMember={async (payload) => {
+                const existingClues = leaderMystery.cluesBySessionId[payload.session.id] ?? []
+                await runAction(
+                  () =>
+                    addLateMemberToSessionRecord({
+                      session: payload.session,
+                      existingClues,
+                      member: payload.member,
+                    }),
+                  `Added ${payload.member.fullName} to session.`,
+                )
+              }}
+              onAuthorizeReveal={async (sessionId) => {
+                await runAction(
+                  () => authorizeMysteryRevealRecord(sessionId),
+                  'Solution revealed for family.',
+                )
+              }}
+              onCompleteSession={async (sessionId) => {
+                await runAction(
+                  () => completeMysterySessionRecord(sessionId),
+                  'Session completed and archived to family history.',
                 )
               }}
             />

@@ -312,4 +312,19 @@ describe('Firestore Security Acceptance Matrix (Dirty Dozen + Role Isolation)', 
       evaluatePermissionMatrix(ACTORS.leader, { type: 'delete-point-transaction' }),
     ).toBe(false)
   })
+
+  it('verifies firestore.rules enforces Family Mystery Quest leader-only library, private clue isolation, locked solutions, and duplicate-proof official submissions', () => {
+    expect(rulesSource).toContain('match /mysteryLibrary/{mysteryId}')
+    expect(rulesSource).toContain('match /mysterySessions/{sessionId}')
+    expect(rulesSource).toContain('match /clues/{clueId}')
+    expect(rulesSource).toContain('existing().isSharedWithFamily == true ||')
+    expect(rulesSource).toContain('existing().assignedMemberId == myMemberId()')
+    expect(rulesSource).toContain("submissionId == 'official'")
+    expect(rulesSource).toContain('match /mysterySessionSolutions/{sessionId}')
+    expect(rulesSource).toContain("status in ['submitted', 'revealed', 'completed']")
+    expect(rulesSource).toContain('match /mysteryHistory/{historyId}')
+    // Ensure Mystery Quest rules never weakened existing pointTransactions immutability
+    expect(rulesSource).toContain('match /pointTransactions/{txId}')
+  })
 })
+

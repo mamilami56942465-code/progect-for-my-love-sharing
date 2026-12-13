@@ -809,5 +809,363 @@ service cloud.firestore {
       allow update: if (isLeader() && isValidMemberPortal(code)) || isValidPortalPhotoPatch(code);
       allow delete: if isLeader() && isValidMemberCode(code);
     }
+
+    // =========================================================================
+    // FAMILY MYSTERY QUEST HELPERS & ZERO-TRUST RULES (COLLECTIONS 17–24)
+    // =========================================================================
+
+    function isFamilyParentFor(familyId) {
+      return isActiveAccount() && familyId is string && familyId in myParentFamilyIds();
+    }
+
+    function canFacilitateMysterySession(sessionData) {
+      return isLeader() || (
+        isActiveAccount() &&
+        canAccessFamily(sessionData.familyId) && (
+          isFamilyParentFor(sessionData.familyId) ||
+          (myMemberId() != '' && sessionData.get('representativeMemberId', null) == myMemberId()) ||
+          sessionData.get('representativeMemberId', null) == null
+        )
+      );
+    }
+
+    function isValidMysterySeason(seasonId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'seasonNumber', 'name', 'description', 'status', 'totalWeeks', 'startDate', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['id', 'seasonNumber', 'name', 'description', 'status', 'totalWeeks', 'startDate', 'createdAt', 'createdBy'])
+        && d.id == seasonId
+        && isValidId(d.id)
+        && d.seasonNumber is int && d.seasonNumber >= 1 && d.seasonNumber <= 100
+        && isNonEmptyString(d.name, 160)
+        && d.description is string && d.description.size() <= 800
+        && d.status in ['draft', 'active', 'archived']
+        && d.totalWeeks is int && d.totalWeeks >= 1 && d.totalWeeks <= 104
+        && isValidIsoDate(d.startDate)
+        && isValidId(d.createdBy)
+        && (isCreate ? d.createdAt == request.time : d.createdAt == existing().createdAt);
+    }
+
+    function isValidMysteryLibraryItem(mysteryId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'seasonNumber', 'weekSuggestion', 'version', 'status', 'title', 'subtitle', 'category', 'difficulty', 'estimatedMinutes', 'briefing', 'setting', 'centralQuestion', 'clues', 'fallbackClue', 'investigationLeads', 'stageNotes', 'hints', 'answer', 'solution', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['id', 'seasonNumber', 'weekSuggestion', 'version', 'status', 'title', 'subtitle', 'category', 'difficulty', 'estimatedMinutes', 'briefing', 'setting', 'centralQuestion', 'clues', 'fallbackClue', 'investigationLeads', 'stageNotes', 'hints', 'answer', 'solution', 'updatedAt', 'updatedBy'])
+        && d.id == mysteryId
+        && isValidId(d.id)
+        && d.seasonNumber is int && d.seasonNumber >= 1 && d.seasonNumber <= 100
+        && d.weekSuggestion is int && d.weekSuggestion >= 1 && d.weekSuggestion <= 104
+        && d.version is int && d.version >= 1 && d.version <= 1000
+        && d.status in ['draft', 'validated', 'approved', 'published', 'archived']
+        && isNonEmptyString(d.title, 180)
+        && d.subtitle is string && d.subtitle.size() <= 240
+        && isNonEmptyString(d.category, 60)
+        && d.difficulty in ['accessible', 'moderate', 'challenging']
+        && d.estimatedMinutes is int && d.estimatedMinutes >= 5 && d.estimatedMinutes <= 120
+        && isNonEmptyString(d.briefing, 2000)
+        && d.setting is string && d.setting.size() <= 400
+        && isNonEmptyString(d.centralQuestion, 500)
+        && d.clues is list && d.clues.size() >= 3 && d.clues.size() <= 16
+        && d.fallbackClue is map
+        && d.investigationLeads is list && d.investigationLeads.size() <= 20
+        && d.stageNotes is list && d.stageNotes.size() == 4
+        && d.hints is list && d.hints.size() == 3
+        && d.answer is map
+        && d.solution is map
+        && isValidId(d.updatedBy)
+        && d.updatedAt == request.time;
+    }
+
+    function isValidMysterySessionCreate(sessionId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'status', 'currentStage', 'unlockedHintLevel', 'participantMemberIds', 'totalCluesCount', 'sharedCluesCount', 'answerSalt', 'acceptedAnswerHashes', 'briefingSnapshot', 'createdAt', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'status', 'currentStage', 'unlockedHintLevel', 'representativeMemberId', 'representativeName', 'participantMemberIds', 'totalCluesCount', 'sharedCluesCount', 'answerSalt', 'acceptedAnswerHashes', 'briefingSnapshot', 'submittedAt', 'submittedByUid', 'submittedByName', 'submittedAnswerDisplay', 'submittedExplanation', 'isCorrect', 'revealedAt', 'completedAt', 'createdAt', 'createdBy', 'updatedAt'])
+        && d.id == sessionId
+        && isValidId(d.id)
+        && isValidId(d.seasonId)
+        && d.seasonNumber is int && d.seasonNumber >= 1
+        && d.weekNumber is int && d.weekNumber >= 1 && d.weekNumber <= 104
+        && isValidId(d.mysteryId)
+        && d.contentVersion is int && d.contentVersion >= 1
+        && isValidId(d.familyId)
+        && isNonEmptyString(d.familyName, 160)
+        && isValidIsoDate(d.meetingDate)
+        && d.status in ['scheduled', 'active']
+        && d.currentStage == 1
+        && d.unlockedHintLevel == 0
+        && isOptionalId(d, 'representativeMemberId')
+        && isOptionalString(d, 'representativeName', 160)
+        && d.participantMemberIds is list && d.participantMemberIds.size() <= 80
+        && d.totalCluesCount is int && d.totalCluesCount >= 1 && d.totalCluesCount <= 30
+        && d.sharedCluesCount == 0
+        && isNonEmptyString(d.answerSalt, 128)
+        && d.acceptedAnswerHashes is list && d.acceptedAnswerHashes.size() >= 1 && d.acceptedAnswerHashes.size() <= 20
+        && d.briefingSnapshot is map
+        && isValidId(d.createdBy)
+        && d.createdAt == request.time
+        && d.updatedAt == request.time;
+    }
+
+    function isMysterySessionIdentityPreserved() {
+      let d = incoming();
+      let e = existing();
+      return d.id == e.id
+        && d.seasonId == e.seasonId
+        && d.seasonNumber == e.seasonNumber
+        && d.weekNumber == e.weekNumber
+        && d.mysteryId == e.mysteryId
+        && d.contentVersion == e.contentVersion
+        && d.familyId == e.familyId
+        && d.answerSalt == e.answerSalt
+        && d.acceptedAnswerHashes == e.acceptedAnswerHashes
+        && d.briefingSnapshot == e.briefingSnapshot
+        && d.createdAt == e.createdAt
+        && d.createdBy == e.createdBy
+        && d.updatedAt == request.time;
+    }
+
+    function isValidMysteryClueCreate(sessionId, clueId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'sessionId', 'familyId', 'clueId', 'title', 'evidenceType', 'stage', 'whyItMatters', 'content', 'assignedMemberName', 'assignedRole', 'isFallbackClue', 'isSharedWithFamily', 'discussed', 'sharedNote', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'clueId', 'title', 'evidenceType', 'stage', 'whyItMatters', 'content', 'assignedMemberId', 'assignedMemberName', 'assignedRole', 'isFallbackClue', 'isSharedWithFamily', 'discussed', 'sharedNote', 'updatedAt'])
+        && d.id == clueId
+        && d.sessionId == sessionId
+        && isValidId(d.id)
+        && isValidId(d.sessionId)
+        && isValidId(d.familyId)
+        && isNonEmptyString(d.clueId, 128)
+        && isNonEmptyString(d.title, 180)
+        && isNonEmptyString(d.evidenceType, 40)
+        && d.stage is int && d.stage >= 1 && d.stage <= 3
+        && isNonEmptyString(d.whyItMatters, 500)
+        && isNonEmptyString(d.content, 1500)
+        && isOptionalId(d, 'assignedMemberId')
+        && isNonEmptyString(d.assignedMemberName, 160)
+        && isNonEmptyString(d.assignedRole, 60)
+        && d.isFallbackClue is bool
+        && d.isSharedWithFamily is bool
+        && d.discussed is bool
+        && d.sharedNote is string && d.sharedNote.size() <= 400
+        && d.updatedAt == request.time;
+    }
+
+    function isValidMysteryClueOwnerSharePatch() {
+      let d = incoming();
+      return d.diff(existing()).affectedKeys().hasOnly(['isSharedWithFamily', 'discussed', 'sharedNote', 'updatedAt'])
+        && d.isSharedWithFamily is bool
+        && (existing().isSharedWithFamily == false || d.isSharedWithFamily == true)
+        && d.discussed is bool
+        && d.sharedNote is string && d.sharedNote.size() <= 400
+        && d.updatedAt == request.time;
+    }
+
+    function isValidMysteryContribution(sessionId, contribId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'sessionId', 'familyId', 'authorUid', 'authorName', 'kind', 'text', 'isVoluntary', 'createdAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'authorUid', 'authorMemberId', 'authorName', 'kind', 'targetRef', 'text', 'isVoluntary', 'createdAt'])
+        && d.id == contribId
+        && d.sessionId == sessionId
+        && isValidId(d.id)
+        && isValidId(d.sessionId)
+        && isValidId(d.familyId)
+        && d.authorUid == request.auth.uid
+        && isOptionalId(d, 'authorMemberId')
+        && isNonEmptyString(d.authorName, 160)
+        && d.kind in ['interpretation', 'contradiction', 'lead-note', 'team-decision', 'reflection']
+        && isOptionalString(d, 'targetRef', 160)
+        && isNonEmptyString(d.text, 500)
+        && d.isVoluntary is bool
+        && d.createdAt == request.time;
+    }
+
+    function isValidMysteryOfficialSubmission(sessionId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'sessionId', 'familyId', 'seasonId', 'mysteryId', 'contentVersion', 'submittedByUid', 'submittedByName', 'answerNormalized', 'answerDisplay', 'reasoningNote', 'hintsUsed', 'isCorrect', 'submittedAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'seasonId', 'mysteryId', 'contentVersion', 'submittedByUid', 'submittedByMemberId', 'submittedByName', 'answerNormalized', 'answerDisplay', 'reasoningNote', 'hintsUsed', 'isCorrect', 'submittedAt'])
+        && d.id == 'official'
+        && d.sessionId == sessionId
+        && isValidId(d.sessionId)
+        && isValidId(d.familyId)
+        && isValidId(d.seasonId)
+        && isValidId(d.mysteryId)
+        && d.contentVersion is int && d.contentVersion >= 1
+        && d.submittedByUid == request.auth.uid
+        && isOptionalId(d, 'submittedByMemberId')
+        && isNonEmptyString(d.submittedByName, 160)
+        && isNonEmptyString(d.answerNormalized, 300)
+        && isNonEmptyString(d.answerDisplay, 300)
+        && d.reasoningNote is string && d.reasoningNote.size() <= 600
+        && d.hintsUsed is int && d.hintsUsed >= 0 && d.hintsUsed <= 3
+        && d.isCorrect is bool
+        && d.submittedAt == request.time;
+    }
+
+    function isValidMysterySolutionDoc(sessionId) {
+      let d = incoming();
+      return d.keys().hasAll(['sessionId', 'familyId', 'mysteryId', 'contentVersion', 'solution', 'createdAt'])
+        && d.keys().hasOnly(['sessionId', 'familyId', 'mysteryId', 'contentVersion', 'solution', 'createdAt'])
+        && d.sessionId == sessionId
+        && isValidId(d.sessionId)
+        && isValidId(d.familyId)
+        && isValidId(d.mysteryId)
+        && d.contentVersion is int && d.contentVersion >= 1
+        && d.solution is map
+        && d.createdAt == request.time;
+    }
+
+    function isValidMysteryHistoryDoc(historyId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'sessionId', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'mysteryTitle', 'category', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'isCorrect', 'hintsUsed', 'participantCount', 'cluesSharedCount', 'submittedAnswerDisplay', 'correctAnswerDisplay', 'completedAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'mysteryTitle', 'category', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'isCorrect', 'hintsUsed', 'participantCount', 'cluesSharedCount', 'submittedAnswerDisplay', 'correctAnswerDisplay', 'completedAt'])
+        && d.id == historyId
+        && d.sessionId == historyId
+        && isValidId(d.id)
+        && isValidId(d.seasonId)
+        && d.seasonNumber is int && d.seasonNumber >= 1
+        && d.weekNumber is int && d.weekNumber >= 1 && d.weekNumber <= 104
+        && isValidId(d.mysteryId)
+        && isNonEmptyString(d.mysteryTitle, 180)
+        && isNonEmptyString(d.category, 60)
+        && d.contentVersion is int && d.contentVersion >= 1
+        && isValidId(d.familyId)
+        && isNonEmptyString(d.familyName, 160)
+        && isValidIsoDate(d.meetingDate)
+        && d.isCorrect is bool
+        && d.hintsUsed is int && d.hintsUsed >= 0 && d.hintsUsed <= 3
+        && d.participantCount is int && d.participantCount >= 0 && d.participantCount <= 80
+        && d.cluesSharedCount is int && d.cluesSharedCount >= 0 && d.cluesSharedCount <= 30
+        && isNonEmptyString(d.submittedAnswerDisplay, 300)
+        && isNonEmptyString(d.correctAnswerDisplay, 300)
+        && d.completedAt == request.time;
+    }
+
+    // 17. MYSTERY SEASONS
+    match /mysterySeasons/{seasonId} {
+      allow get, list: if isActiveAccount();
+      allow create: if isLeader() && isValidMysterySeason(seasonId, true);
+      allow update: if isLeader() && isValidMysterySeason(seasonId, false);
+      allow delete: if false;
+    }
+
+    // 18. MYSTERY LIBRARY (Strictly Leader-Only — Solutions Never Exposed to Members)
+    match /mysteryLibrary/{mysteryId} {
+      allow get, list: if isLeader();
+      allow create, update: if isLeader() && isValidMysteryLibraryItem(mysteryId);
+      allow delete: if false;
+    }
+
+    // 19. MYSTERY SESSIONS (Family-Scoped Weekly Sessions)
+    match /mysterySessions/{sessionId} {
+      allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+      allow create: if isLeader() && isValidMysterySessionCreate(sessionId);
+      allow update: if isMysterySessionIdentityPreserved() && (
+        (isLeader()
+          && incoming().status in ['scheduled', 'active', 'paused', 'submitted', 'revealed', 'completed']
+          && incoming().currentStage is int && incoming().currentStage >= 1 && incoming().currentStage <= 4
+          && incoming().unlockedHintLevel is int && incoming().unlockedHintLevel >= 0 && incoming().unlockedHintLevel <= 3
+          && incoming().participantMemberIds is list && incoming().participantMemberIds.size() <= 80) ||
+        // Family member sharing their own clue increments sharedCluesCount by 1
+        (canAccessFamily(existing().familyId)
+          && existing().status == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['sharedCluesCount', 'updatedAt'])
+          && incoming().sharedCluesCount == existing().sharedCluesCount + 1
+          && incoming().sharedCluesCount <= existing().totalCluesCount) ||
+        // Authorized facilitator advances stage sequentially (1 -> 2 -> 3 -> 4)
+        (canFacilitateMysterySession(existing())
+          && existing().status == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentStage', 'updatedAt'])
+          && incoming().currentStage == existing().currentStage + 1
+          && incoming().currentStage <= 4) ||
+        // Authorized facilitator unlocks next hint sequentially (0 -> 1 -> 2 -> 3)
+        (canFacilitateMysterySession(existing())
+          && existing().status == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['unlockedHintLevel', 'updatedAt'])
+          && incoming().unlockedHintLevel == existing().unlockedHintLevel + 1
+          && incoming().unlockedHintLevel <= 3) ||
+        // Authorized representative submits the ONE official answer atomically
+        (canFacilitateMysterySession(existing())
+          && existing().status == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedAt', 'submittedByUid', 'submittedByName', 'submittedAnswerDisplay', 'submittedExplanation', 'isCorrect', 'revealedAt', 'updatedAt'])
+          && incoming().status == 'revealed'
+          && incoming().submittedByUid == request.auth.uid
+          && isNonEmptyString(incoming().submittedByName, 160)
+          && isNonEmptyString(incoming().submittedAnswerDisplay, 300)
+          && isOptionalString(incoming(), 'submittedExplanation', 600)
+          && incoming().submittedAt == request.time
+          && incoming().revealedAt == request.time
+          && incoming().isCorrect is bool
+          && existsAfter(/databases/$(database)/documents/mysterySessions/$(sessionId)/submissions/official)) ||
+        // Authorized facilitator archives revealed session into immutable history
+        (canFacilitateMysterySession(existing())
+          && existing().status in ['submitted', 'revealed']
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+          && incoming().status == 'completed'
+          && incoming().completedAt == request.time
+          && existsAfter(/databases/$(database)/documents/mysteryHistory/$(sessionId)))
+      );
+      allow delete: if false;
+
+      // 20. PRIVATE CLUE ASSIGNMENTS (Isolated per Member until Shared)
+      match /clues/{clueId} {
+        allow get, list: if isLeader() || (
+          canAccessFamily(existing().familyId) && (
+            existing().isSharedWithFamily == true ||
+            (myMemberId() != '' && existing().assignedMemberId == myMemberId())
+          )
+        );
+        allow create: if isLeader() && isValidMysteryClueCreate(sessionId, clueId);
+        allow update: if (isLeader() && incoming().updatedAt == request.time && incoming().sessionId == existing().sessionId && incoming().familyId == existing().familyId) || (
+          canAccessFamily(existing().familyId)
+          && myMemberId() != ''
+          && existing().assignedMemberId == myMemberId()
+          && get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status == 'active'
+          && isValidMysteryClueOwnerSharePatch()
+        );
+        allow delete: if false;
+      }
+
+      // 21. FAMILY INVESTIGATION BOARD NOTES & VOLUNTARY REFLECTIONS
+      match /contributions/{contribId} {
+        allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+        allow create: if isActiveAccount()
+          && canAccessFamily(incoming().familyId)
+          && incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.familyId
+          && get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status in ['active', 'submitted', 'revealed', 'completed']
+          && isValidMysteryContribution(sessionId, contribId);
+        allow update, delete: if false;
+      }
+
+      // 22. OFFICIAL COLLECTIVE SUBMISSION (Single Immutable Doc ID 'official')
+      match /submissions/{submissionId} {
+        allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+        allow create: if submissionId == 'official'
+          && !exists(/databases/$(database)/documents/mysterySessions/$(sessionId)/submissions/official)
+          && isValidMysteryOfficialSubmission(sessionId)
+          && incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.familyId
+          && get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status == 'active'
+          && canFacilitateMysterySession(get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data);
+        allow update, delete: if false;
+      }
+    }
+
+    // 23. LOCKED SESSION SOLUTIONS (Readable ONLY After Submission or Reveal)
+    match /mysterySessionSolutions/{sessionId} {
+      allow get: if isLeader() || (
+        canAccessFamily(existing().familyId) &&
+        get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status in ['submitted', 'revealed', 'completed']
+      );
+      allow list: if isLeader();
+      allow create: if isLeader() && isValidMysterySolutionDoc(sessionId);
+      allow update, delete: if false;
+    }
+
+    // 24. IMMUTABLE COMPLETED MYSTERY HISTORY (No-Repeat Audit Trail)
+    match /mysteryHistory/{historyId} {
+      allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+      allow create: if !exists(/databases/$(database)/documents/mysteryHistory/$(historyId))
+        && isValidMysteryHistoryDoc(historyId)
+        && incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(historyId)).data.familyId
+        && get(/databases/$(database)/documents/mysterySessions/$(historyId)).data.status in ['submitted', 'revealed']
+        && canFacilitateMysterySession(get(/databases/$(database)/documents/mysterySessions/$(historyId)).data);
+      allow update, delete: if false;
+    }
   }
 }

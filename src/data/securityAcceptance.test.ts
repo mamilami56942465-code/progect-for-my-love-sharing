@@ -18,11 +18,17 @@ describe('Firestore Security Rules structural & schema alignment audit', () => {
     expect(rulesText).toContain('allow read, write: if false;')
   })
 
-  it('defines explicit match blocks for all 17 paths in firebase-blueprint.json', () => {
+  it('defines explicit match blocks for all 25 paths in firebase-blueprint.json', () => {
     const blueprintPaths = Object.keys(blueprint.firestore)
-    expect(blueprintPaths.length).toBe(17)
+    expect(blueprintPaths.length).toBe(25)
     for (const collectionPath of blueprintPaths) {
-      expect(rulesText).toContain(`match ${collectionPath}`)
+      const segments = collectionPath.split('/').filter(Boolean)
+      const nestedLeafMatch =
+        segments.length >= 4 ? `match /${segments.slice(-2).join('/')}` : null
+      const matched =
+        rulesText.includes(`match ${collectionPath}`) ||
+        (nestedLeafMatch !== null && rulesText.includes(nestedLeafMatch))
+      expect(matched, `Missing match block for ${collectionPath}`).toBe(true)
     }
     const portalBlock = rulesText.slice(rulesText.indexOf('match /memberPortals/{code}'))
     expect(portalBlock).toContain('allow list: if isLeader();')

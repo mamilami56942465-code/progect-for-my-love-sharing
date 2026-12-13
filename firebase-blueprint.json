@@ -304,6 +304,200 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "memberId", "fullName", "status", "parents", "familyMembers", "individualPoints", "familyPoints", "evaluationLabel", "attendanceRate", "activities", "updatedAt"]
+    },
+    "MysterySeason": {
+      "title": "MysterySeason",
+      "description": "Season container for Family Mystery Quest supporting 52+ weekly mysteries across multiple seasons.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonNumber": { "type": "integer" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 800 },
+        "status": { "type": "string", "enum": ["draft", "active", "archived"] },
+        "totalWeeks": { "type": "integer" },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "seasonNumber", "name", "description", "status", "totalWeeks", "startDate", "createdAt", "createdBy"]
+    },
+    "MysteryLibraryItem": {
+      "title": "MysteryLibraryItem",
+      "description": "Strictly leader-only curated mystery definition with versioned clues, answer spec, and solution.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonNumber": { "type": "integer" },
+        "weekSuggestion": { "type": "integer" },
+        "version": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "validated", "approved", "published", "archived"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "subtitle": { "type": "string", "maxLength": 240 },
+        "category": { "type": "string", "maxLength": 60 },
+        "difficulty": { "type": "string", "enum": ["accessible", "moderate", "challenging"] },
+        "estimatedMinutes": { "type": "integer" },
+        "briefing": { "type": "string", "maxLength": 2000 },
+        "setting": { "type": "string", "maxLength": 400 },
+        "centralQuestion": { "type": "string", "maxLength": 500 },
+        "clues": { "type": "array" },
+        "fallbackClue": { "type": "object" },
+        "investigationLeads": { "type": "array" },
+        "stageNotes": { "type": "array" },
+        "hints": { "type": "array" },
+        "answer": { "type": "object" },
+        "solution": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["id", "seasonNumber", "weekSuggestion", "version", "status", "title", "category", "difficulty", "estimatedMinutes", "briefing", "centralQuestion", "clues", "fallbackClue", "hints", "answer", "solution", "updatedAt", "updatedBy"]
+    },
+    "MysterySession": {
+      "title": "MysterySession",
+      "description": "Family-scoped weekly cooperative mystery session containing frozen briefing snapshot and hashed accepted answers (zero plaintext solution).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "seasonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seasonNumber": { "type": "integer" },
+        "weekNumber": { "type": "integer" },
+        "mysteryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contentVersion": { "type": "integer" },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "meetingDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "status": { "type": "string", "enum": ["scheduled", "active", "paused", "submitted", "revealed", "completed"] },
+        "currentStage": { "type": "integer" },
+        "unlockedHintLevel": { "type": "integer" },
+        "representativeMemberId": { "type": "string", "maxLength": 128 },
+        "representativeName": { "type": "string", "maxLength": 160 },
+        "participantMemberIds": { "type": "array" },
+        "totalCluesCount": { "type": "integer" },
+        "sharedCluesCount": { "type": "integer" },
+        "answerSalt": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "acceptedAnswerHashes": { "type": "array" },
+        "briefingSnapshot": { "type": "object" },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "submittedByUid": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 160 },
+        "submittedAnswerDisplay": { "type": "string", "maxLength": 300 },
+        "submittedExplanation": { "type": "string", "maxLength": 600 },
+        "isCorrect": { "type": "boolean" },
+        "revealedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "seasonId", "seasonNumber", "weekNumber", "mysteryId", "contentVersion", "familyId", "familyName", "meetingDate", "status", "currentStage", "unlockedHintLevel", "participantMemberIds", "totalCluesCount", "sharedCluesCount", "answerSalt", "acceptedAnswerHashes", "briefingSnapshot", "createdAt", "createdBy", "updatedAt"]
+    },
+    "MysteryClueAssignment": {
+      "title": "MysteryClueAssignment",
+      "description": "Private member-assigned clue inside a family session; hidden from peers until shared by owner or leader recovery.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clueId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "evidenceType": { "type": "string", "maxLength": 40 },
+        "stage": { "type": "integer" },
+        "whyItMatters": { "type": "string", "maxLength": 500 },
+        "content": { "type": "string", "maxLength": 1500 },
+        "assignedMemberId": { "type": "string", "maxLength": 128 },
+        "assignedMemberName": { "type": "string", "maxLength": 160 },
+        "assignedRole": { "type": "string", "maxLength": 60 },
+        "isFallbackClue": { "type": "boolean" },
+        "isSharedWithFamily": { "type": "boolean" },
+        "discussed": { "type": "boolean" },
+        "sharedNote": { "type": "string", "maxLength": 400 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "familyId", "clueId", "title", "evidenceType", "stage", "whyItMatters", "content", "assignedMemberName", "assignedRole", "isFallbackClue", "isSharedWithFamily", "discussed", "sharedNote", "updatedAt"]
+    },
+    "MysteryContribution": {
+      "title": "MysteryContribution",
+      "description": "Append-only family board note, contradiction, decision, or optional voluntary reflection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorMemberId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "kind": { "type": "string", "enum": ["interpretation", "contradiction", "lead-note", "team-decision", "reflection"] },
+        "targetRef": { "type": "string", "maxLength": 160 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "isVoluntary": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "familyId", "authorUid", "authorName", "kind", "text", "isVoluntary", "createdAt"]
+    },
+    "MysteryOfficialSubmission": {
+      "title": "MysteryOfficialSubmission",
+      "description": "Single immutable official collective answer per session keyed strictly by doc ID 'official'.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["official"] },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seasonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mysteryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contentVersion": { "type": "integer" },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "submittedByMemberId": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "answerNormalized": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "answerDisplay": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "reasoningNote": { "type": "string", "maxLength": 600 },
+        "hintsUsed": { "type": "integer" },
+        "isCorrect": { "type": "boolean" },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "familyId", "seasonId", "mysteryId", "contentVersion", "submittedByUid", "submittedByName", "answerNormalized", "answerDisplay", "reasoningNote", "hintsUsed", "isCorrect", "submittedAt"]
+    },
+    "MysterySessionSolution": {
+      "title": "MysterySessionSolution",
+      "description": "Frozen post-reveal solution document locked away from members until official submission or authorized reveal.",
+      "type": "object",
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mysteryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contentVersion": { "type": "integer" },
+        "solution": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sessionId", "familyId", "mysteryId", "contentVersion", "solution", "createdAt"]
+    },
+    "MysteryHistory": {
+      "title": "MysteryHistory",
+      "description": "Immutable completed weekly mystery record enforcing per-family no-repeat tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seasonId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seasonNumber": { "type": "integer" },
+        "weekNumber": { "type": "integer" },
+        "mysteryId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mysteryTitle": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "maxLength": 60 },
+        "contentVersion": { "type": "integer" },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "meetingDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "isCorrect": { "type": "boolean" },
+        "hintsUsed": { "type": "integer" },
+        "participantCount": { "type": "integer" },
+        "cluesSharedCount": { "type": "integer" },
+        "submittedAnswerDisplay": { "type": "string", "maxLength": 300 },
+        "correctAnswerDisplay": { "type": "string", "maxLength": 300 },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "seasonId", "seasonNumber", "weekNumber", "mysteryId", "mysteryTitle", "category", "contentVersion", "familyId", "familyName", "meetingDate", "isCorrect", "hintsUsed", "participantCount", "cluesSharedCount", "submittedAnswerDisplay", "correctAnswerDisplay", "completedAt"]
     }
   },
   "firestore": {
@@ -374,6 +568,38 @@
     "/memberPortals/{code}": {
       "schema": { "$ref": "#/entities/MemberCodePortal" },
       "description": "Code-scoped single-member profile projection (get-only by 3-digit code, zero phone numbers, list forbidden)."
+    },
+    "/mysterySeasons/{seasonId}": {
+      "schema": { "$ref": "#/entities/MysterySeason" },
+      "description": "Family Mystery Quest seasons (Season 1 and future seasons)."
+    },
+    "/mysteryLibrary/{mysteryId}": {
+      "schema": { "$ref": "#/entities/MysteryLibraryItem" },
+      "description": "Leader-only 52+ weekly mystery definitions and solutions."
+    },
+    "/mysterySessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/MysterySession" },
+      "description": "Family-scoped weekly cooperative mystery sessions."
+    },
+    "/mysterySessions/{sessionId}/clues/{clueId}": {
+      "schema": { "$ref": "#/entities/MysteryClueAssignment" },
+      "description": "Private member clue assignments isolated until shared with family."
+    },
+    "/mysterySessions/{sessionId}/contributions/{contribId}": {
+      "schema": { "$ref": "#/entities/MysteryContribution" },
+      "description": "Family investigation board notes and voluntary reflections."
+    },
+    "/mysterySessions/{sessionId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/MysteryOfficialSubmission" },
+      "description": "Single immutable official family submission per session (doc ID 'official')."
+    },
+    "/mysterySessionSolutions/{sessionId}": {
+      "schema": { "$ref": "#/entities/MysterySessionSolution" },
+      "description": "Solution document locked until official submission or authorized reveal."
+    },
+    "/mysteryHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/MysteryHistory" },
+      "description": "Immutable completed weekly mystery records per family and season."
     }
   }
 }

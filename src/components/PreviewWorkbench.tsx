@@ -16,6 +16,27 @@ import { LeaderContinuityView } from './LeaderContinuityView'
 import { CodeMemberProfileView } from './MemberPortalView'
 import { AccessPendingScreen } from './AuthScreen'
 import { FIREBASE_DATABASE_ID, FIREBASE_PROJECT_ID } from '../firebase/config'
+import { DEFAULT_SEASON_1_SEED, SEASON_1_MYSTERIES } from '../mysteryQuest/catalog'
+import {
+  buildFrozenBriefingSnapshot,
+  buildLateEntryClueAssignment,
+  distributeCluesAndRoles,
+  normalizeMysteryAnswer,
+  reassignAbsentMemberClue,
+} from '../mysteryQuest/engine'
+import { MysteryQuestEntryCard } from '../mysteryQuest/components/MysteryQuestEntryCard'
+import { MysteryQuestLeaderView } from '../mysteryQuest/components/MysteryQuestLeaderView'
+import { MysteryQuestMemberHub } from '../mysteryQuest/components/MysteryQuestMemberHub'
+import type {
+  MysteryClueAssignmentDoc,
+  MysteryContributionDoc,
+  MysteryDefinition,
+  MysteryHistoryDoc,
+  MysteryOfficialSubmissionDoc,
+  MysterySeasonDoc,
+  MysterySessionDoc,
+  MysterySolutionDoc,
+} from '../mysteryQuest/types'
 
 export type PreviewRole = 'leader' | 'parent' | 'member-parent' | 'member' | 'unassigned' | 'pending'
 
@@ -196,6 +217,119 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
   const [activeTab, setActiveTab] = useState<LeaderTab>('overview')
   const [feedback, setFeedback] = useState('')
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null)
+  const [memberQuestOpen, setMemberQuestOpen] = useState(false)
+
+  // Deterministic preview state for Family Mystery Quest (all 52 Season 1 mysteries)
+  const [mqSeasons, setMqSeasons] = useState<MysterySeasonDoc[]>([DEFAULT_SEASON_1_SEED])
+  const [mqLibrary, setMqLibrary] = useState<MysteryDefinition[]>(() => [...SEASON_1_MYSTERIES])
+
+  const initialMqBundle = useMemo(() => {
+    const fam = initialData.families[0]
+    const famMembers = initialData.members.filter((m) => m.familyId === fam.id)
+    const week1 = SEASON_1_MYSTERIES[0]
+    const nowIso = '2026-10-12T08:00:00.000Z'
+    const plan = distributeCluesAndRoles({
+      clues: week1.clues,
+      participants: famMembers.map((m) => ({ memberId: m.id, fullName: m.fullName })),
+      weekNumber: 1,
+    })
+    const viewerMember = initialData.members[1]
+    const session: MysterySessionDoc = {
+      id: 'mqs_preview_w1',
+      seasonId: DEFAULT_SEASON_1_SEED.id,
+      seasonNumber: 1,
+      weekNumber: 1,
+      mysteryId: week1.id,
+      contentVersion: week1.version,
+      familyId: fam.id,
+      familyName: fam.name,
+      meetingDate: todayAddisIsoDate(),
+      status: 'active',
+      currentStage: 1,
+      unlockedHintLevel: 0,
+      representativeMemberId: viewerMember.id,
+      representativeName: viewerMember.fullName,
+      participantMemberIds: famMembers.map((m) => m.id),
+      totalCluesCount: plan.assignments.length,
+      sharedCluesCount: 1,
+      answerSalt: 'preview-salt',
+      acceptedAnswerHashes: [],
+      briefingSnapshot: buildFrozenBriefingSnapshot(week1),
+      submittedAt: null,
+      submittedByUid: null,
+      submittedByName: null,
+      submittedAnswerDisplay: null,
+      submittedExplanation: null,
+      isCorrect: null,
+      revealedAt: null,
+      completedAt: null,
+      createdAt: nowIso,
+      createdBy: 'preview-leader',
+      updatedAt: nowIso,
+    }
+    const clues: MysteryClueAssignmentDoc[] = plan.assignments.map((item, idx) => ({
+      id: `clue_${idx + 1}`,
+      sessionId: session.id,
+      familyId: fam.id,
+      clueId: item.clue.id,
+      title: item.clue.title,
+      evidenceType: item.clue.evidenceType,
+      stage: item.clue.stage,
+      whyItMatters: item.clue.whyItMatters,
+      content: item.clue.content,
+      assignedMemberId: idx === 0 ? viewerMember.id : item.assignedMemberId,
+      assignedMemberName: idx === 0 ? viewerMember.fullName : item.assignedMemberName,
+      assignedRole: item.assignedRole,
+      isFallbackClue: false,
+      isSharedWithFamily: idx === 1,
+      discussed: idx === 1,
+      sharedNote: idx === 1 ? 'Check how the seal detail rules out two suspects.' : '',
+      updatedAt: nowIso,
+    }))
+    const solution: MysterySolutionDoc = {
+      sessionId: session.id,
+      familyId: fam.id,
+      mysteryId: week1.id,
+      contentVersion: week1.version,
+      solution: week1.solution,
+      createdAt: nowIso,
+    }
+    const priorHistory: MysteryHistoryDoc[] = [
+      {
+        id: 'mqh_preview_pilot',
+        sessionId: 'mqs_preview_pilot',
+        seasonId: 'season-0',
+        seasonNumber: 0,
+        weekNumber: 1,
+        mysteryId: 'pilot-welcome',
+        mysteryTitle: 'Pilot Gathering: The Shared Lamp',
+        category: 'everyday-christian-values',
+        contentVersion: 1,
+        familyId: fam.id,
+        familyName: fam.name,
+        meetingDate: '2026-10-05',
+        isCorrect: true,
+        hintsUsed: 1,
+        participantCount: famMembers.length,
+        cluesSharedCount: 4,
+        submittedAnswerDisplay: 'Shared hospitality across all three dorm tables',
+        correctAnswerDisplay: 'Shared hospitality across all three dorm tables',
+        completedAt: '2026-10-05T18:30:00.000Z',
+      },
+    ]
+    return { session, clues, solution, priorHistory, canonicalAnswer: week1.answer.correctAnswer }
+  }, [initialData])
+
+  const [mqSessions, setMqSessions] = useState<MysterySessionDoc[]>([initialMqBundle.session])
+  const [mqCluesBySession, setMqCluesBySession] = useState<Record<string, MysteryClueAssignmentDoc[]>>({
+    [initialMqBundle.session.id]: initialMqBundle.clues,
+  })
+  const [mqContributions, setMqContributions] = useState<MysteryContributionDoc[]>([])
+  const [mqSubmission, setMqSubmission] = useState<MysteryOfficialSubmissionDoc | null>(null)
+  const [mqSolutionsBySession, setMqSolutionsBySession] = useState<Record<string, MysterySolutionDoc>>({
+    [initialMqBundle.session.id]: initialMqBundle.solution,
+  })
+  const [mqHistory, setMqHistory] = useState<MysteryHistoryDoc[]>(initialMqBundle.priorHistory)
 
   if (role === 'pending') {
     return (
@@ -224,12 +358,183 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       activeSemesterId: workspace.semesters[0]?.id ?? null,
       approvedPolicy: null,
     })
+    const activeSession = mqSessions[0] ?? null
+    const activeClues = activeSession ? mqCluesBySession[activeSession.id] ?? [] : []
+    const activeSolution =
+      activeSession &&
+      (activeSession.status === 'submitted' ||
+        activeSession.status === 'revealed' ||
+        activeSession.status === 'completed')
+        ? mqSolutionsBySession[activeSession.id] ?? null
+        : null
 
     return (
       <CodeMemberProfileView
         portal={portalSnapshot}
         onUpdatePhoto={async (url) => setPreviewPhoto(url)}
         onSignOut={() => {}}
+        mysteryEntrySlot={
+          <MysteryQuestEntryCard
+            familyName={portalSnapshot.familyName ?? 'Group 1'}
+            activeSession={activeSession}
+            completedCount={mqHistory.length}
+            onOpenQuest={() => setMemberQuestOpen(true)}
+          />
+        }
+        mysteryFullView={
+          memberQuestOpen ? (
+            <MysteryQuestMemberHub
+              familyName={portalSnapshot.familyName ?? 'Group 1'}
+              viewerMemberId={member.id}
+              viewerName={member.fullName}
+              viewerIsFamilyParent={role === 'parent' || role === 'member-parent'}
+              viewerIsLeader={false}
+              session={activeSession}
+              clues={activeClues}
+              contributions={mqContributions}
+              submission={mqSubmission}
+              solution={activeSolution}
+              history={mqHistory}
+              onBack={() => setMemberQuestOpen(false)}
+              onShareClue={async (clueId, sharedNote, discussed) => {
+                if (!activeSession) return
+                setMqCluesBySession((prev) => {
+                  const list = prev[activeSession.id] ?? []
+                  const target = list.find((c) => c.id === clueId)
+                  const newlyShared = target && !target.isSharedWithFamily
+                  if (newlyShared) {
+                    setMqSessions((sPrev) =>
+                      sPrev.map((s) =>
+                        s.id === activeSession.id
+                          ? { ...s, sharedCluesCount: s.sharedCluesCount + 1 }
+                          : s,
+                      ),
+                    )
+                  }
+                  return {
+                    ...prev,
+                    [activeSession.id]: list.map((c) =>
+                      c.id === clueId
+                        ? { ...c, isSharedWithFamily: true, discussed, sharedNote }
+                        : c,
+                    ),
+                  }
+                })
+              }}
+              onAddContribution={async (payload) => {
+                if (!activeSession) return
+                setMqContributions((prev) => [
+                  ...prev,
+                  {
+                    id: `contrib_${Date.now()}`,
+                    sessionId: activeSession.id,
+                    familyId: activeSession.familyId,
+                    authorUid: 'preview-member',
+                    authorMemberId: member.id,
+                    authorName: member.fullName,
+                    ...payload,
+                    createdAt: new Date().toISOString(),
+                  },
+                ])
+              }}
+              onAdvanceStage={async (nextStage) => {
+                if (!activeSession) return
+                setMqSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === activeSession.id ? { ...s, currentStage: nextStage } : s,
+                  ),
+                )
+              }}
+              onUnlockHint={async (nextLevel) => {
+                if (!activeSession) return
+                setMqSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === activeSession.id ? { ...s, unlockedHintLevel: nextLevel } : s,
+                  ),
+                )
+              }}
+              onSubmitOfficialAnswer={async ({ rawAnswer, displayAnswer, reasoningNote }) => {
+                if (!activeSession || mqSubmission) return
+                const matchedMystery = mqLibrary.find((m) => m.id === activeSession.mysteryId)
+                const accepted = [
+                  matchedMystery?.answer.correctAnswer ?? initialMqBundle.canonicalAnswer,
+                  ...(matchedMystery?.answer.acceptedAlternatives ?? []),
+                ].map(normalizeMysteryAnswer)
+                const isCorrect = accepted.includes(normalizeMysteryAnswer(rawAnswer))
+                const nowIso = new Date().toISOString()
+                setMqSubmission({
+                  id: 'official',
+                  sessionId: activeSession.id,
+                  familyId: activeSession.familyId,
+                  seasonId: activeSession.seasonId,
+                  mysteryId: activeSession.mysteryId,
+                  contentVersion: activeSession.contentVersion,
+                  submittedByUid: 'preview-member',
+                  submittedByMemberId: member.id,
+                  submittedByName: member.fullName,
+                  answerNormalized: normalizeMysteryAnswer(rawAnswer),
+                  answerDisplay: displayAnswer,
+                  reasoningNote,
+                  hintsUsed: activeSession.unlockedHintLevel,
+                  isCorrect,
+                  submittedAt: nowIso,
+                })
+                setMqSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === activeSession.id
+                      ? {
+                          ...s,
+                          status: 'revealed',
+                          submittedAt: nowIso,
+                          revealedAt: nowIso,
+                          submittedByName: member.fullName,
+                          submittedAnswerDisplay: displayAnswer,
+                          submittedExplanation: reasoningNote,
+                          isCorrect,
+                        }
+                      : s,
+                  ),
+                )
+              }}
+              onCompleteSession={async () => {
+                if (!activeSession) return
+                const nowIso = new Date().toISOString()
+                const sol = mqSolutionsBySession[activeSession.id]
+                setMqHistory((prev) => [
+                  {
+                    id: activeSession.id,
+                    sessionId: activeSession.id,
+                    seasonId: activeSession.seasonId,
+                    seasonNumber: activeSession.seasonNumber,
+                    weekNumber: activeSession.weekNumber,
+                    mysteryId: activeSession.mysteryId,
+                    mysteryTitle: activeSession.briefingSnapshot.title,
+                    category: activeSession.briefingSnapshot.category,
+                    contentVersion: activeSession.contentVersion,
+                    familyId: activeSession.familyId,
+                    familyName: activeSession.familyName,
+                    meetingDate: activeSession.meetingDate,
+                    isCorrect: Boolean(activeSession.isCorrect),
+                    hintsUsed: activeSession.unlockedHintLevel,
+                    participantCount: activeSession.participantMemberIds.length,
+                    cluesSharedCount: activeSession.sharedCluesCount,
+                    submittedAnswerDisplay: activeSession.submittedAnswerDisplay ?? 'Completed',
+                    correctAnswerDisplay: sol?.solution.correctAnswerDisplay ?? 'Official Solution',
+                    completedAt: nowIso,
+                  },
+                  ...prev,
+                ])
+                setMqSessions((prev) =>
+                  prev.map((s) =>
+                    s.id === activeSession.id
+                      ? { ...s, status: 'completed', completedAt: nowIso }
+                      : s,
+                  ),
+                )
+              }}
+            />
+          ) : null
+        }
       />
     )
   }
@@ -543,6 +848,229 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
               pointTransactions: [],
             }))
             setFeedback('All members set to 50 pts.')
+          }}
+        />
+      ) : null}
+      {activeTab === 'mystery' ? (
+        <MysteryQuestLeaderView
+          families={workspace.families}
+          members={workspace.members}
+          seasons={mqSeasons}
+          library={mqLibrary}
+          sessions={mqSessions}
+          cluesBySessionId={mqCluesBySession}
+          history={mqHistory}
+          onSeedSeason1Catalog={async () => {
+            setMqLibrary([...SEASON_1_MYSTERIES])
+            setFeedback('Season 1 52-week catalog ready.')
+          }}
+          onCreateSeason={async (payload) => {
+            setMqSeasons((prev) => [
+              ...prev,
+              {
+                id: `season-${payload.seasonNumber}`,
+                seasonNumber: payload.seasonNumber,
+                name: payload.name,
+                description: payload.description,
+                status: 'draft',
+                totalWeeks: payload.totalWeeks,
+                startDate: payload.startDate,
+                createdAt: new Date().toISOString(),
+                createdBy: 'preview-leader',
+              },
+            ])
+            setFeedback(`Created Season ${payload.seasonNumber}.`)
+          }}
+          onSaveMystery={async (mystery) => {
+            setMqLibrary((prev) => [mystery, ...prev.filter((m) => m.id !== mystery.id)])
+            setFeedback(`Saved "${mystery.title}".`)
+          }}
+          onUpdateMysteryStatus={async (mysteryId, status) => {
+            setMqLibrary((prev) =>
+              prev.map((m) => (m.id === mysteryId ? { ...m, status } : m)),
+            )
+          }}
+          onScheduleSession={async ({
+            season,
+            family,
+            mystery,
+            weekNumber,
+            meetingDate,
+            startImmediately,
+            participants,
+          }) => {
+            const nowIso = new Date().toISOString()
+            const sessionId = `mqs_preview_${Date.now()}`
+            const plan = distributeCluesAndRoles({
+              clues: mystery.clues,
+              participants,
+              weekNumber,
+            })
+            const newSession: MysterySessionDoc = {
+              id: sessionId,
+              seasonId: season.id,
+              seasonNumber: season.seasonNumber,
+              weekNumber,
+              mysteryId: mystery.id,
+              contentVersion: mystery.version,
+              familyId: family.id,
+              familyName: family.name,
+              meetingDate,
+              status: startImmediately ? 'active' : 'scheduled',
+              currentStage: 1,
+              unlockedHintLevel: 0,
+              representativeMemberId: plan.representativeMemberId,
+              representativeName: plan.representativeName,
+              participantMemberIds: participants.map((p) => p.memberId),
+              totalCluesCount: plan.assignments.length,
+              sharedCluesCount: 0,
+              answerSalt: 'preview',
+              acceptedAnswerHashes: [],
+              briefingSnapshot: buildFrozenBriefingSnapshot(mystery),
+              submittedAt: null,
+              submittedByUid: null,
+              submittedByName: null,
+              submittedAnswerDisplay: null,
+              submittedExplanation: null,
+              isCorrect: null,
+              revealedAt: null,
+              completedAt: null,
+              createdAt: nowIso,
+              createdBy: 'preview-leader',
+              updatedAt: nowIso,
+            }
+            setMqSessions((prev) => [newSession, ...prev])
+            setMqCluesBySession((prev) => ({
+              ...prev,
+              [sessionId]: plan.assignments.map((item, idx) => ({
+                id: `clue_${idx + 1}`,
+                sessionId,
+                familyId: family.id,
+                clueId: item.clue.id,
+                title: item.clue.title,
+                evidenceType: item.clue.evidenceType,
+                stage: item.clue.stage,
+                whyItMatters: item.clue.whyItMatters,
+                content: item.clue.content,
+                assignedMemberId: item.assignedMemberId,
+                assignedMemberName: item.assignedMemberName,
+                assignedRole: item.assignedRole,
+                isFallbackClue: false,
+                isSharedWithFamily: false,
+                discussed: false,
+                sharedNote: '',
+                updatedAt: nowIso,
+              })),
+            }))
+            setMqSolutionsBySession((prev) => ({
+              ...prev,
+              [sessionId]: {
+                sessionId,
+                familyId: family.id,
+                mysteryId: mystery.id,
+                contentVersion: mystery.version,
+                solution: mystery.solution,
+                createdAt: nowIso,
+              },
+            }))
+            setFeedback(`Assigned "${mystery.title}" to ${family.name}.`)
+          }}
+          onUpdateSessionStatus={async (sessionId, status) => {
+            setMqSessions((prev) =>
+              prev.map((s) => (s.id === sessionId ? { ...s, status } : s)),
+            )
+          }}
+          onAdvanceSessionStage={async (sessionId, nextStage) => {
+            setMqSessions((prev) =>
+              prev.map((s) => (s.id === sessionId ? { ...s, currentStage: nextStage } : s)),
+            )
+          }}
+          onUnlockSessionHint={async (sessionId, nextLevel) => {
+            setMqSessions((prev) =>
+              prev.map((s) => (s.id === sessionId ? { ...s, unlockedHintLevel: nextLevel } : s)),
+            )
+          }}
+          onReleaseOrReassignClue={async ({
+            sessionId,
+            clueId,
+            targetMember,
+            releaseToFamilyBoard,
+          }) => {
+            setMqCluesBySession((prev) => ({
+              ...prev,
+              [sessionId]: (prev[sessionId] ?? []).map((c) =>
+                c.id === clueId
+                  ? reassignAbsentMemberClue({
+                      clue: c,
+                      targetMember,
+                      releaseToFamilyBoard,
+                      nowIso: new Date().toISOString(),
+                    })
+                  : c,
+              ),
+            }))
+          }}
+          onAddLateMember={async ({ session, member }) => {
+            const lateDoc = buildLateEntryClueAssignment({
+              sessionId: session.id,
+              familyId: session.familyId,
+              member,
+              existingAssignments: mqCluesBySession[session.id] ?? [],
+              fallbackClue: session.briefingSnapshot.fallbackClue,
+              weekNumber: session.weekNumber,
+              nowIso: new Date().toISOString(),
+            })
+            setMqCluesBySession((prev) => ({
+              ...prev,
+              [session.id]: [
+                ...(prev[session.id] ?? []).filter((c) => c.id !== lateDoc.id),
+                lateDoc,
+              ],
+            }))
+          }}
+          onAuthorizeReveal={async (sessionId) => {
+            setMqSessions((prev) =>
+              prev.map((s) =>
+                s.id === sessionId
+                  ? { ...s, status: 'revealed', revealedAt: new Date().toISOString() }
+                  : s,
+              ),
+            )
+          }}
+          onCompleteSession={async (sessionId) => {
+            const target = mqSessions.find((s) => s.id === sessionId)
+            if (!target) return
+            const nowIso = new Date().toISOString()
+            const sol = mqSolutionsBySession[sessionId]
+            setMqHistory((prev) => [
+              {
+                id: sessionId,
+                sessionId,
+                seasonId: target.seasonId,
+                seasonNumber: target.seasonNumber,
+                weekNumber: target.weekNumber,
+                mysteryId: target.mysteryId,
+                mysteryTitle: target.briefingSnapshot.title,
+                category: target.briefingSnapshot.category,
+                contentVersion: target.contentVersion,
+                familyId: target.familyId,
+                familyName: target.familyName,
+                meetingDate: target.meetingDate,
+                isCorrect: Boolean(target.isCorrect),
+                hintsUsed: target.unlockedHintLevel,
+                participantCount: target.participantMemberIds.length,
+                cluesSharedCount: target.sharedCluesCount,
+                submittedAnswerDisplay: target.submittedAnswerDisplay ?? 'Leader reveal',
+                correctAnswerDisplay: sol?.solution.correctAnswerDisplay ?? 'Official Solution',
+                completedAt: nowIso,
+              },
+              ...prev,
+            ])
+            setMqSessions((prev) =>
+              prev.map((s) =>
+                s.id === sessionId ? { ...s, status: 'completed', completedAt: nowIso } : s,
+              ),
+            )
           }}
         />
       ) : null}

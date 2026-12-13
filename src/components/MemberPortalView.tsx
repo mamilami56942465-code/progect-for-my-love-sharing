@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   Bell,
   BellRing,
@@ -40,6 +40,8 @@ type CodeMemberProfileProps = {
   onUpdatePhoto: (photoDataUrl: string | null) => Promise<void>
   onSignOut: () => Promise<void> | void
   previewBanner?: string
+  mysteryEntrySlot?: ReactNode
+  mysteryFullView?: ReactNode
 }
 
 const DONE_STATUSES = new Set<ExtendedParticipationStatus>([
@@ -64,6 +66,8 @@ export function CodeMemberProfileView({
   onUpdatePhoto,
   onSignOut,
   previewBanner,
+  mysteryEntrySlot,
+  mysteryFullView,
 }: CodeMemberProfileProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all')
@@ -173,6 +177,10 @@ export function CodeMemberProfileView({
       </header>
 
       <main className="ls-portal-main">
+        {mysteryFullView ? (
+          mysteryFullView
+        ) : (
+        <>
         {activeBannerTask ? (
           <section className="ls-task-alert-banner" role="status" aria-live="polite">
             <div className="ls-task-alert-lead">
@@ -299,6 +307,8 @@ export function CodeMemberProfileView({
             <span className="ls-score-sub">{portal.evaluationLabel}</span>
           </div>
         </section>
+
+        {mysteryEntrySlot ?? null}
 
         <div className="ls-portal-grid">
           <section className="ls-sheet" aria-labelledby="ls-whatsup-heading">
@@ -435,6 +445,8 @@ export function CodeMemberProfileView({
             </div>
           </section>
         </div>
+        </>
+        )}
       </main>
 
       <AccessibleDialog
@@ -511,6 +523,8 @@ type LegacyMemberPortalProps = {
   portal: MemberPortalData
   onSignOut: () => Promise<void>
   previewBanner?: string
+  mysteryEntrySlot?: ReactNode
+  mysteryFullView?: ReactNode
 }
 
 /**
@@ -522,6 +536,8 @@ export function MemberPortalView({
   portal,
   onSignOut,
   previewBanner,
+  mysteryEntrySlot,
+  mysteryFullView,
 }: LegacyMemberPortalProps) {
   const [localPhoto, setLocalPhoto] = useState<string | null>(
     portal.ownMember?.photoDataUrl ?? null,
@@ -574,6 +590,8 @@ export function MemberPortalView({
       onUpdatePhoto={async (url) => setLocalPhoto(url)}
       onSignOut={onSignOut}
       previewBanner={previewBanner}
+      mysteryEntrySlot={mysteryEntrySlot}
+      mysteryFullView={mysteryFullView}
     />
   )
 }

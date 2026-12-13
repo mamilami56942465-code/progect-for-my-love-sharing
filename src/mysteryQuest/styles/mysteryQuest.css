@@ -1,0 +1,674 @@
+/* ==========================================================================
+   Family Mystery Quest — Isolated Scoped Styles (.mq-*)
+   Palette: Deep Navy (#0f1e36), Warm Gold (#c89b3c), Light Parchment (#faf7f0)
+   Mobile-first (320px–1440px), >= 44px touch targets, zero global leakage.
+   ========================================================================== */
+
+.mq-root {
+  --mq-navy: #0f1e36;
+  --mq-navy-soft: #1b3154;
+  --mq-gold: #c89b3c;
+  --mq-gold-deep: #9c721e;
+  --mq-gold-tint: #f8f1df;
+  --mq-parchment: #faf7f0;
+  --mq-surface: #ffffff;
+  --mq-border: #e5ddc9;
+  --mq-ink: #172338;
+  --mq-muted: #55637a;
+  --mq-sage: #246a55;
+  --mq-sage-bg: #ecf7f3;
+  --mq-danger: #9f2d2d;
+  --mq-danger-bg: #fdf0f0;
+  color: var(--mq-ink);
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: clip;
+}
+
+.mq-root *,
+.mq-root *::before,
+.mq-root *::after {
+  box-sizing: border-box;
+}
+
+/* ---------- Entry Card inside Member Portal ---------- */
+
+.mq-entry-card {
+  background: linear-gradient(135deg, #0f1e36 0%, #192f52 68%, #213c64 100%);
+  color: #faf7f0;
+  border-radius: 16px;
+  padding: 20px;
+  border: 1px solid rgba(200, 155, 60, 0.35);
+  box-shadow: 0 10px 26px rgba(15, 30, 54, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  overflow-x: clip;
+}
+
+.mq-entry-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e9c779;
+}
+
+.mq-entry-title {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.25;
+  font-weight: 700;
+  color: #ffffff;
+  overflow-wrap: anywhere;
+}
+
+.mq-entry-meta {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #d6dfec;
+  line-height: 1.45;
+}
+
+.mq-entry-desc {
+  margin: 0;
+  font-size: 0.92rem;
+  color: #e8eef7;
+  line-height: 1.5;
+}
+
+.mq-entry-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.84rem;
+  color: #e9c779;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.mq-entry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+/* ---------- Buttons & Inputs (44px+ Touch Targets) ---------- */
+
+.mq-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.1s ease;
+  text-decoration: none;
+  max-width: 100%;
+  text-align: center;
+}
+
+.mq-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.mq-btn-gold {
+  background: #c89b3c;
+  color: #0f1e36;
+  border-color: #c89b3c;
+}
+
+.mq-btn-gold:hover:not(:disabled) {
+  background: #d7ab4e;
+}
+
+.mq-btn-navy {
+  background: #0f1e36;
+  color: #faf7f0;
+  border-color: #0f1e36;
+}
+
+.mq-btn-navy:hover:not(:disabled) {
+  background: #1b3154;
+}
+
+.mq-btn-outline {
+  background: #ffffff;
+  color: #0f1e36;
+  border-color: #cfc4aa;
+}
+
+.mq-btn-outline:hover:not(:disabled) {
+  background: #f8f1df;
+  border-color: #c89b3c;
+}
+
+.mq-btn-ghost-dark {
+  background: rgba(255, 255, 255, 0.1);
+  color: #faf7f0;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.mq-btn-ghost-dark:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.mq-btn-sage {
+  background: #246a55;
+  color: #ffffff;
+  border-color: #246a55;
+}
+
+.mq-btn-sage:hover:not(:disabled) {
+  background: #1d5746;
+}
+
+.mq-btn-danger-outline {
+  background: #ffffff;
+  color: #9f2d2d;
+  border-color: #e6b8b8;
+}
+
+.mq-btn-danger-outline:hover:not(:disabled) {
+  background: #fdf0f0;
+}
+
+.mq-btn-sm {
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 0.85rem;
+}
+
+.mq-input,
+.mq-select,
+.mq-textarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #cfc4aa;
+  background: #ffffff;
+  color: #172338;
+  font-size: 0.94rem;
+  font-family: inherit;
+  line-height: 1.45;
+}
+
+.mq-textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.mq-input:focus,
+.mq-select:focus,
+.mq-textarea:focus {
+  outline: 2px solid #c89b3c;
+  outline-offset: 1px;
+  border-color: #9c721e;
+}
+
+.mq-label {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #172338;
+  margin-bottom: 6px;
+}
+
+/* ---------- Member Hub Shell ---------- */
+
+.mq-hub {
+  background: var(--mq-parchment);
+  border: 1px solid var(--mq-border);
+  border-radius: 16px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.mq-hero {
+  background: linear-gradient(140deg, #0f1e36 0%, #1a3052 70%, #243f69 100%);
+  color: #faf7f0;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mq-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mq-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #e9c779;
+}
+
+.mq-hero-title {
+  margin: 0;
+  font-size: 1.45rem;
+  line-height: 1.22;
+  color: #ffffff;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.mq-hero-subtitle {
+  margin: 0;
+  font-size: 0.94rem;
+  color: #dde5f2;
+  line-height: 1.45;
+}
+
+.mq-meta-line {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #c8d5e8;
+  line-height: 1.5;
+}
+
+/* ---------- Stage Stepper ---------- */
+
+.mq-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 6px;
+}
+
+.mq-step {
+  padding: 8px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.74rem;
+  line-height: 1.25;
+  color: #b7c6dd;
+}
+
+.mq-step-active {
+  background: rgba(200, 155, 60, 0.22);
+  border-color: #c89b3c;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.mq-step-done {
+  background: rgba(36, 106, 85, 0.34);
+  border-color: rgba(114, 211, 179, 0.45);
+  color: #e9fbf4;
+}
+
+/* ---------- Section Navigation Tabs ---------- */
+
+.mq-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: #f1ead8;
+  border-bottom: 1px solid var(--mq-border);
+  padding: 8px 12px;
+}
+
+.mq-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 13px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #36455d;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mq-tab:hover {
+  background: rgba(255, 255, 255, 0.65);
+  color: #0f1e36;
+}
+
+.mq-tab-active {
+  background: #ffffff;
+  color: #0f1e36;
+  border-color: #d6cab0;
+  box-shadow: 0 2px 6px rgba(15, 30, 54, 0.08);
+}
+
+/* ---------- Content Body & Cards ---------- */
+
+.mq-body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mq-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (min-width: 900px) {
+  .mq-grid-2 {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    align-items: start;
+  }
+}
+
+.mq-card {
+  background: var(--mq-surface);
+  border: 1px solid var(--mq-border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.mq-card-gold {
+  background: #fffdf7;
+  border: 1.5px solid #d4af5a;
+}
+
+.mq-card-navy {
+  background: #f4f6fa;
+  border-color: #cdd6e5;
+}
+
+.mq-card-title {
+  margin: 0;
+  font-size: 1.04rem;
+  font-weight: 700;
+  color: #0f1e36;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mq-card-sub {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--mq-muted);
+  line-height: 1.45;
+}
+
+.mq-prose {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.62;
+  color: #1f2d44;
+  overflow-wrap: anywhere;
+}
+
+.mq-question-box {
+  background: #f8f1df;
+  border-left: 4px solid #c89b3c;
+  padding: 12px 14px;
+  border-radius: 0 10px 10px 0;
+  font-weight: 600;
+  color: #0f1e36;
+  line-height: 1.5;
+}
+
+/* ---------- Personal Clue & Evidence Items ---------- */
+
+.mq-clue-content {
+  background: #faf7f0;
+  border: 1px solid #e5ddc9;
+  border-radius: 10px;
+  padding: 14px;
+  font-size: 0.96rem;
+  line-height: 1.6;
+  color: #172338;
+}
+
+.mq-why-box {
+  font-size: 0.88rem;
+  color: #463a1c;
+  background: #f8f1df;
+  padding: 10px 12px;
+  border-radius: 9px;
+  line-height: 1.48;
+}
+
+.mq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mq-list-item {
+  background: #faf7f0;
+  border: 1px solid #e5ddc9;
+  border-radius: 11px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mq-list-item-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mq-item-title {
+  font-weight: 700;
+  font-size: 0.94rem;
+  color: #0f1e36;
+}
+
+.mq-item-meta {
+  font-size: 0.8rem;
+  color: var(--mq-muted);
+}
+
+/* ---------- Answer Inputs (MC / Structured / Ordering / Short-Text) ---------- */
+
+.mq-option-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-option-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1.5px solid #d8ceb7;
+  background: #ffffff;
+  color: #172338;
+  text-align: left;
+  font-size: 0.93rem;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.mq-option-btn:hover {
+  border-color: #c89b3c;
+  background: #fffdf7;
+}
+
+.mq-option-btn-selected {
+  border-color: #0f1e36;
+  background: #f0f4fa;
+  font-weight: 600;
+}
+
+.mq-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #d8ceb7;
+}
+
+.mq-order-controls {
+  display: inline-flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+/* ---------- Notices & Banners ---------- */
+
+.mq-banner {
+  padding: 12px 14px;
+  border-radius: 11px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  border: 1px solid transparent;
+}
+
+.mq-banner-info {
+  background: #f1f5fb;
+  border-color: #c9d7ea;
+  color: #163052;
+}
+
+.mq-banner-gold {
+  background: #f8f1df;
+  border-color: #dfc37d;
+  color: #4f3a0e;
+}
+
+.mq-banner-success {
+  background: var(--mq-sage-bg);
+  border-color: #9fd3c2;
+  color: #15493a;
+}
+
+.mq-banner-danger {
+  background: var(--mq-danger-bg);
+  border-color: #e6b3b3;
+  color: #7c2222;
+}
+
+/* ---------- Leader Manager Specific ---------- */
+
+.mq-leader-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+@media (min-width: 960px) {
+  .mq-leader-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mq-stat-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 720px) {
+  .mq-stat-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.mq-stat-box {
+  background: #ffffff;
+  border: 1px solid var(--mq-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.mq-stat-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #0f1e36;
+  line-height: 1.2;
+}
+
+.mq-stat-label {
+  font-size: 0.8rem;
+  color: var(--mq-muted);
+  margin-top: 2px;
+}
+
+.mq-form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 640px) {
+  .mq-form-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mq-actions-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.mq-divider {
+  border: 0;
+  border-top: 1px solid var(--mq-border);
+  margin: 4px 0;
+}
+
+/* Smallest mobile screen safety (320px) */
+@media (max-width: 420px) {
+  .mq-hero,
+  .mq-body,
+  .mq-entry-card {
+    padding: 14px;
+  }
+
+  .mq-hero-title {
+    font-size: 1.22rem;
+  }
+
+  .mq-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
