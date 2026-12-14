@@ -236,6 +236,13 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       clues: week1.clues,
       participants: famMembers.map((m) => ({ memberId: m.id, fullName: m.fullName })),
       weekNumber: 1,
+      extraContext: {
+        fallbackClue: week1.fallbackClue,
+        investigationLeads: week1.investigationLeads,
+        stageNotes: week1.stageNotes,
+        setting: week1.setting,
+        centralQuestion: week1.centralQuestion,
+      },
     })
     const viewerMember = initialData.members[1]
     const session: MysterySessionDoc = {
@@ -271,29 +278,25 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       createdBy: 'preview-leader',
       updatedAt: nowIso,
     }
-    const otherMembers = famMembers.filter((m) => m.id !== viewerMember.id)
-    const clues: MysteryClueAssignmentDoc[] = plan.assignments.map((item, idx) => {
-      const assigned = idx === 0 ? viewerMember : (otherMembers[idx - 1] ?? viewerMember)
-      return {
-        id: `clue_${idx + 1}`,
-        sessionId: session.id,
-        familyId: fam.id,
-        clueId: item.clue.id,
-        title: item.clue.title,
-        evidenceType: item.clue.evidenceType,
-        stage: item.clue.stage,
-        whyItMatters: item.clue.whyItMatters,
-        content: item.clue.content,
-        assignedMemberId: assigned.id,
-        assignedMemberName: assigned.fullName,
-        assignedRole: item.assignedRole,
-        isFallbackClue: false,
-        isSharedWithFamily: idx === 1,
-        discussed: idx === 1,
-        sharedNote: idx === 1 ? 'ይህን ፍንጭ በቡና ጠረጴዛ ላይ አጋርቻለሁ!' : '',
-        updatedAt: nowIso,
-      }
-    })
+    const clues: MysteryClueAssignmentDoc[] = plan.assignments.map((item, idx) => ({
+      id: `clue_${idx + 1}`,
+      sessionId: session.id,
+      familyId: fam.id,
+      clueId: item.clue.id,
+      title: item.clue.title,
+      evidenceType: item.clue.evidenceType,
+      stage: item.clue.stage,
+      whyItMatters: item.clue.whyItMatters,
+      content: item.clue.content,
+      assignedMemberId: item.assignedMemberId,
+      assignedMemberName: item.assignedMemberName,
+      assignedRole: item.assignedRole,
+      isFallbackClue: false,
+      isSharedWithFamily: false,
+      discussed: false,
+      sharedNote: '',
+      updatedAt: nowIso,
+    }))
     const solution: MysterySolutionDoc = {
       sessionId: session.id,
       familyId: fam.id,
@@ -1022,6 +1025,13 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
               clues: mystery.clues,
               participants,
               weekNumber,
+              extraContext: {
+                fallbackClue: mystery.fallbackClue,
+                investigationLeads: mystery.investigationLeads,
+                stageNotes: mystery.stageNotes,
+                setting: mystery.setting,
+                centralQuestion: mystery.centralQuestion,
+              },
             })
             const newSession: MysterySessionDoc = {
               id: sessionId,
@@ -1194,6 +1204,13 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
                 clues: chosen.clues,
                 participants: famMembers.map((m) => ({ memberId: m.id, fullName: m.fullName })),
                 weekNumber,
+                extraContext: {
+                  fallbackClue: chosen.fallbackClue,
+                  investigationLeads: chosen.investigationLeads,
+                  stageNotes: chosen.stageNotes,
+                  setting: chosen.setting,
+                  centralQuestion: chosen.centralQuestion,
+                },
               })
               const sid = `mqs_batch_w${weekNumber}_${fam.id}`
               created.push({

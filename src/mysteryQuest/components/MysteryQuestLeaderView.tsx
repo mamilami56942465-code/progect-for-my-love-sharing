@@ -323,6 +323,13 @@ export function MysteryQuestLeaderView({
         fullName: m.fullName,
       })),
       weekNumber: scheduleWeek,
+      extraContext: {
+        fallbackClue: selectedMystery.fallbackClue,
+        investigationLeads: selectedMystery.investigationLeads,
+        stageNotes: selectedMystery.stageNotes,
+        setting: selectedMystery.setting,
+        centralQuestion: selectedMystery.centralQuestion,
+      },
     })
   }, [scheduleWeek, selectedFamilyMembers, selectedMystery])
 
@@ -1188,16 +1195,25 @@ export function MysteryQuestLeaderView({
                     <span>የፍንጭ ስርጭት ቅድመ እይታ</span>
                   </h3>
                   {distributionPreview ? (
-                    <ul className="mq-list">
-                      {distributionPreview.assignments.map((a) => (
-                        <li key={`${a.clue.id}-${a.assignedMemberId}`} className="mq-list-item">
-                          <span className="mq-item-title">{a.assignedMemberName}</span>
-                          <span className="mq-card-sub">
-                            {a.clue.title} · {SUPPORT_ROLE_META[a.assignedRole].label}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
+                    <>
+                      {selectedFamilyMembers.length > 0 && (
+                        <p className="mq-card-sub" style={{ marginBottom: 10, color: '#0f5132', fontWeight: 700 }}>
+                          ሁሉም {selectedFamilyMembers.length} አባላት የራሳቸው ልዩ ቁራጭ አላቸው (0 ተመልካቾች)
+                        </p>
+                      )}
+                      <ul className="mq-list">
+                        {distributionPreview.assignments.map((a, idx) => (
+                          <li key={`${a.clue.id}-${a.assignedMemberId ?? idx}`} className="mq-list-item">
+                            <span className="mq-item-title">
+                              ቁራጭ #{idx + 1} · {a.assignedMemberName}
+                            </span>
+                            <span className="mq-card-sub">
+                              {a.clue.title} · {SUPPORT_ROLE_META[a.assignedRole].label}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
                   ) : (
                     <p className="mq-card-sub">ቤተሰብና ጨዋታ ሲመርጡ ስርጭቱ እዚህ ይታያል።</p>
                   )}

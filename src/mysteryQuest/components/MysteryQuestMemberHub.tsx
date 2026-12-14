@@ -6,14 +6,17 @@ import {
   CheckCircle2,
   Coffee,
   Compass,
+  Eye,
   Flame,
   HeartHandshake,
   HelpCircle,
   History,
   KeyRound,
+  Lightbulb,
   Lock,
   Pause,
   Play,
+  Puzzle,
   RefreshCw,
   RotateCcw,
   Sparkles,
@@ -27,15 +30,18 @@ import { computeMemberHandshakeCode, verifyTableHandshakeCodes } from '../engine
 import {
   playCardFlipSound,
   playHotspotPing,
+  playPieceLockSound,
+  playSuspenseBuild,
   playTableUnlockChord,
   playTruthRevealChime,
   readSoundEnabled,
   saveSoundEnabled,
 } from '../gameAudio'
 import {
-  buildHeartConversationDeck,
+  buildMeaningfulLessonDeck,
   NATURAL_CATEGORY_LABELS,
   NATURAL_DIFFICULTY_LABELS,
+  NATURAL_ROLE_LABELS,
   resolveInitialGameView,
   type GameViewMode,
 } from '../gameFlow'
@@ -167,12 +173,11 @@ export function MysteryQuestMemberHub({
         session.status === 'completed' ||
         session.status === 'submitted'),
   )
-  const isTableUnlocked = Boolean(
-    session && (session.currentStage >= 2 || isRevealed),
-  )
+  const isTableUnlocked = Boolean(session && (session.currentStage >= 2 || isRevealed))
 
   const [viewMode, setViewMode] = useState<GameViewMode>(() => {
     if (initialTab === 'history') return 'history'
+    if (initialTab === 'clue') return 'clue'
     return resolveInitialGameView({
       hasSession: Boolean(session),
       hasSeenIntro: readIntroSeen(),
@@ -183,34 +188,61 @@ export function MysteryQuestMemberHub({
 
   // Physical Table Unlock Ceremony state (2-code side-by-side handshake)
   const [showGatePanel, setShowGatePanel] = useState(false)
-  const [codeOne, setCodeOne] = useState('')
+  const [codeOneInput, setCodeOneInput] = useState<string | null>(null)
   const [codeTwo, setCodeTwo] = useState('')
   const [gateError, setGateError] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionNotice, setActionNotice] = useState<string | null>(null)
 
-  // Physical Table Ceremony state (pure local tabletop helpers — ZERO online chat/solving)
+  // Track whether viewer has opened their personal wax-sealed clue
+  const [clueOpened, setClueOpened] = useState(false)
+
+  // Act 3: Physical Tabletop Investigation Board state (pure local helpers — ZERO online solving!)
   const [timerSeconds, setTimerSeconds] = useState<number>(TIMER_DEFAULT_SECONDS)
   const [timerRunning, setTimerRunning] = useState<boolean>(false)
-  const [spokenSeats, setSpokenSeats] = useState<Record<string, boolean>>({})
+  const [assembledPieces, setAssembledPieces] = useState<Record<string, boolean>>({})
   const [showMyClueAtTable, setShowMyClueAtTable] = useState(false)
+  const [showAbsentRescue, setShowAbsentRescue] = useState(false)
+  const [rescuedClueIds, setRescuedClueIds] = useState<Record<string, boolean>>({})
   const [confirmTruthSeal, setConfirmTruthSeal] = useState(false)
+  const [showUnsealCurtain, setShowUnsealCurtain] = useState(false)
+  const curtainTimerRef = useRef<number | null>(null)
 
-  // Truth Reveal & Christ-Centered Heart Deck state
-  const [flippedHeartCards, setFlippedHeartCards] = useState<Record<string, boolean>>({
+  // Act 4 & Act 5: Shared Revelation + Meaningful Lesson 4-card 3D deck
+  const [flippedLessonCards, setFlippedLessonCards] = useState<Record<string, boolean>>({
+    truth: true,
     scripture: true,
   })
   const [bonusQuestionIndex, setBonusQuestionIndex] = useState(0)
-  const [showClueConnections, setShowClueConnections] = useState(false)
+  const [showClueConnections, setShowClueConnections] = useState(true)
 
-  // Automatically shift to truth-reveal only when the session transitions into revealed
+  const gameShellRef = useRef<HTMLDivElement | null>(null)
+  const hasMountedRef = useRef(false)
+
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true
+      return
+    }
+    gameShellRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [viewMode])
+
+  useEffect(() => {
+    return () => {
+      if (curtainTimerRef.current !== null) {
+        window.clearTimeout(curtainTimerRef.current)
+      }
+    }
+  }, [])
+
+  // Automatically shift to revelation when session transitions into revealed (unless curtain is active)
   const prevRevealedRef = useRef(isRevealed)
   useEffect(() => {
-    if (!prevRevealedRef.current && isRevealed) {
-      setViewMode('truth-reveal')
+    if (!prevRevealedRef.current && isRevealed && !showUnsealCurtain) {
+      setViewMode('revelation')
     }
     prevRevealedRef.current = isRevealed
-  }, [isRevealed])
+  }, [isRevealed, showUnsealCurtain])
 
   // Gentle 1-second tabletop discussion countdown
   useEffect(() => {
@@ -237,12 +269,7 @@ export function MysteryQuestMemberHub({
     return computeMemberHandshakeCode(session.id, viewerMemberId)
   }, [session, viewerMemberId])
 
-  // Pre-fill first code input with viewer's own 2-digit table code so opening together takes 3 seconds
-  useEffect(() => {
-    if (myTableCode && !codeOne) {
-      setCodeOne(myTableCode)
-    }
-  }, [myTableCode, codeOne])
+  const effectiveCodeOne = codeOneInput ?? myTableCode ?? ''
 
   const participantMemberIds = useMemo(() => {
     const ids = new Set<string>()
@@ -256,47 +283,58 @@ export function MysteryQuestMemberHub({
     return Array.from(ids)
   }, [familyMembers, clues, viewerMemberId])
 
-  // Deduplicated family roster of who holds a hidden clue (names only — ZERO clue text leaked!)
-  const clueHolders = useMemo(() => {
-    const map = new Map<string, { memberId: string; name: string; count: number }>()
+  // Every family member's mystery piece slot (ordered deterministically for the 3D Mystery Board)
+  const mysteryPieces = useMemo(() => {
+    const byMember = new Map<
+      string,
+      {
+        pieceNumber: number
+        memberId: string
+        name: string
+        clue: MysteryClueAssignmentDoc | null
+      }
+    >()
+    let idx = 1
     for (const c of clues) {
-      if (c.isFallbackClue || !c.assignedMemberId) continue
-      const existing = map.get(c.assignedMemberId)
-      if (existing) {
-        existing.count += 1
-      } else {
-        map.set(c.assignedMemberId, {
+      if (!c.assignedMemberId) continue
+      if (!byMember.has(c.assignedMemberId)) {
+        byMember.set(c.assignedMemberId, {
+          pieceNumber: idx,
           memberId: c.assignedMemberId,
           name: c.assignedMemberName,
-          count: 1,
+          clue: c,
         })
+        idx += 1
       }
-    }
-    return Array.from(map.values())
-  }, [clues])
-
-  // Seated members list for turn-by-turn spoken sharing around the coffee table
-  const tableSeats = useMemo(() => {
-    const seen = new Map<string, { memberId: string; name: string; hasClue: boolean }>()
-    for (const h of clueHolders) {
-      seen.set(h.memberId, { memberId: h.memberId, name: h.name, hasClue: true })
     }
     for (const m of familyMembers) {
-      if (!seen.has(m.memberId)) {
-        seen.set(m.memberId, { memberId: m.memberId, name: m.fullName, hasClue: false })
+      if (!byMember.has(m.memberId)) {
+        byMember.set(m.memberId, {
+          pieceNumber: idx,
+          memberId: m.memberId,
+          name: m.fullName,
+          clue: null,
+        })
+        idx += 1
       }
     }
-    return Array.from(seen.values())
-  }, [clueHolders, familyMembers])
+    return Array.from(byMember.values())
+  }, [clues, familyMembers])
 
-  const heartDeck = useMemo(
+  const myPieceEntry = useMemo(
+    () => mysteryPieces.find((p) => p.memberId === viewerMemberId) ?? null,
+    [mysteryPieces, viewerMemberId],
+  )
+
+  const lessonDeck = useMemo(
     () =>
-      buildHeartConversationDeck({
+      buildMeaningfulLessonDeck({
         solution,
+        category: session?.briefingSnapshot.category ?? 'everyday-christian-values',
         weekNumber: session?.weekNumber ?? 1,
         bonusQuestionIndex,
       }),
-    [solution, session?.weekNumber, bonusQuestionIndex],
+    [solution, session?.briefingSnapshot.category, session?.weekNumber, bonusQuestionIndex],
   )
 
   const canFacilitate = viewerIsFamilyParent || viewerIsLeader
@@ -308,21 +346,18 @@ export function MysteryQuestMemberHub({
     if (next) playHotspotPing(true)
   }
 
+  const returnToActiveView = (): GameViewMode => {
+    if (!session) return history.length > 0 ? 'history' : 'intro'
+    if (isRevealed) return 'revelation'
+    if (isTableUnlocked) return 'table'
+    return 'discovery'
+  }
+
   const handleEnterFromIntro = () => {
     saveIntroSeen()
     setHasSeenIntro(true)
     playHotspotPing(soundEnabled)
-    if (!session) {
-      setViewMode(history.length > 0 ? 'history' : 'intro')
-      return
-    }
-    if (isRevealed) {
-      setViewMode('truth-reveal')
-    } else if (isTableUnlocked) {
-      setViewMode('table-ceremony')
-    } else {
-      setViewMode('solo-prep')
-    }
+    setViewMode(returnToActiveView())
   }
 
   const handleOpenTableAsFacilitator = async () => {
@@ -336,7 +371,7 @@ export function MysteryQuestMemberHub({
       }
       playTableUnlockChord(soundEnabled)
       setShowGatePanel(false)
-      setViewMode('table-ceremony')
+      setViewMode('table')
     } catch (err) {
       setGateError(err instanceof Error ? err.message : 'ጠረጴዛውን መክፈት አልተቻለም።')
     } finally {
@@ -352,7 +387,7 @@ export function MysteryQuestMemberHub({
     const check = verifyTableHandshakeCodes({
       sessionId: session.id,
       participantMemberIds,
-      enteredCodes: [codeOne, codeTwo],
+      enteredCodes: [effectiveCodeOne, codeTwo],
       viewerMemberId,
     })
 
@@ -368,7 +403,7 @@ export function MysteryQuestMemberHub({
       }
       playTableUnlockChord(soundEnabled)
       setShowGatePanel(false)
-      setViewMode('table-ceremony')
+      setViewMode('table')
     } catch (err) {
       setGateError(err instanceof Error ? err.message : 'ጠረጴዛውን መክፈት አልተቻለም።')
     } finally {
@@ -394,16 +429,22 @@ export function MysteryQuestMemberHub({
     if (!onSubmitOfficialAnswer) return
     setBusyAction('reveal-truth')
     setActionNotice(null)
+    setShowUnsealCurtain(true)
+    playSuspenseBuild(soundEnabled)
     try {
       await onSubmitOfficialAnswer({
         rawAnswer: 'in-person-table-reveal',
         displayAnswer: 'በአካል ተገናኝተን ፈትተነዋል',
         reasoningNote: '',
       })
-      playTruthRevealChime(soundEnabled)
       setConfirmTruthSeal(false)
-      setViewMode('truth-reveal')
+      curtainTimerRef.current = window.setTimeout(() => {
+        playTruthRevealChime(soundEnabled)
+        setShowUnsealCurtain(false)
+        setViewMode('revelation')
+      }, 1050)
     } catch (err) {
+      setShowUnsealCurtain(false)
       setActionNotice(err instanceof Error ? err.message : 'እውነቱን መክፈት አልተቻለም።')
     } finally {
       setBusyAction(null)
@@ -425,17 +466,38 @@ export function MysteryQuestMemberHub({
     }
   }
 
-  const toggleSeatSpoken = (memberId: string) => {
-    playHotspotPing(soundEnabled)
-    setSpokenSeats((prev) => ({ ...prev, [memberId]: !prev[memberId] }))
+  const togglePieceAssembled = (memberId: string) => {
+    const willBeOn = !assembledPieces[memberId]
+    const nextState = { ...assembledPieces, [memberId]: willBeOn }
+    const nextAssembled = mysteryPieces.filter((p) => nextState[p.memberId]).length
+    if (willBeOn && mysteryPieces.length > 0 && nextAssembled === mysteryPieces.length) {
+      playTableUnlockChord(soundEnabled)
+    } else if (willBeOn) {
+      playPieceLockSound(soundEnabled)
+    } else {
+      playCardFlipSound(soundEnabled)
+    }
+    setAssembledPieces(nextState)
   }
 
-  const toggleHeartCard = (cardId: string) => {
+  const toggleRescueClue = (clueId: string, memberId: string) => {
+    const nextOpen = !rescuedClueIds[clueId]
     playCardFlipSound(soundEnabled)
-    setFlippedHeartCards((prev) => ({ ...prev, [cardId]: !prev[cardId] }))
+    setRescuedClueIds((prev) => ({ ...prev, [clueId]: nextOpen }))
+    if (nextOpen) {
+      setAssembledPieces((prev) => ({ ...prev, [memberId]: true }))
+    }
   }
 
-  const spokenCount = tableSeats.filter((s) => spokenSeats[s.memberId]).length
+  const toggleLessonCard = (cardId: string) => {
+    playCardFlipSound(soundEnabled)
+    setFlippedLessonCards((prev) => ({ ...prev, [cardId]: !prev[cardId] }))
+  }
+
+  const assembledCount = mysteryPieces.filter((p) => assembledPieces[p.memberId]).length
+  const totalPieces = mysteryPieces.length
+  const assemblyPct = totalPieces > 0 ? Math.round((assembledCount / totalPieces) * 100) : 0
+
   const timerPct = (timerSeconds / TIMER_DEFAULT_SECONDS) * 100
   const ringCircumference = 2 * Math.PI * 34
   const ringDashOffset = ringCircumference * (1 - timerPct / 100)
@@ -444,9 +506,34 @@ export function MysteryQuestMemberHub({
     ? session.briefingSnapshot.hints.filter((h) => h.level <= session.unlockedHintLevel)
     : []
 
+  const otherMembersWithClues = useMemo(
+    () =>
+      mysteryPieces.filter(
+        (p) => p.memberId !== viewerMemberId && p.clue !== null,
+      ),
+    [mysteryPieces, viewerMemberId],
+  )
+
   return (
     <div className="mq-root" data-testid="mystery-quest-member-hub">
-      <div className="mq-game-shell">
+      <div className="mq-game-shell" ref={gameShellRef}>
+        {/* Dramatic Suspense Curtain when Unsealing the Official Truth */}
+        {showUnsealCurtain && (
+          <div
+            className="mq-unseal-curtain"
+            role="status"
+            aria-live="polite"
+            data-testid="mq-unseal-curtain"
+          >
+            <div className="mq-unseal-curtain-inner">
+              <span className="mq-unseal-ring" aria-hidden="true" />
+              <Sparkles size={34} className="mq-unseal-star" aria-hidden="true" />
+              <h3>የታሸገው እውነት እየተገለጠ ነው...</h3>
+              <p>የ{familyName} ፍንጮች በሙሉ እየተገጣጠሙ ነው!</p>
+            </div>
+          </div>
+        )}
+
         {/* Compact Tabletop Game Header */}
         <header className="mq-topbar">
           <div className="mq-topbar-left">
@@ -477,7 +564,7 @@ export function MysteryQuestMemberHub({
               className={`mq-top-icon-btn ${viewMode === 'intro' ? 'mq-top-icon-active' : ''}`}
               onClick={() => {
                 playHotspotPing(soundEnabled)
-                setViewMode(viewMode === 'intro' && session ? (isRevealed ? 'truth-reveal' : isTableUnlocked ? 'table-ceremony' : 'solo-prep') : 'intro')
+                setViewMode(viewMode === 'intro' ? returnToActiveView() : 'intro')
               }}
               aria-label="እንዴት እንጫወት?"
               data-testid="mq-guide-btn"
@@ -492,7 +579,7 @@ export function MysteryQuestMemberHub({
                 className={`mq-top-icon-btn ${viewMode === 'history' ? 'mq-top-icon-active' : ''}`}
                 onClick={() => {
                   playHotspotPing(soundEnabled)
-                  setViewMode(viewMode === 'history' && session ? (isRevealed ? 'truth-reveal' : isTableUnlocked ? 'table-ceremony' : 'solo-prep') : 'history')
+                  setViewMode(viewMode === 'history' ? returnToActiveView() : 'history')
                 }}
                 aria-label="ያለፉ ሳምንታት"
                 data-testid="mq-history-btn"
@@ -518,53 +605,89 @@ export function MysteryQuestMemberHub({
           </div>
         </header>
 
-        {/* Clean Journey Progress Bar (only when a session is active & not in intro/history) */}
+        {/* 5-Act Journey Progress Bar (Discovery -> Clue -> Investigation -> Revelation -> Lesson) */}
         {session && viewMode !== 'intro' && viewMode !== 'history' && (
-          <nav className="mq-journey-bar" aria-label="የጨዋታው ደረጃዎች">
+          <nav className="mq-journey-bar mq-journey-5act" aria-label="የሚስጥሩ 5 ደረጃዎች">
             <button
               type="button"
-              className={`mq-journey-step ${viewMode === 'solo-prep' ? 'mq-journey-active' : ''} ${
-                isTableUnlocked ? 'mq-journey-done' : ''
+              className={`mq-journey-step ${viewMode === 'discovery' ? 'mq-journey-active' : ''} ${
+                clueOpened || isTableUnlocked ? 'mq-journey-done' : ''
               }`}
-              onClick={() => setViewMode('solo-prep')}
-              data-testid="mq-step-solo"
+              onClick={() => {
+                playHotspotPing(soundEnabled)
+                setViewMode('discovery')
+              }}
+              data-testid="mq-step-discovery"
             >
               <span className="mq-journey-num">1</span>
-              <span>ሚስጥርህ</span>
+              <span className="mq-journey-label">መግቢያ</span>
             </button>
-
-            <span className="mq-journey-sep" aria-hidden="true" />
 
             <button
               type="button"
-              className={`mq-journey-step ${viewMode === 'table-ceremony' ? 'mq-journey-active' : ''} ${
+              className={`mq-journey-step ${viewMode === 'clue' ? 'mq-journey-active' : ''} ${
+                clueOpened || isTableUnlocked ? 'mq-journey-done' : ''
+              }`}
+              onClick={() => {
+                playHotspotPing(soundEnabled)
+                setViewMode('clue')
+              }}
+              data-testid="mq-step-clue"
+            >
+              <span className="mq-journey-num">2</span>
+              <span className="mq-journey-label">ፍንጭህ</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mq-journey-step ${viewMode === 'table' ? 'mq-journey-active' : ''} ${
                 isRevealed ? 'mq-journey-done' : ''
               }`}
               onClick={() => {
+                playHotspotPing(soundEnabled)
                 if (isTableUnlocked) {
-                  setViewMode('table-ceremony')
+                  setViewMode('table')
                 } else {
-                  setViewMode('solo-prep')
+                  setViewMode('clue')
                   setShowGatePanel(true)
                 }
               }}
               data-testid="mq-step-table"
             >
-              <span className="mq-journey-num">2</span>
-              <span>የቤተሰብ ጠረጴዛ</span>
+              <span className="mq-journey-num">3</span>
+              <span className="mq-journey-label">ምርመራ</span>
             </button>
-
-            <span className="mq-journey-sep" aria-hidden="true" />
 
             <button
               type="button"
-              className={`mq-journey-step ${viewMode === 'truth-reveal' ? 'mq-journey-active' : ''}`}
+              className={`mq-journey-step ${viewMode === 'revelation' ? 'mq-journey-active' : ''} ${
+                isRevealed && viewMode === 'lesson' ? 'mq-journey-done' : ''
+              }`}
               disabled={!isRevealed}
-              onClick={() => isRevealed && setViewMode('truth-reveal')}
-              data-testid="mq-step-truth"
+              onClick={() => {
+                if (!isRevealed) return
+                playHotspotPing(soundEnabled)
+                setViewMode('revelation')
+              }}
+              data-testid="mq-step-revelation"
             >
-              <span className="mq-journey-num">3</span>
-              <span>እውነትና ሕብረት</span>
+              <span className="mq-journey-num">4</span>
+              <span className="mq-journey-label">እውነት</span>
+            </button>
+
+            <button
+              type="button"
+              className={`mq-journey-step ${viewMode === 'lesson' ? 'mq-journey-active' : ''}`}
+              disabled={!isRevealed}
+              onClick={() => {
+                if (!isRevealed) return
+                playCardFlipSound(soundEnabled)
+                setViewMode('lesson')
+              }}
+              data-testid="mq-step-lesson"
+            >
+              <span className="mq-journey-num">5</span>
+              <span className="mq-journey-label">ትምህርት</span>
             </button>
           </nav>
         )}
@@ -577,10 +700,10 @@ export function MysteryQuestMemberHub({
           )}
 
           {/* =================================================================
-              STAGE 0: SHORT, ENGAGING VISUAL WELCOME / HOW TO PLAY
+              ACT 0: SHORT, ENGAGING VISUAL WELCOME / HOW TO PLAY
               ================================================================= */}
           {viewMode === 'intro' && (
-            <section className="mq-intro-stage" data-testid="mq-intro-stage">
+            <section className="mq-intro-stage mq-act-enter" data-testid="mq-intro-stage">
               <div className="mq-intro-banner">
                 {!introImgFailed ? (
                   <img
@@ -600,11 +723,11 @@ export function MysteryQuestMemberHub({
                     <span>የቤተሰብ ሚስጥር ጨዋታ</span>
                   </span>
                   <h2 className="mq-intro-title">
-                    አንድ ሚስጥር — ግን ብቻህን አትፈታውም!
+                    እያንዳንዳችን አንድ ቁራጭ ይዘናል — ካልተገናኘን አይፈታም!
                   </h2>
                   <p className="mq-intro-sub">
-                    ይህ ጨዋታ በስልክ ተነጥለህ የምትሞላው ጥያቄ አይደለም፤ ከ{familyName} ጋር ቡና፣ ምሳ ወይም
-                    ሳምንታዊ ስብሰባ ላይ ፊት ለፊት ተገናኝተህ እየተጫወትክ የምትፈታው የጋራ ሚስጥር ነው።
+                    በ{familyName} ውስጥ ማንም ተመልካች የለም! እያንዳንዱ አባል የራሱን የታሸገ ቁራጭ ይቀበላል፤ ቡና ወይም
+                    ስብሰባ ላይ ፊት ለፊት ተገናኝታችሁ ቁራጮቻችሁን አገናኙ፣ እውነቱን ግለጡና ከቃሉ ጋር ወደ ሕይወታችሁ ውሰዱት።
                   </p>
                 </div>
               </div>
@@ -614,24 +737,30 @@ export function MysteryQuestMemberHub({
                   <div className="mq-intro-step-icon">
                     <KeyRound size={20} aria-hidden="true" />
                   </div>
-                  <h3>1. ሚስጥርህን እይ</h3>
-                  <p>የታሸገውን ፍንጭህን ክፈት። ይህን ፍንጭ የምታውቀው አንተ ብቻ ነህ — በስልክ አትላከው!</p>
+                  <h3>1. ቁራጭህን ስበር</h3>
+                  <p>
+                    እያንዳንዱ የቤተሰብ አባል የራሱ ልዩ የታሸገ ፍንጭ አለው። ማኅተሙን ሰብረህ አንብብ — ግን በስልክ አትላከው!
+                  </p>
                 </article>
 
                 <article className="mq-intro-step-card">
                   <div className="mq-intro-step-icon">
                     <Coffee size={20} aria-hidden="true" />
                   </div>
-                  <h3>2. በአካል ተገናኙ</h3>
-                  <p>ቡና፣ ምሳ ወይም ስብሰባ ላይ ስትሰበሰቡ ጠረጴዛውን ክፈቱና ፍንጫችሁን ተራ በተራ ተናገሩ።</p>
+                  <h3>2. ፊት ለፊት አገናኙ</h3>
+                  <p>
+                    ስትሰበሰቡ የምርመራ ሰሌዳውን ክፈቱ። ሁሉም ቁራጩን ሲናገር ካርዱ ይገለበጣል — ሙሉው ሥዕል ይታያል!
+                  </p>
                 </article>
 
                 <article className="mq-intro-step-card">
                   <div className="mq-intro-step-icon">
                     <HeartHandshake size={20} aria-hidden="true" />
                   </div>
-                  <h3>3. ፍቱትና ተዋወቁ</h3>
-                  <p>መልሱን በድምፅ ከገመታችሁ በኋላ እውነቱን ክፈቱ፤ በቃሉና በልብ ወግ ካርዶች በክርስቶስ ፍቅር ተቀራረቡ።</p>
+                  <h3>3. እውነትና ትምህርት</h3>
+                  <p>
+                    መልሱን ከገመታችሁ በኋላ እውነቱን ክፈቱ፤ ለጊቢ ሕይወታችሁና ለእምነታችሁ የሚሆን ጥልቅ ትምህርት አብራችሁ ተካፈሉ።
+                  </p>
                 </article>
               </div>
 
@@ -644,14 +773,14 @@ export function MysteryQuestMemberHub({
                     data-testid="mq-enter-game-btn"
                   >
                     <Sparkles size={18} aria-hidden="true" />
-                    <span>{hasSeenIntro ? 'ወደ ጨዋታው ተመለስ' : 'ወደ ጨዋታው ግባ'}</span>
+                    <span>{hasSeenIntro ? 'ወደ ጨዋታው ተመለስ' : 'ሚስጥሩን ጀምር'}</span>
                     <ArrowRight size={18} aria-hidden="true" />
                   </button>
                 </div>
               ) : (
                 <div className="mq-empty-session-note">
                   <p>
-                    የዚህ ሳምንት አዲስ ሚስጥር ገና በመሪዎች አልተጀመረም። እንደተጀመረ እዚህ ጋር የታሸገ ፍንጭህ ይጠብቅሃል!
+                    የዚህ ሳምንት አዲስ ሚስጥር ገና በመሪዎች አልተጀመረም። እንደተጀመረ እዚህ ጋር የታሸገ ቁራጭህ ይጠብቅሃል!
                   </p>
                   {history.length > 0 && (
                     <button
@@ -669,11 +798,10 @@ export function MysteryQuestMemberHub({
           )}
 
           {/* =================================================================
-              STAGE 1: SOLO CURIOSITY & PREPARATION (ZERO ONLINE SOLVING)
+              ACT 1: DISCOVERY — LIVING SCENE & WHOLE-FAMILY ESSENTIAL ROSTER
               ================================================================= */}
-          {viewMode === 'solo-prep' && session && (
-            <div className="mq-solo-stack" data-testid="mq-solo-prep">
-              {/* 1. Living 2D Visual Scene + Clickable Story Hotspots */}
+          {viewMode === 'discovery' && session && (
+            <div className="mq-solo-stack mq-act-enter" data-testid="mq-discovery-stage">
               <MysteryVisualStage
                 category={session.briefingSnapshot.category}
                 title={session.briefingSnapshot.title}
@@ -684,45 +812,77 @@ export function MysteryQuestMemberHub({
                 soundEnabled={soundEnabled}
               />
 
-              {/* 2. Tactile Wax-Sealed Personal Clue Envelope */}
-              <SecretClueEnvelope
-                viewerName={viewerName}
-                familyName={familyName}
-                clues={myClues}
-                tableCode={myTableCode}
-                soundEnabled={soundEnabled}
-              />
+              {/* Direct Dramatic Transition into Act 2: Your Sealed Personal Piece */}
+              <section className="mq-next-act-banner" data-testid="mq-to-clue-banner">
+                <div className="mq-next-act-copy">
+                  <span className="mq-next-act-kicker">
+                    <Puzzle size={15} aria-hidden="true" />
+                    <span>
+                      {myPieceEntry
+                        ? `ቁራጭ ${myPieceEntry.pieceNumber} ከ ${totalPieces} ለአንተ ታሽጓል`
+                        : `ሁሉም ${totalPieces} አባላት የራሳቸው ቁራጭ አላቸው`}
+                    </span>
+                  </span>
+                  <h3>የአንተን ሚስጥራዊ ቁራጭ ለመስበር ዝግጁ ነህ?</h3>
+                  <p>
+                    እያንዳንዱ የ{familyName} አባል የተለየ ቁራጭ ይዟል። የአንተ ቁራጭ ሳይነገር ሚስጥሩ ሙሉ በሙሉ አይፈታም!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="mq-game-btn mq-game-btn-gold mq-game-btn-lg"
+                  onClick={() => {
+                    playSuspenseBuild(soundEnabled)
+                    setViewMode('clue')
+                  }}
+                  data-testid="mq-go-to-clue-btn"
+                >
+                  <KeyRound size={18} aria-hidden="true" />
+                  <span>ወደ ፍንጭህ ሂድ</span>
+                  <ArrowRight size={18} aria-hidden="true" />
+                </button>
+              </section>
 
-              {/* 3. Who Holds the Other Pieces? (Encourages inviting each other to coffee/lunch) */}
-              {clueHolders.length > 0 && (
-                <section className="mq-fellowship-roster" aria-label="ፍንጭ የያዙ የቤተሰብ አባላት">
+              {/* Whole-Family Roster — Every Member Holds an Essential Piece (Zero Spectators!) */}
+              {mysteryPieces.length > 0 && (
+                <section
+                  className="mq-fellowship-roster"
+                  aria-label="እያንዳንዱ አባል የያዘው የሚስጥር ቁራጭ"
+                  data-testid="mq-essential-roster"
+                >
                   <div className="mq-roster-head">
-                    <h3 className="mq-section-title">
-                      <Users size={18} aria-hidden="true" />
-                      <span>የቀሩት ፍንጮች በማን እጅ ናቸው?</span>
-                    </h3>
+                    <div className="mq-table-card-head">
+                      <h3 className="mq-section-title">
+                        <Users size={18} aria-hidden="true" />
+                        <span>ሁላችንም አስፈላጊ ነን — {totalPieces} ቁራጮች በ{totalPieces} እጆች</span>
+                      </h3>
+                    </div>
                     <p className="mq-section-sub">
-                      ሁሉም የተለያየ ሚስጥር ይዘዋል — ቡና ወይም ምሳ ላይ ተጠራርታችሁ አብራችሁ ፍቱት!
+                      ማንም ተመልካች የለም! እያንዳንዱ አባል የተለየ ፍንጭ ይዟል — ቡና ወይም ስብሰባ ላይ ፊት ለፊት አገናኟቸው።
                     </p>
                   </div>
                   <ul className="mq-roster-grid">
-                    {clueHolders.map((holder) => {
-                      const isMe = holder.memberId === viewerMemberId
+                    {mysteryPieces.map((piece) => {
+                      const isMe = piece.memberId === viewerMemberId
                       return (
                         <li
-                          key={holder.memberId}
+                          key={piece.memberId}
                           className={`mq-roster-card ${isMe ? 'mq-roster-card-me' : ''}`}
                         >
                           <span className="mq-roster-avatar" aria-hidden="true">
-                            {holder.name.trim().charAt(0)}
+                            #{piece.pieceNumber}
                           </span>
                           <div className="mq-roster-info">
                             <span className="mq-roster-name">
-                              {holder.name}
+                              {piece.name}
                               {isMe ? ' (አንተ)' : ''}
                             </span>
                             <span className="mq-roster-hint">
-                              {isMe ? 'ፍንጭህ በእጅህ ነው' : 'የተደበቀ ፍንጭ ይዟል'}
+                              {isMe
+                                ? 'የአንተ ልዩ ቁራጭ ተዘጋጅቷል'
+                                : piece.clue
+                                  ? `${NATURAL_ROLE_LABELS[piece.clue.assignedRole]} · ቁራጭ #${piece.pieceNumber}`
+                                  : 'የቤተሰብ መርማሪ'}
                             </span>
                           </div>
                           <Lock size={14} className="mq-roster-lock" aria-hidden="true" />
@@ -732,18 +892,45 @@ export function MysteryQuestMemberHub({
                   </ul>
                 </section>
               )}
+            </div>
+          )}
 
-              {/* 4. Physical Meetup Doorway (Zero online answer forms!) */}
+          {/* =================================================================
+              ACT 2: INDIVIDUAL CLUE — 3D WAX-SEAL CRACK & FLIP + MEETUP DOOR
+              ================================================================= */}
+          {viewMode === 'clue' && session && (
+            <div className="mq-solo-stack mq-act-enter" data-testid="mq-clue-stage">
+              <SecretClueEnvelope
+                viewerName={viewerName}
+                familyName={familyName}
+                clues={myClues}
+                tableCode={myTableCode}
+                soundEnabled={soundEnabled}
+                pieceIndex={myPieceEntry?.pieceNumber ?? null}
+                totalPieces={totalPieces}
+                onOpened={() => setClueOpened(true)}
+                onProceedToTable={() => {
+                  if (isTableUnlocked) {
+                    playTableUnlockChord(soundEnabled)
+                    setViewMode('table')
+                  } else {
+                    playHotspotPing(soundEnabled)
+                    setShowGatePanel(true)
+                  }
+                }}
+              />
+
+              {/* Physical Meetup Doorway (Zero online answer forms!) */}
               <section className="mq-meetup-door" data-testid="mq-meetup-gate">
                 {isTableUnlocked ? (
                   <div className="mq-meetup-open-row">
                     <div>
                       <p className="mq-meetup-kicker">
                         <Unlock size={15} aria-hidden="true" />
-                        <span>የቤተሰብ ጠረጴዛ ተከፍቷል</span>
+                        <span>የምርመራ ጠረጴዛው ተከፍቷል</span>
                       </p>
                       <h3 className="mq-meetup-title">
-                        ፊት ለፊት ተገናኝታችኋል — ወደ ጠረጴዛው ግቡ!
+                        ፊት ለፊት ተገናኝታችኋል — ቁራጮቻችሁን ለማገናኘት ግቡ!
                       </h3>
                     </div>
                     <button
@@ -751,12 +938,12 @@ export function MysteryQuestMemberHub({
                       className="mq-game-btn mq-game-btn-gold"
                       onClick={() => {
                         playTableUnlockChord(soundEnabled)
-                        setViewMode('table-ceremony')
+                        setViewMode('table')
                       }}
                       data-testid="mq-enter-table-btn"
                     >
                       <Coffee size={17} aria-hidden="true" />
-                      <span>ወደ ጠረጴዛው ግባ</span>
+                      <span>ወደ ምርመራ ሰሌዳ ግባ</span>
                       <ArrowRight size={17} aria-hidden="true" />
                     </button>
                   </div>
@@ -772,7 +959,7 @@ export function MysteryQuestMemberHub({
                           ቡና፣ ምሳ ወይም ስብሰባ ላይ ተገናኝታችኋል?
                         </h3>
                         <p className="mq-meetup-desc">
-                          ይህ ሚስጥር በስልክ ብቻ አይፈታም። ፊት ለፊት ስትሰበሰቡ ጠረጴዛውን ክፈቱና አብራችሁ ተጫወቱ።
+                          ይህ ሚስጥር በስልክ ብቻ አይፈታም። ፊት ለፊት ስትሰበሰቡ ጠረጴዛውን ክፈቱና የሁላችሁንም ቁራጮች አገናኙ!
                         </p>
                       </div>
                       <button
@@ -797,7 +984,7 @@ export function MysteryQuestMemberHub({
                               የቤተሰብ ወላጅ / መሪ ማረጋገጫ
                             </p>
                             <p className="mq-gate-option-sub">
-                              ሁላችሁም ፊት ለፊት ከተቀመጣችሁ በአንድ ንካ የቤተሰቡን ጠረጴዛ ክፈት።
+                              ሁላችሁም ፊት ለፊት ከተቀመጣችሁ በአንድ ንካ የቤተሰቡን የምርመራ ሰሌዳ ክፈት።
                             </p>
                             <button
                               type="button"
@@ -831,9 +1018,9 @@ export function MysteryQuestMemberHub({
                                 inputMode="numeric"
                                 maxLength={2}
                                 className="mq-code-input"
-                                value={codeOne}
+                                value={effectiveCodeOne}
                                 onChange={(e) =>
-                                  setCodeOne(e.target.value.replace(/\D/g, '').slice(0, 2))
+                                  setCodeOneInput(e.target.value.replace(/\D/g, '').slice(0, 2))
                                 }
                                 placeholder="00"
                                 data-testid="mq-handshake-code-1"
@@ -862,7 +1049,7 @@ export function MysteryQuestMemberHub({
                               className="mq-game-btn mq-game-btn-navy"
                               disabled={
                                 busyAction === 'unlock-handshake' ||
-                                codeOne.length < 2 ||
+                                effectiveCodeOne.length < 2 ||
                                 codeTwo.length < 2
                               }
                               onClick={handleOpenTableWithHandshake}
@@ -890,10 +1077,10 @@ export function MysteryQuestMemberHub({
           )}
 
           {/* =================================================================
-              STAGE 2: PHYSICAL TABLE CEREMONY (FACE-TO-FACE — NO QUIZ FORMS!)
+              ACT 3: GROUP INVESTIGATION — 3D MYSTERY BOARD (ZERO QUIZ FORMS!)
               ================================================================= */}
-          {viewMode === 'table-ceremony' && session && (
-            <div className="mq-table-stack" data-testid="mq-table-ceremony">
+          {viewMode === 'table' && session && (
+            <div className="mq-table-stack mq-act-enter" data-testid="mq-table-ceremony">
               {/* Warm Buna Fellowship Table Banner */}
               <section className="mq-table-banner">
                 {!tableImgFailed ? (
@@ -911,10 +1098,10 @@ export function MysteryQuestMemberHub({
                 <div className="mq-table-banner-copy">
                   <span className="mq-intro-kicker">
                     <Coffee size={15} aria-hidden="true" />
-                    <span>የ{familyName} ጠረጴዛ ተከፍቷል</span>
+                    <span>የ{familyName} የጋራ ምርመራ ሰሌዳ</span>
                   </span>
                   <h2 className="mq-table-banner-title">
-                    ስልኮችን አስቀምጡና ፊት ለፊት ተጫወቱ!
+                    እያንዳንዱ ቁራጭ ሲነገር ካርዱን ገልብጡ!
                   </h2>
                   <p className="mq-table-banner-q">
                     <strong>ዋናው ጥያቄ፡</strong> {session.briefingSnapshot.centralQuestion}
@@ -922,7 +1109,7 @@ export function MysteryQuestMemberHub({
                 </div>
               </section>
 
-              {/* Quick Pocket Reminder of Viewer's Own Clue so they can read it aloud */}
+              {/* Quick Pocket Reminder of Viewer's Own Piece so they can read it aloud */}
               {myClues.length > 0 && (
                 <section className="mq-pocket-clue">
                   <button
@@ -936,7 +1123,10 @@ export function MysteryQuestMemberHub({
                   >
                     <span className="mq-pocket-toggle-label">
                       <KeyRound size={16} aria-hidden="true" />
-                      <span>የአንተን ፍንጭ ለማንበብ {showMyClueAtTable ? 'ደብቅ' : 'ክፈት'}</span>
+                      <span>
+                        የአንተን ቁራጭ ({myPieceEntry ? `#${myPieceEntry.pieceNumber}` : ''}) ለማንበብ{' '}
+                        {showMyClueAtTable ? 'ደብቅ' : 'ክፈት'}
+                      </span>
                     </span>
                     <span className="mq-pocket-state">{showMyClueAtTable ? 'ዝጋ' : 'እይ'}</span>
                   </button>
@@ -953,45 +1143,147 @@ export function MysteryQuestMemberHub({
                 </section>
               )}
 
-              {/* Interactive Tabletop Tools: Turn-by-Turn Spoken Circle + Gentle 5-Min Timer */}
+              {/* 3D Mystery Assembly Board + Gentle Tabletop Timer */}
               <div className="mq-table-grid">
-                {/* Turn-by-Turn Spoken Clue Circle (Pure local checkmarks, ZERO text input!) */}
-                <section className="mq-table-card" aria-label="ተራ በተራ ፍንጭ ማንበቢያ">
+                {/* 3D Flippable Mystery Piece Tiles for ALL Family Members */}
+                <section
+                  className="mq-table-card mq-mystery-board-card"
+                  aria-label="የቤተሰብ 3D የሚስጥር ቁራጭ ሰሌዳ"
+                  data-testid="mq-mystery-board"
+                >
                   <div className="mq-table-card-head">
                     <h3 className="mq-section-title">
-                      <Users size={18} aria-hidden="true" />
-                      <span>ተራ በተራ ፍንጫችሁን ተናገሩ</span>
+                      <Puzzle size={18} aria-hidden="true" />
+                      <span>የሚስጥሩ ቁራጮች ሰሌዳ</span>
                     </h3>
-                    <span className="mq-table-counter">
-                      {spokenCount}/{tableSeats.length} ተናግረዋል
+                    <span className="mq-table-counter" data-testid="mq-assembly-counter">
+                      {assembledCount}/{totalPieces} ተገጣጥመዋል ({assemblyPct}%)
                     </span>
                   </div>
-                  <p className="mq-section-sub">
-                    እያንዳንዱ ሰው ፍንጩን በድምፅ ሲያነብ ስሙን ነካ አድርጉ — ዝምተኛ አባላትም ተራ እንዲያገኙ!
-                  </p>
-                  <div className="mq-seat-grid">
-                    {tableSeats.map((seat) => {
-                      const done = Boolean(spokenSeats[seat.memberId])
+
+                  {/* Live Mystery Assembly Meter */}
+                  <div className="mq-assembly-meter" aria-hidden="true">
+                    <div
+                      className={`mq-assembly-fill ${assemblyPct === 100 ? 'is-complete' : ''}`}
+                      style={{ transform: `scaleX(${assemblyPct / 100})` }}
+                    />
+                  </div>
+
+                  {totalPieces > 0 && assembledCount === totalPieces ? (
+                    <div
+                      className="mq-board-complete-banner"
+                      role="status"
+                      data-testid="mq-board-complete-banner"
+                    >
+                      <Sparkles size={17} aria-hidden="true" />
+                      <span>
+                        ድንቅ! ሁሉም {totalPieces} ቁራጮች ተገጣጥመዋል — መልሳችሁን በድምፅ ተስማሙና ከታች የታሸገውን
+                        እውነት ክፈቱ!
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="mq-section-sub">
+                      እያንዳንዱ ሰው የያዘውን ቁራጭ በድምፅ ሲያጋራ ካርዱን ገልብጡ — ዝምተኛ አባላትም ድምፃቸው እንዲሰማ!
+                    </p>
+                  )}
+
+                  <div className="mq-piece-tile-grid">
+                    {mysteryPieces.map((piece) => {
+                      const isFlipped = Boolean(assembledPieces[piece.memberId])
+                      const isMe = piece.memberId === viewerMemberId
                       return (
                         <button
-                          key={seat.memberId}
+                          key={piece.memberId}
                           type="button"
-                          className={`mq-seat-btn ${done ? 'mq-seat-done' : ''}`}
-                          aria-pressed={done}
-                          onClick={() => toggleSeatSpoken(seat.memberId)}
+                          className={`mq-piece-tile ${isFlipped ? 'is-flipped' : ''} ${
+                            isMe ? 'is-mine' : ''
+                          }`}
+                          aria-pressed={isFlipped}
+                          data-testid={`mq-piece-tile-${piece.pieceNumber}`}
+                          onClick={() => togglePieceAssembled(piece.memberId)}
                         >
-                          <span className="mq-seat-name">{seat.name}</span>
-                          {done ? (
-                            <CheckCircle2 size={16} aria-hidden="true" />
-                          ) : (
-                            <span className="mq-seat-role">
-                              {seat.hasClue ? 'ፍንጭ' : 'አድማጭ'}
+                          <span className="mq-piece-tile-inner">
+                            {/* Front: Sealed Piece awaiting spoken share */}
+                            <span className="mq-piece-tile-face mq-piece-tile-front">
+                              <span className="mq-piece-tile-num">ቁራጭ #{piece.pieceNumber}</span>
+                              <strong className="mq-piece-tile-name">
+                                {piece.name}
+                                {isMe ? ' (አንተ)' : ''}
+                              </strong>
+                              <span className="mq-piece-tile-hint">ሲናገሩ ገልብጥ</span>
                             </span>
-                          )}
+
+                            {/* Back: Piece locked into the shared mystery */}
+                            <span className="mq-piece-tile-face mq-piece-tile-back">
+                              <span className="mq-piece-tile-status">
+                                <CheckCircle2 size={14} aria-hidden="true" />
+                                <span>ተገጣጥሟል</span>
+                              </span>
+                              <strong className="mq-piece-tile-name">{piece.name}</strong>
+                              <span className="mq-piece-tile-title">
+                                {piece.clue?.title ?? 'ሃሳብ ተጋርቷል'}
+                              </span>
+                            </span>
+                          </span>
                         </button>
                       )
                     })}
                   </div>
+
+                  {/* Graceful Absent-Member Piece Rescue (No Attendance Pressure!) */}
+                  {otherMembersWithClues.length > 0 && (
+                    <div className="mq-absent-rescue">
+                      <button
+                        type="button"
+                        className="mq-absent-toggle"
+                        onClick={() => {
+                          playHotspotPing(soundEnabled)
+                          setShowAbsentRescue((prev) => !prev)
+                        }}
+                        data-testid="mq-absent-rescue-toggle"
+                      >
+                        <Eye size={15} aria-hidden="true" />
+                        <span>
+                          ዛሬ ያልተገኘ ጓደኛ አለ? የጎደለውን ቁራጭ እዚህ እዩ ({showAbsentRescue ? 'ዝጋ' : 'ክፈት'})
+                        </span>
+                      </button>
+
+                      {showAbsentRescue && (
+                        <div className="mq-absent-list" data-testid="mq-absent-rescue-list">
+                          <p className="mq-absent-note">
+                            ማንም በፈተና ወይም በሕመም ቢቀር ጨዋታው አይቆምም! ዛሬ ያልተገኘውን ጓደኛ ቁራጭ ብቻ ነካ
+                            አድርጋችሁ በጠረጴዛው ላይ አንብቡት።
+                          </p>
+                          <div className="mq-absent-chips">
+                            {otherMembersWithClues.map((piece) => {
+                              if (!piece.clue) return null
+                              const open = Boolean(rescuedClueIds[piece.clue.id])
+                              return (
+                                <div key={piece.clue.id} className="mq-absent-item">
+                                  <button
+                                    type="button"
+                                    className={`mq-absent-chip ${open ? 'is-open' : ''}`}
+                                    onClick={() => toggleRescueClue(piece.clue!.id, piece.memberId)}
+                                  >
+                                    <span>
+                                      ቁራጭ #{piece.pieceNumber} · {piece.name}
+                                    </span>
+                                    <span>{open ? 'ደብቅ' : 'አንብብ'}</span>
+                                  </button>
+                                  {open && (
+                                    <div className="mq-absent-revealed">
+                                      <strong>{piece.clue.title}</strong>
+                                      <p>{piece.clue.content}</p>
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </section>
 
                 {/* Optional Gentle Tabletop Timer (Real Board Game Touch!) */}
@@ -1001,7 +1293,7 @@ export function MysteryQuestMemberHub({
                     <span>የጠረጴዛ ሰዓት (አማራጭ)</span>
                   </h3>
                   <p className="mq-section-sub">
-                    5 ደቂቃ ሞክሩና ሃሳባችሁን አዋህዱ — ሰዓቱ ቢያልቅም ችግር የለውም!
+                    5 ደቂቃ ተወያዩና ፍንጮቻችሁን አገናኙ — ሰዓቱ ቢያልቅም ችግር የለውም!
                   </p>
 
                   <div className="mq-timer-dial">
@@ -1032,7 +1324,11 @@ export function MysteryQuestMemberHub({
                       }}
                       data-testid="mq-timer-toggle-btn"
                     >
-                      {timerRunning ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+                      {timerRunning ? (
+                        <Pause size={15} aria-hidden="true" />
+                      ) : (
+                        <Play size={15} aria-hidden="true" />
+                      )}
                       <span>{timerRunning ? 'አቁም' : 'ጀምር'}</span>
                     </button>
                     <button
@@ -1050,7 +1346,7 @@ export function MysteryQuestMemberHub({
                 </section>
               </div>
 
-              {/* Optional Sealed Lantern Hints (Tap only if genuinely stuck) */}
+              {/* 3D Flippable Sealed Lantern Hints (Tap only if genuinely stuck) */}
               {session.briefingSnapshot.hints.length > 0 && (
                 <section className="mq-lantern-section" aria-label="አማራጭ የፋኖስ ፍንጮች">
                   <div className="mq-table-card-head">
@@ -1070,33 +1366,41 @@ export function MysteryQuestMemberHub({
                       return (
                         <div
                           key={hint.level}
-                          className={`mq-lantern-card ${isOpen ? 'mq-lantern-open' : ''}`}
+                          className={`mq-lantern-3d ${isOpen ? 'is-open' : ''}`}
                         >
-                          <div className="mq-lantern-head">
-                            <span className="mq-lantern-num">ፋኖስ {hint.level}</span>
-                            {isOpen ? (
-                              <Sparkles size={15} aria-hidden="true" />
-                            ) : (
-                              <Lock size={14} aria-hidden="true" />
-                            )}
+                          <div className="mq-lantern-3d-inner">
+                            <div className="mq-lantern-face mq-lantern-front">
+                              <div className="mq-lantern-head">
+                                <span className="mq-lantern-num">ፋኖስ {hint.level}</span>
+                                <Lock size={14} aria-hidden="true" />
+                              </div>
+                              <button
+                                type="button"
+                                className="mq-lantern-unlock-btn"
+                                disabled={
+                                  !isNext ||
+                                  busyAction === `hint-${hint.level}` ||
+                                  !onUnlockHint
+                                }
+                                onClick={() => handleRevealHint(hint.level)}
+                                data-testid={`mq-unlock-hint-${hint.level}`}
+                              >
+                                {busyAction === `hint-${hint.level}`
+                                  ? 'እየበራ ነው...'
+                                  : isNext
+                                    ? 'ፋኖሱን አብራ'
+                                    : `መጀመሪያ ፋኖስ ${hint.level - 1} ክፈት`}
+                              </button>
+                            </div>
+
+                            <div className="mq-lantern-face mq-lantern-back">
+                              <div className="mq-lantern-head">
+                                <span className="mq-lantern-num">ፋኖስ {hint.level} · በርቷል</span>
+                                <Sparkles size={15} aria-hidden="true" />
+                              </div>
+                              <p className="mq-lantern-text">{hint.text}</p>
+                            </div>
                           </div>
-                          {isOpen ? (
-                            <p className="mq-lantern-text">{hint.text}</p>
-                          ) : (
-                            <button
-                              type="button"
-                              className="mq-lantern-unlock-btn"
-                              disabled={!isNext || busyAction === `hint-${hint.level}` || !onUnlockHint}
-                              onClick={() => handleRevealHint(hint.level)}
-                              data-testid={`mq-unlock-hint-${hint.level}`}
-                            >
-                              {busyAction === `hint-${hint.level}`
-                                ? 'እየተከፈተ...'
-                                : isNext
-                                  ? 'ፋኖሱን አብራ'
-                                  : `መጀመሪያ ፋኖስ ${hint.level - 1} ክፈት`}
-                            </button>
-                          )}
                         </div>
                       )
                     })}
@@ -1108,14 +1412,14 @@ export function MysteryQuestMemberHub({
               <section className="mq-truth-seal-card" data-testid="mq-truth-seal-section">
                 <span className="mq-truth-kicker">
                   <Sparkles size={16} aria-hidden="true" />
-                  <span>የመጨረሻው እርምጃ</span>
+                  <span>ደረጃ 4 · እውነቱን መግለጥ</span>
                 </span>
                 <h3 className="mq-truth-seal-title">
-                  መልሱን በድምፅ ከፍ አድርጋችሁ ገምታችኋል?
+                  መልሱን በድምፅ ከፍ አድርጋችሁ ተስማምታችኋል?
                 </h3>
                 <p className="mq-truth-seal-sub">
                   ምንም ፎርም መሙላት አያስፈልግም! ሁላችሁም በአንድ ድምፅ መልሳችሁን ከተናገራችሁ በኋላ የታሸገውን እውነት
-                  ክፈቱና ትክክለኛውን ታሪክ ከቃሉ ጋር አብራችሁ ተመልከቱ።
+                  ክፈቱና ትክክለኛው ታሪክ እንዴት እንደተገጣጠመ ተመልከቱ።
                 </p>
 
                 {!confirmTruthSeal ? (
@@ -1166,15 +1470,14 @@ export function MysteryQuestMemberHub({
           )}
 
           {/* =================================================================
-              STAGE 3: UNVEILED TRUTH & CHRIST-CENTERED HEART CONVERSATION DECK
+              ACT 4: SHARED REVELATION — UNVEILED TRUTH & CLUE-CHAIN MAP
               ================================================================= */}
-          {viewMode === 'truth-reveal' && session && (
-            <div className="mq-reveal-stack" data-testid="mq-truth-reveal">
-              {/* Official Unveiled Truth Parchment */}
+          {viewMode === 'revelation' && session && (
+            <div className="mq-reveal-stack mq-act-enter" data-testid="mq-truth-reveal">
               <section className="mq-truth-parchment">
                 <span className="mq-truth-badge">
                   <Sparkles size={15} aria-hidden="true" />
-                  <span>የሳምንት {session.weekNumber} እውነት ተገልጧል</span>
+                  <span>ደረጃ 4 · የሳምንት {session.weekNumber} እውነት ተገልጧል</span>
                 </span>
                 <h2 className="mq-truth-heading">{session.briefingSnapshot.title}</h2>
 
@@ -1198,17 +1501,21 @@ export function MysteryQuestMemberHub({
                             playCardFlipSound(soundEnabled)
                             setShowClueConnections((prev) => !prev)
                           }}
+                          data-testid="mq-toggle-connections-btn"
                         >
                           <span>
-                            ፍንጮቹ እንዴት እንደተገናኙ {showClueConnections ? 'ደብቅ' : 'እይ'} (
+                            ቁራጮቹ እንዴት እንደተገጣጠሙ {showClueConnections ? 'ደብቅ' : 'እይ'} (
                             {solution.solution.clueConnections.length})
                           </span>
                         </button>
                         {showClueConnections && (
                           <ul className="mq-connections-list">
-                            {solution.solution.clueConnections.map((conn) => (
+                            {solution.solution.clueConnections.map((conn, idx) => (
                               <li key={conn.clueId}>
-                                <strong>{conn.clueTitle}፡</strong> {conn.howItConnects}
+                                <span className="mq-conn-num">{idx + 1}</span>
+                                <span>
+                                  <strong>{conn.clueTitle}፡</strong> {conn.howItConnects}
+                                </span>
                               </li>
                             ))}
                           </ul>
@@ -1223,38 +1530,77 @@ export function MysteryQuestMemberHub({
                 )}
               </section>
 
-              {/* Christ-Centered 3D Flippable Heart-to-Heart Fellowship Cards */}
-              <section className="mq-heart-section" aria-label="የልብ ወግ ካርዶች">
-                <div className="mq-roster-head">
-                  <h3 className="mq-section-title">
-                    <HeartHandshake size={19} aria-hidden="true" />
-                    <span>የልብ ወግ ካርዶች — ወደ ክርስቶስና እርስ በርስ እንቅረብ</span>
-                  </h3>
-                  <p className="mq-section-sub">
-                    ካርዶቹን በተራ ነካ አድርጋችሁ ግለጡና ከጠረጴዛችሁ ሳትነሱ በቃሉና በፍቅር ተጨዋወቱ።
+              {/* Bridge from Revelation into Act 5: The Meaningful Lesson */}
+              <section className="mq-next-act-banner mq-lesson-bridge">
+                <div className="mq-next-act-copy">
+                  <span className="mq-next-act-kicker">
+                    <HeartHandshake size={15} aria-hidden="true" />
+                    <span>ደረጃ 5 · ዋናው ቁም ነገር</span>
+                  </span>
+                  <h3>ከዚህ ሚስጥር ወደ ሕይወታችን ምን እንወስዳለን?</h3>
+                  <p>
+                    ጨዋታው ገና አላለቀም — ዋናው ውበቱ አሁን ነው! የታሪኩን ትምህርት፣ የእግዚአብሔርን ቃል፣ የጊቢ ሕይወት
+                    ውይይትና ጸሎት በ4 ካርዶች አብራችሁ ክፈቱ።
                   </p>
                 </div>
+                <button
+                  type="button"
+                  className="mq-game-btn mq-game-btn-gold mq-game-btn-lg"
+                  onClick={() => {
+                    playTruthRevealChime(soundEnabled)
+                    setViewMode('lesson')
+                  }}
+                  data-testid="mq-go-to-lesson-btn"
+                >
+                  <BookOpen size={18} aria-hidden="true" />
+                  <span>ወደ ትምህርትና ሕብረት ሂድ</span>
+                  <ArrowRight size={18} aria-hidden="true" />
+                </button>
+              </section>
+            </div>
+          )}
 
-                <div className="mq-heart-deck" data-testid="mq-heart-deck">
-                  {heartDeck.map((card) => {
-                    const isOpen = Boolean(flippedHeartCards[card.id])
+          {/* =================================================================
+              ACT 5: MEANINGFUL LESSON — 4-CARD 3D CHRIST-CENTERED LIFE DECK
+              ================================================================= */}
+          {viewMode === 'lesson' && session && (
+            <div className="mq-reveal-stack mq-act-enter" data-testid="mq-lesson-stage">
+              <section className="mq-lesson-hero">
+                <span className="mq-truth-badge">
+                  <HeartHandshake size={15} aria-hidden="true" />
+                  <span>ደረጃ 5 · ትምህርት፣ የልብ ወግና ጸሎት</span>
+                </span>
+                <h2 className="mq-truth-heading">
+                  ከጠረጴዛችን ሳንነሳ ይዘነው የምንወጣው እውነት
+                </h2>
+                <p className="mq-section-sub">
+                  እያንዳንዱን ካርድ ነካ አድርጋችሁ ገልብጡ። ስልኮችን መሃል ላይ አስቀምጡና እያንዳንዱ አባል ከልቡ ይናገር!
+                </p>
+              </section>
+
+              <section className="mq-heart-section" aria-label="የትምህርትና የልብ ወግ ካርዶች">
+                <div className="mq-lesson-deck" data-testid="mq-heart-deck">
+                  {lessonDeck.map((card) => {
+                    const isOpen = Boolean(flippedLessonCards[card.id])
                     return (
                       <div key={card.id} className="mq-heart-slot">
                         <button
                           type="button"
-                          className={`mq-heart-card ${isOpen ? 'mq-heart-flipped' : ''}`}
+                          className={`mq-heart-card mq-lesson-card ${isOpen ? 'mq-heart-flipped' : ''}`}
                           aria-expanded={isOpen}
-                          data-testid={`mq-heart-card-${card.id}`}
-                          onClick={() => toggleHeartCard(card.id)}
+                          data-testid={`mq-lesson-card-${card.id}`}
+                          onClick={() => toggleLessonCard(card.id)}
                         >
                           <div className="mq-heart-inner">
-                            {/* Front face (tactile card back before flipping) */}
+                            {/* Front face (sealed gold & navy card) */}
                             <div className="mq-heart-face mq-heart-front">
                               <span className="mq-heart-badge">{card.badge}</span>
                               <div className="mq-heart-front-icon" aria-hidden="true">
-                                {card.kind === 'scripture' ? (
+                                {card.kind === 'truth' ? (
+                                  <Lightbulb size={28} />
+                                ) : card.kind === 'scripture' ? (
                                   <BookOpen size={28} />
-                                ) : card.kind === 'conversation' ? (
+                                ) : card.kind === 'life' ? (
                                   <HeartHandshake size={28} />
                                 ) : (
                                   <Flame size={28} />
@@ -1264,11 +1610,14 @@ export function MysteryQuestMemberHub({
                               <span className="mq-heart-tap-hint">ለመግለጥ ነካ አድርግ</span>
                             </div>
 
-                            {/* Back face (revealed scripture / heart question / prayer) */}
+                            {/* Back face (revealed substantive Christian & campus-life card) */}
                             <div className="mq-heart-face mq-heart-back">
                               <span className="mq-heart-badge">{card.badge}</span>
                               <h4 className="mq-heart-back-title">{card.title}</h4>
                               <p className="mq-heart-back-body">{card.body}</p>
+                              {card.highlight && (
+                                <p className="mq-lesson-highlight">{card.highlight}</p>
+                              )}
                               {card.subtext && (
                                 <span className="mq-heart-back-sub">{card.subtext}</span>
                               )}
@@ -1276,7 +1625,7 @@ export function MysteryQuestMemberHub({
                           </div>
                         </button>
 
-                        {card.kind === 'conversation' && isOpen && (
+                        {card.kind === 'life' && isOpen && (
                           <button
                             type="button"
                             className="mq-shuffle-btn"
@@ -1287,7 +1636,7 @@ export function MysteryQuestMemberHub({
                             data-testid="mq-next-heart-question-btn"
                           >
                             <RefreshCw size={14} aria-hidden="true" />
-                            <span>ሌላ የልብ ወግ ጥያቄ አውጣ</span>
+                            <span>ሌላ የልብ ውይይት ጥያቄ አውጣ</span>
                           </button>
                         )}
                       </div>
@@ -1320,10 +1669,10 @@ export function MysteryQuestMemberHub({
           )}
 
           {/* =================================================================
-              STAGE 4: SIMPLE PAST WEEKS HISTORY
+              ARCHIVE: SIMPLE PAST WEEKS HISTORY
               ================================================================= */}
           {viewMode === 'history' && (
-            <section className="mq-history-stage" data-testid="mq-history-stage">
+            <section className="mq-history-stage mq-act-enter" data-testid="mq-history-stage">
               <div className="mq-history-head">
                 <div>
                   <h2 className="mq-section-title">
@@ -1338,11 +1687,7 @@ export function MysteryQuestMemberHub({
                   <button
                     type="button"
                     className="mq-game-btn mq-game-btn-outline mq-game-btn-sm"
-                    onClick={() =>
-                      setViewMode(
-                        isRevealed ? 'truth-reveal' : isTableUnlocked ? 'table-ceremony' : 'solo-prep',
-                      )
-                    }
+                    onClick={() => setViewMode(returnToActiveView())}
                   >
                     <ArrowLeft size={15} aria-hidden="true" />
                     <span>ወደዚህ ሳምንት ተመለስ</span>

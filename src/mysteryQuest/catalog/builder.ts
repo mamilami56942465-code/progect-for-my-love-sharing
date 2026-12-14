@@ -27,7 +27,7 @@ export type CompactMysterySeed = {
   setting: string
   briefing: string
   question: string
-  clues: [CompactClue, CompactClue, CompactClue, CompactClue]
+  clues: CompactClue[]
   fallback: { title: string; type: ClueEvidenceType; why: string; text: string }
   leads: Array<Omit<MysteryInvestigationLead, 'id'>>
   stageNotes: [string, string, string, string]

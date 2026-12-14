@@ -112,3 +112,22 @@ export function playTruthRevealChime(enabled: boolean): void {
     playTone(ctx, freq, idx * 0.085, 0.45, 0.055, idx === 0 ? 'triangle' : 'sine')
   })
 }
+
+export function playSuspenseBuild(enabled: boolean): void {
+  if (!enabled) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  // Low mysterious swell leading into a discovery or truth reveal
+  playTone(ctx, 196.0, 0, 0.42, 0.04, 'sine')
+  playTone(ctx, 246.94, 0.14, 0.4, 0.038, 'triangle')
+  playTone(ctx, 293.66, 0.28, 0.44, 0.042, 'sine')
+}
+
+export function playPieceLockSound(enabled: boolean): void {
+  if (!enabled) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  // Tactile brass lock-in chime when a family member's mystery piece clicks onto the board
+  playTone(ctx, 440.0, 0, 0.09, 0.05, 'triangle')
+  playTone(ctx, 659.25, 0.055, 0.18, 0.048, 'sine')
+}

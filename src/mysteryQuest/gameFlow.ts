@@ -7,7 +7,18 @@ import type {
 
 export type GameSceneTheme = 'campus' | 'biblical' | 'buna'
 
-export type GameViewMode = 'intro' | 'solo-prep' | 'table-ceremony' | 'truth-reveal' | 'history'
+/**
+ * Complete 5-Act face-to-face mystery journey:
+ *   intro -> discovery -> clue -> table -> revelation -> lesson (+ history)
+ */
+export type GameViewMode =
+  | 'intro'
+  | 'discovery'
+  | 'clue'
+  | 'table'
+  | 'revelation'
+  | 'lesson'
+  | 'history'
 
 export type HotspotCoord = {
   xPct: number
@@ -20,6 +31,16 @@ export type HeartDeckCard = {
   badge: string
   title: string
   body: string
+  subtext?: string
+}
+
+export type MeaningfulLessonCard = {
+  id: string
+  kind: 'truth' | 'scripture' | 'life' | 'prayer'
+  badge: string
+  title: string
+  body: string
+  highlight?: string
   subtext?: string
 }
 
@@ -74,6 +95,88 @@ export const TABLE_PRAYER_PROMPTS: readonly string[] = [
   'በዚህ ሳምንት ፈተና፣ ድካም ወይም ጭንቀት ላለበት የቤተሰብ አባል በአንድ ልብ እግዚአብሔርን ለምኑ።',
 ]
 
+/**
+ * Category-grounded Ethiopian university Christian life reflections & weekly action steps,
+ * ensuring every single mystery across all 52 weeks concludes with real practical depth.
+ */
+const CATEGORY_CAMPUS_WISDOM: Record<
+  MysteryCategory,
+  { campusAngle: string; weeklyAction: string }
+> = {
+  'logic-deduction': {
+    campusAngle:
+      'በዶርም፣ በክፍልና በሕብረት ሕይወት ውስጥ ከፊል ወሬ ሰምቶ በቸኮላ መፍረድ ንጹሕ ጓደኛን ይጎዳል። እውነቱን በትዕግሥት ማጣራት የክርስቶስን ፍቅር ያሳያል።',
+    weeklyAction:
+      'በዚህ ሳምንት ስለ አንድ ሰው ወሬ ስትሰማ ከማመንህ በፊት “ሙሉ ታሪኩን አውቃለሁን?” ብለህ ራስህን ጠይቅ፤ በፍቅርም አጣራ።',
+  },
+  'biblical-historical': {
+    campusAngle:
+      'በመጽሐፍ ቅዱስ ዘመን የነበሩ የእግዚአብሔር ሰዎች ዛሬ እኛ በጊቢ የምናልፍበትን ዓይነት የኃላፊነት፣ የመተማመንና የታማኝነት ፈተና አልፈዋል።',
+    weeklyAction:
+      'በዚህ ሳምንት በቤተሰብ ወይም በአገልግሎት የተሰጠህን አንድ ትንሽ ኃላፊነት በግልጽ መረጃና በታማኝነት ፈጽም።',
+  },
+  'scripture-discovery': {
+    campusAngle:
+      'የእግዚአብሔር ቃል በብቸኝነት ብቻ ሳይሆን እንደ ቤተሰብ ቁጭ ብለን ስንጠይቅና ስንማማር ወደ ልባችን ጠልቆ ይገባል።',
+    weeklyAction:
+      'በዚህ ሳምንት አንድ የቤተሰብህን አባል ጠርተህ ዛሬ የተማራችሁትን የመጽሐፍ ቅዱስ ክፍል ለ5 ደቂቃ አብራችሁ አንብቡ።',
+  },
+  'timeline-reconstruction': {
+    campusAngle:
+      'አንዳንድ ጊዜ የምናየው የመጨረሻው ውጤት ብቻ ስለሆነ እንቸኩላለን፤ ቀድሞ የሆነውን ታሪክና የሌላውን ድካም ስናስተውል ግን ልባችን በምሕረት ይሞላል።',
+    weeklyAction:
+      'በዚህ ሳምንት ጓደኛህ ሲዘገይ ወይም ሲደክም ከመቆጣትህ በፊት “ዛሬ ምን አጋጥሞት ይሆን?” ብለህ በርኅራኄ ጠይቀው።',
+  },
+  'ethical-dilemma': {
+    campusAngle:
+      'በዩኒቨርሲቲ ፈተና፣ በጓደኛ ግፊትና በውሳኔ ጊዜ ትክክለኛውን ማድረግ ቀላል አይደለም፤ ግን ንጹሕ ሕሊና ከፈጣን ጥቅም ሁሉ ይበልጣል።',
+    weeklyAction:
+      'በዚህ ሳምንት በትምህርትህ ወይም በቃልህ ላይ “ማንም ባያየኝም እግዚአብሔር ያያል” ብለህ በታማኝነት ምረጥ።',
+  },
+  'character-decisions': {
+    campusAngle:
+      'እውነተኛ የክርስቲያን ባሕርይ የሚታየው ሁሉም ነገር ሲመች ሳይሆን ጫናና አለመግባባት ሲመጣ በምናሳየው ትሕትናና ይቅርታ ነው።',
+    weeklyAction:
+      'በዚህ ሳምንት ልብህ ትንሽ የከበደው ሰው ካለ ቀድመህ ሰላምታና መልካም ቃል በመላክ የይቅርታ በር ክፈት።',
+  },
+  'everyday-christian-values': {
+    campusAngle:
+      'የክርስቶስ ፍቅር የሚታየው በትልልቅ ንግግሮች ብቻ ሳይሆን በትንሽ የጊቢ አሳቢነት — ጓደኛን በመጠየቅ፣ ምሳ በመካፈልና ሸክም በመጋራት ነው።',
+    weeklyAction:
+      'በዚህ ሳምንት ዝም ያለ ወይም የደከመ የሚመስል አንድ የቤተሰብ አባልን በግል አግኝተህ “እንዴት ነህ?” ብለህ አበረታታው።',
+  },
+  'pattern-discovery': {
+    campusAngle:
+      'በተጨናነቀ የጊቢ ፕሮግራም መካከል የእግዚአብሔርን መሪነትና የጓደኞቻችንን ፍላጎት ለማስተዋል ትንሽ ረጋ ብሎ ማየት ያስፈልጋል።',
+    weeklyAction:
+      'በዚህ ሳምንት በቀን 10 ደቂቃ ስልክህን አስቀምጠህ የእግዚአብሔርን ጸጥ ያለ ምሪት በጸሎት አድምጥ።',
+  },
+  'historical-investigation': {
+    campusAngle:
+      'ቀድመውን ያለፉ የእምነት ምስክሮች ታሪክ ዛሬ በጊቢ ሕይወት ውስጥ በጽናትና በተስፋ እንድንቆም ብርታት ይሰጠናል።',
+    weeklyAction:
+      'በዚህ ሳምንት ከቤተሰብህ ወላጆች ወይም ታላላቆች አንዱን ስለ እምነት ልምዱ ጠይቀህ ተማር።',
+  },
+  'general-reasoning': {
+    campusAngle:
+      'እግዚአብሔር የሰጠንን አእምሮና ማስተዋል ከፍቅር ጋር ስናጣምረው በትምህርታችንም በሕብረታችንም ብርሃን እንሆናለን።',
+    weeklyAction:
+      'በዚህ ሳምንት ከአንድ የቤተሰብ አባል ጋር በትምህርት ወይም በዕቅድ ላይ እርስ በርስ ተጋገዙ።',
+  },
+  'information-sharing': {
+    campusAngle:
+      'አንድ ሰው ብቻውን ሁሉን አያውቅም — በክርስቶስ አካል ውስጥ የእያንዳንዳችን ድምፅና ስጦታ ሲገናኝ ነው ሙሉው ሥዕል የሚታየው።',
+    weeklyAction:
+      'በዚህ ሳምንት በውይይት ጊዜ ዝም ያለን ወንድም ወይም እህት “የአንተ ሃሳብ ምንድን ነው?” ብለህ አሳትፍ።',
+  },
+  'creative-narrative': {
+    campusAngle:
+      'በሕብረታችን ውስጥ ሳቅ፣ ደስታና መልካም ትዝታ መፍጠር ልብን ያቀራርባል፤ አስቸጋሪ ቀን ሲመጣም አብረን እንድንቆም ያጠነክረናል።',
+    weeklyAction:
+      'በዚህ ሳምንት ከቤተሰብህ አባላት ጋር አጭር ሻይ ወይም የእግር ጉዞ አድርጋችሁ ደስታችሁን ተካፈሉ።',
+  },
+}
+
 export function pickSceneTheme(category?: MysteryCategory | null): GameSceneTheme {
   switch (category) {
     case 'biblical-historical':
@@ -96,16 +199,17 @@ export function pickSceneTheme(category?: MysteryCategory | null): GameSceneThem
 }
 
 /**
- * Deterministic, balanced 2D coordinates inside the 16:9 visual scene so hotspots
- * never overlap each other or clip against edges on 360px mobile viewports.
+ * Deterministic, balanced 2D coordinates inside the 16:9 visual scene.
+ * Kept strictly in the upper-middle band (yPct 22%..48%) so hotspots NEVER
+ * overlap the bottom gradient caption on narrow 360px–390px mobile viewports.
  */
 const PRESET_HOTSPOTS: readonly HotspotCoord[] = [
-  { xPct: 24, yPct: 62 },
-  { xPct: 52, yPct: 48 },
-  { xPct: 76, yPct: 64 },
-  { xPct: 37, yPct: 34 },
-  { xPct: 67, yPct: 34 },
-  { xPct: 50, yPct: 72 },
+  { xPct: 22, yPct: 38 },
+  { xPct: 50, yPct: 26 },
+  { xPct: 78, yPct: 36 },
+  { xPct: 36, yPct: 47 },
+  { xPct: 66, yPct: 46 },
+  { xPct: 50, yPct: 40 },
 ]
 
 export function computeHotspotPositions(count: number): HotspotCoord[] {
@@ -124,10 +228,87 @@ export function resolveInitialGameView(params: {
   isTableUnlocked: boolean
 }): GameViewMode {
   if (!params.hasSession) return 'intro'
-  if (params.isRevealed) return 'truth-reveal'
+  if (params.isRevealed) return 'revelation'
   if (!params.hasSeenIntro) return 'intro'
-  if (params.isTableUnlocked) return 'table-ceremony'
-  return 'solo-prep'
+  if (params.isTableUnlocked) return 'table'
+  return 'discovery'
+}
+
+/**
+ * Builds the 4-card Meaningful Lesson Deck for Act 5 (Meaningful Lesson),
+ * weaving together the mystery's actual discovery, Scripture, Ethiopian campus life,
+ * and a concrete weekly challenge + face-to-face prayer.
+ */
+export function buildMeaningfulLessonDeck(params: {
+  solution: MysterySolutionDoc | null
+  category: MysteryCategory
+  weekNumber: number
+  bonusQuestionIndex: number
+}): MeaningfulLessonCard[] {
+  const wisdom =
+    CATEGORY_CAMPUS_WISDOM[params.category] ?? CATEGORY_CAMPUS_WISDOM['everyday-christian-values']
+
+  const lessons = params.solution?.solution.keyLessons ?? []
+  const primaryLesson =
+    lessons[0] ??
+    'ሁላችንም የያዝነውን እውነት በትሕትና ስናገናኝ ጨለማው ይገፈፋል፤ በፍቅርም መተማመናችን ይጠነክራል።'
+  const secondaryLesson = lessons[1]
+
+  const scriptures = params.solution?.solution.scriptureReferences ?? []
+  const primaryScripture = scriptures[0]
+  const secondaryScripture = scriptures[1]
+
+  const storyPrompts = params.solution?.solution.discussionPrompts ?? []
+  const allPrompts = [...storyPrompts, ...BONUS_FELLOWSHIP_QUESTIONS]
+  const activePrompt =
+    allPrompts[Math.abs(params.bonusQuestionIndex) % Math.max(1, allPrompts.length)] ??
+    BONUS_FELLOWSHIP_QUESTIONS[0]
+
+  const prayerText =
+    TABLE_PRAYER_PROMPTS[Math.abs(params.weekNumber) % TABLE_PRAYER_PROMPTS.length]
+
+  return [
+    {
+      id: 'truth',
+      kind: 'truth',
+      badge: '1 · የታሪኩ ቁም ነገር',
+      title: 'ከዚህ ሚስጥር ምን እንማራለን?',
+      body: primaryLesson,
+      highlight: secondaryLesson,
+      subtext: 'አንድ አባል ጮክ ብሎ ያንብበው — ታሪኩ ከሕይወታችን ጋር እንዴት ይገናኛል?',
+    },
+    {
+      id: 'scripture',
+      kind: 'scripture',
+      badge: '2 · የእግዚአብሔር ቃል',
+      title: primaryScripture?.reference ?? 'ምሳሌ 18:13',
+      body:
+        primaryScripture?.relevance ??
+        'ሳንቸኩል በፍቅር ስንደማመጥ የእግዚአብሔር ጥበብና ሰላም በመካከላችን ይገለጣል።',
+      highlight: secondaryScripture
+        ? `${secondaryScripture.reference} — ${secondaryScripture.relevance}`
+        : undefined,
+      subtext: 'ቃሉን ከመጽሐፍ ቅዱስ ከፍታችሁ አብራችሁ አንብቡት',
+    },
+    {
+      id: 'life',
+      kind: 'life',
+      badge: '3 · በጊቢና በሕይወታችን',
+      title: 'የልብ ውይይት ጥያቄ',
+      body: activePrompt,
+      highlight: wisdom.campusAngle,
+      subtext: 'ሁሉም በተራ ቢያንስ አንድ ዓረፍተ ነገር ከልቡ ይናገር',
+    },
+    {
+      id: 'prayer',
+      kind: 'prayer',
+      badge: '4 · የሳምንቱ ተግባርና ጸሎት',
+      title: 'ይዘነው የምንወጣው እርምጃ',
+      body: wisdom.weeklyAction,
+      highlight: `ጸሎት፦ ${prayerText}`,
+      subtext: 'ስልኮችን አስቀምጠን በአንድ ልብ እንጸልይ',
+    },
+  ]
 }
 
 export function buildHeartConversationDeck(params: {

@@ -2476,12 +2476,18 @@
 .mq-table-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 14px;
 }
 
 @media (min-width: 820px) {
   .mq-table-grid {
     grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+  }
+
+  .mq-timer-card {
+    position: sticky;
+    top: 16px;
   }
 }
 
@@ -3040,6 +3046,656 @@
   flex-shrink: 0;
 }
 
+/* ============================================================================
+   5-ACT MYSTERY JOURNEY, 3D WAX-SEAL FLIP, 3D PIECE BOARD & MEANINGFUL LESSON
+   ============================================================================ */
+
+/* Smooth mysterious act entrance (compositor-only: transform + opacity) */
+.mq-act-enter {
+  animation: mqActFadeIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mqActFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 5-Act Journey Bar — crisp on desktop and zero-clip 5-column grid on 390px mobile */
+.mq-journey-5act {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  padding: 10px 14px;
+}
+
+.mq-journey-5act .mq-journey-step {
+  justify-content: center;
+  min-width: 0;
+  padding: 7px 6px;
+}
+
+.mq-journey-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Dramatic Golden Seal Unsealing Curtain */
+.mq-unseal-curtain {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: radial-gradient(circle at 50% 45%, rgba(28, 52, 89, 0.96) 0%, rgba(10, 20, 38, 0.98) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  animation: mqCurtainFade 0.25s ease-out both;
+}
+
+.mq-unseal-curtain-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  color: #faf6eb;
+  max-width: 380px;
+}
+
+.mq-unseal-ring {
+  position: absolute;
+  top: -18px;
+  width: 84px;
+  height: 84px;
+  border-radius: 50%;
+  border: 2px solid rgba(244, 205, 111, 0.85);
+  animation: mqCurtainPulse 1s ease-out infinite;
+}
+
+.mq-unseal-star {
+  color: #f4cd6f;
+  position: relative;
+  z-index: 1;
+}
+
+.mq-unseal-curtain-inner h3 {
+  margin: 14px 0 0;
+  font-size: 1.24rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.mq-unseal-curtain-inner p {
+  margin: 0;
+  font-size: 0.92rem;
+  color: #e4cfa0;
+}
+
+@keyframes mqCurtainFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mqCurtainPulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+/* Next-Act Bridge Banner */
+.mq-next-act-banner {
+  background: linear-gradient(155deg, #10203a 0%, #1c3459 100%);
+  color: #faf6eb;
+  border: 1.5px solid #d4af5a;
+  border-radius: 18px;
+  padding: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  box-shadow: 0 12px 26px rgba(15, 30, 54, 0.14);
+}
+
+.mq-next-act-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.mq-next-act-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #f0cf82;
+}
+
+.mq-next-act-copy h3 {
+  margin: 0;
+  font-size: 1.18rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.mq-next-act-copy p {
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.52;
+  color: #d8e3f2;
+}
+
+.mq-lesson-bridge {
+  background: linear-gradient(150deg, #13302b 0%, #174b3e 100%);
+  border-color: #82cbb1;
+}
+
+/* 3D Perspective Wax-Seal Crack & Card-Flip Envelope */
+.mq-envelope-3d-scene {
+  perspective: 1200px;
+  width: 100%;
+}
+
+.mq-envelope-3d-inner {
+  position: relative;
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mq-envelope-3d-scene.is-flipped .mq-envelope-3d-inner {
+  transform: rotateY(180deg);
+}
+
+.mq-envelope-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.mq-envelope-back {
+  transform: rotateY(180deg);
+}
+
+.mq-piece-counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mq-piece-counter-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: rgba(244, 205, 111, 0.16);
+  border: 1px solid rgba(244, 205, 111, 0.55);
+  color: #f7d98b;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.mq-sealed-role-tag {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #c7d5e8;
+}
+
+.mq-wax-seal-btn {
+  position: relative;
+  overflow: visible;
+}
+
+.mq-wax-seal-img {
+  border-radius: 50%;
+}
+
+.mq-wax-halo {
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px solid rgba(244, 205, 111, 0.5);
+  pointer-events: none;
+  animation: mqHotspotPulse 2.6s ease-out infinite;
+}
+
+.mq-wax-burst {
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(247, 217, 139, 0.85) 0%, rgba(247, 217, 139, 0) 70%);
+  opacity: 0;
+  transform: scale(0.5);
+  pointer-events: none;
+}
+
+.mq-wax-seal-btn.is-cracking {
+  animation: mqSealCrackShake 0.45s ease-in-out both;
+}
+
+.mq-wax-seal-btn.is-cracking .mq-wax-burst {
+  animation: mqSealBurst 0.45s ease-out both;
+}
+
+.mq-sealed-card.is-cracking {
+  border-color: #f7d98b;
+}
+
+@keyframes mqSealCrackShake {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  25% {
+    transform: scale(1.1) rotate(-6deg);
+  }
+  55% {
+    transform: scale(1.14) rotate(6deg);
+  }
+  85% {
+    transform: scale(0.92) rotate(-3deg);
+  }
+  100% {
+    transform: scale(1.18) rotate(0deg);
+    opacity: 0.85;
+  }
+}
+
+@keyframes mqSealBurst {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+.mq-letter-next-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+/* 3D Tabletop Mystery Piece Board & Assembly Meter */
+.mq-assembly-meter {
+  width: 100%;
+  height: 10px;
+  border-radius: 99px;
+  background: #ede4cf;
+  overflow: hidden;
+}
+
+.mq-assembly-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #c89b3c 0%, #e4be67 100%);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mq-assembly-fill.is-complete {
+  background: linear-gradient(90deg, #1b6b53 0%, #37a885 100%);
+}
+
+.mq-piece-tile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.mq-piece-tile {
+  perspective: 900px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  min-height: 98px;
+  text-align: left;
+}
+
+.mq-piece-tile-inner {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 98px;
+  transform-style: preserve-3d;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mq-piece-tile.is-flipped .mq-piece-tile-inner {
+  transform: rotateY(180deg);
+}
+
+.mq-piece-tile-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 13px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.mq-piece-tile-front {
+  background: linear-gradient(155deg, #10203a 0%, #1d355a 100%);
+  border: 1.5px solid #b48a34;
+  color: #faf6eb;
+}
+
+.mq-piece-tile.is-mine .mq-piece-tile-front {
+  border-color: #f4cd6f;
+  box-shadow: 0 0 0 2px rgba(244, 205, 111, 0.25);
+}
+
+.mq-piece-tile-back {
+  transform: rotateY(180deg);
+  background: linear-gradient(180deg, #edf9f4 0%, #daf2e8 100%);
+  border: 1.5px solid #53ad8e;
+  color: #103e2f;
+}
+
+.mq-piece-tile-num {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #f0cf82;
+}
+
+.mq-piece-tile-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #17614a;
+}
+
+.mq-piece-tile-name {
+  font-size: 0.88rem;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mq-piece-tile-hint {
+  font-size: 0.72rem;
+  color: #c8d6e8;
+}
+
+.mq-piece-tile-title {
+  font-size: 0.74rem;
+  color: #1b5643;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Absent-Member Piece Rescue Drawer */
+.mq-absent-rescue {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px dashed #dfd2b5;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mq-absent-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid #d5c5a1;
+  background: #faf6eb;
+  color: #5b4312;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mq-absent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mq-absent-note {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.48;
+  color: #46536b;
+}
+
+.mq-absent-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-absent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mq-absent-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid #dfd3b8;
+  background: #ffffff;
+  color: #0f1e36;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mq-absent-chip.is-open {
+  background: #fff9ea;
+  border-color: #d4af5a;
+}
+
+.mq-absent-revealed {
+  background: #fbf4e2;
+  border: 1px solid #e2c98d;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: #1f2d44;
+}
+
+.mq-absent-revealed strong {
+  display: block;
+  margin-bottom: 4px;
+  color: #0f1e36;
+}
+
+.mq-absent-revealed p {
+  margin: 0;
+}
+
+/* 3D Flippable Lantern Hints */
+.mq-lantern-3d {
+  perspective: 900px;
+  min-height: 126px;
+}
+
+.mq-lantern-3d-inner {
+  position: relative;
+  display: grid;
+  min-height: 126px;
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mq-lantern-3d.is-open .mq-lantern-3d-inner {
+  transform: rotateY(180deg);
+}
+
+.mq-lantern-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 13px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mq-lantern-front {
+  background: #faf6eb;
+  border: 1px solid #e2d5b7;
+}
+
+.mq-lantern-back {
+  transform: rotateY(180deg);
+  background: #fff9ea;
+  border: 1.5px solid #d4af5a;
+}
+
+/* Clue Connection Numbered List */
+.mq-connections-list {
+  list-style: none;
+  padding-left: 0;
+  gap: 8px;
+}
+
+.mq-connections-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  background: #ffffff;
+  border: 1px solid #e7dcbe;
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+
+.mq-conn-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #0f1e36;
+  color: #f0cf82;
+  font-size: 0.74rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Act 5: Dedicated Meaningful Lesson Stage (4-Card 2x2 Desktop / 1-Col Mobile Deck) */
+.mq-lesson-hero {
+  background: linear-gradient(180deg, #fffdf7 0%, #f6edd8 100%);
+  border: 1.5px solid #d4af5a;
+  border-radius: 18px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-lesson-deck {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+@media (min-width: 780px) {
+  .mq-lesson-deck {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.mq-lesson-card,
+.mq-lesson-card .mq-heart-inner {
+  min-height: 292px;
+}
+
+.mq-lesson-highlight {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: #5b4312;
+  background: #fbf4e2;
+  border-left: 3px solid #d4af5a;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+.mq-entry-piece-line {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #f4d382;
+  letter-spacing: 0.01em;
+}
+
+.mq-board-complete-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ecf9f1 0%, #fbf3dc 100%);
+  border: 1.5px solid #2e8b57;
+  color: #0f4c2f;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1.48;
+  animation: mqUnsealReveal 0.24s ease-out both;
+}
+
+.mq-board-complete-banner svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: #1f7a4c;
+}
+
 /* ---------- Mobile Responsiveness & Reduced Motion ---------- */
 
 @media (max-width: 560px) {
@@ -3051,23 +3707,33 @@
     padding: 13px;
   }
 
-  .mq-journey-bar {
-    padding: 8px 10px;
+  .mq-journey-5act {
+    padding: 8px 8px;
     gap: 4px;
   }
 
-  .mq-journey-step {
-    padding: 6px 8px;
-    font-size: 0.76rem;
-    gap: 5px;
+  .mq-journey-5act .mq-journey-step {
+    flex-direction: column;
+    padding: 6px 3px;
+    font-size: 0.7rem;
+    gap: 3px;
+    text-align: center;
+  }
+
+  .mq-piece-tile-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .mq-stage-title {
-    font-size: 1.12rem;
+    font-size: 1.1rem;
+  }
+
+  .mq-stage-caption {
+    padding: 10px 12px;
   }
 
   .mq-intro-title {
-    font-size: 1.26rem;
+    font-size: 1.24rem;
   }
 
   .mq-game-btn {
@@ -3081,16 +3747,28 @@
   .mq-letter-unsealed,
   .mq-inspect-card,
   .mq-gate-panel,
-  .mq-unsealed-card {
+  .mq-unsealed-card,
+  .mq-act-enter,
+  .mq-wax-halo,
+  .mq-wax-burst,
+  .mq-wax-seal-btn.is-cracking,
+  .mq-unseal-curtain,
+  .mq-unseal-ring,
+  .mq-board-complete-banner {
     animation: none !important;
   }
 
   .mq-heart-inner,
+  .mq-envelope-3d-inner,
+  .mq-piece-tile-inner,
+  .mq-lantern-3d-inner,
+  .mq-assembly-fill,
   .mq-game-btn,
   .mq-wax-seal-btn,
   .mq-timer-progress {
     transition: none !important;
   }
 }
+
 
 

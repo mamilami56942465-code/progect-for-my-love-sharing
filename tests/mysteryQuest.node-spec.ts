@@ -17,6 +17,7 @@ import {
 import {
   BONUS_FELLOWSHIP_QUESTIONS,
   buildHeartConversationDeck,
+  buildMeaningfulLessonDeck,
   computeHotspotPositions,
   pickSceneTheme,
   resolveInitialGameView,
@@ -93,22 +94,28 @@ test('Answer hashing matches canonical answers across all 4 answer modes', async
   }
 })
 
-test('Dynamic clue distribution, late entry, and strict RBAC guards behave deterministically', () => {
-  const m = SEASON_1_MYSTERIES[0]
+test('Zero-spectator clue distribution, late entry, and strict RBAC guards behave deterministically', () => {
+  const m = SEASON_1_MYSTERIES[4] // 4-clue mystery expanded seamlessly for 12 family members
+  const twelveParticipants = Array.from({ length: 12 }, (_, idx) => ({
+    memberId: `m${idx + 1}`,
+    fullName: `Member ${idx + 1}`,
+  }))
   const plan = distributeCluesAndRoles({
     clues: m.clues,
-    participants: [
-      { memberId: 'm1', fullName: 'A' },
-      { memberId: 'm2', fullName: 'B' },
-      { memberId: 'm3', fullName: 'C' },
-      { memberId: 'm4', fullName: 'D' },
-      { memberId: 'm5', fullName: 'E' },
-      { memberId: 'm6', fullName: 'F' },
-    ],
+    participants: twelveParticipants,
     weekNumber: 4,
+    extraContext: {
+      fallbackClue: m.fallbackClue,
+      investigationLeads: m.investigationLeads,
+      stageNotes: m.stageNotes,
+      setting: m.setting,
+      centralQuestion: m.centralQuestion,
+    },
   })
-  assert.equal(plan.assignments.length, 4)
-  assert.equal(plan.supportingAssignments.length, 2)
+  assert.equal(plan.assignments.length, 12)
+  assert.equal(plan.supportingAssignments.length, 0)
+  assert.equal(new Set(plan.assignments.map((a) => a.assignedMemberId)).size, 12)
+  assert.equal(new Set(plan.assignments.map((a) => a.clue.content)).size, 12)
 
   const late = buildLateEntryClueAssignment({
     sessionId: 's1',
@@ -184,18 +191,18 @@ test('In-person table handshake codes are deterministic 2-digit numbers and bloc
   assert.equal(isRescuedClue({ isFallbackClue: false, sharedNote: 'Read aloud at coffee' }), false)
 })
 
-test('Redesigned tabletop game flow helpers pick valid scenes, hotspots, initial view, and heart deck', () => {
+test('5-act tabletop game flow helpers pick valid scenes, mobile-safe hotspots, initial view, and 4-card meaningful lesson deck', () => {
   assert.equal(pickSceneTheme('biblical-historical'), 'biblical')
   assert.equal(pickSceneTheme('everyday-christian-values'), 'buna')
   assert.equal(pickSceneTheme('logic-deduction'), 'campus')
   assert.equal(pickSceneTheme(null), 'campus')
 
   assert.deepEqual(computeHotspotPositions(0), [])
-  const spots = computeHotspotPositions(4)
-  assert.equal(spots.length, 4)
+  const spots = computeHotspotPositions(6)
+  assert.equal(spots.length, 6)
   for (const s of spots) {
     assert.ok(s.xPct >= 20 && s.xPct <= 80, `xPct out of safe bounds: ${s.xPct}`)
-    assert.ok(s.yPct >= 30 && s.yPct <= 75, `yPct out of safe bounds: ${s.yPct}`)
+    assert.ok(s.yPct >= 20 && s.yPct <= 55, `yPct must stay above mobile bottom caption: ${s.yPct}`)
   }
 
   assert.equal(
@@ -223,7 +230,7 @@ test('Redesigned tabletop game flow helpers pick valid scenes, hotspots, initial
       isRevealed: false,
       isTableUnlocked: false,
     }),
-    'solo-prep',
+    'discovery',
   )
   assert.equal(
     resolveInitialGameView({
@@ -232,7 +239,7 @@ test('Redesigned tabletop game flow helpers pick valid scenes, hotspots, initial
       isRevealed: false,
       isTableUnlocked: true,
     }),
-    'table-ceremony',
+    'table',
   )
   assert.equal(
     resolveInitialGameView({
@@ -241,18 +248,116 @@ test('Redesigned tabletop game flow helpers pick valid scenes, hotspots, initial
       isRevealed: true,
       isTableUnlocked: true,
     }),
-    'truth-reveal',
+    'revelation',
   )
 
   const deck0 = buildHeartConversationDeck({ solution: null, weekNumber: 1, bonusQuestionIndex: 0 })
   assert.equal(deck0.length, 3)
-  assert.equal(deck0[0].kind, 'scripture')
-  assert.equal(deck0[1].kind, 'conversation')
-  assert.equal(deck0[2].kind, 'prayer')
   assert.ok(BONUS_FELLOWSHIP_QUESTIONS.includes(deck0[1].body))
 
-  const deck1 = buildHeartConversationDeck({ solution: null, weekNumber: 1, bonusQuestionIndex: 1 })
-  assert.notEqual(deck0[1].body, deck1[1].body)
+  // Verify 4-card Meaningful Lesson Deck across every mystery category
+  const sampleWeek1 = SEASON_1_MYSTERIES[0]
+  const sampleSolution = {
+    sessionId: 's1',
+    familyId: 'f1',
+    mysteryId: sampleWeek1.id,
+    contentVersion: 1,
+    solution: sampleWeek1.solution,
+    createdAt: '2026-10-12T08:00:00.000Z',
+  }
+  const lesson0 = buildMeaningfulLessonDeck({
+    solution: sampleSolution,
+    category: sampleWeek1.category,
+    weekNumber: 1,
+    bonusQuestionIndex: 0,
+  })
+  assert.equal(lesson0.length, 4)
+  assert.deepEqual(
+    lesson0.map((c) => c.kind),
+    ['truth', 'scripture', 'life', 'prayer'],
+  )
+  assert.ok(lesson0[0].body.length > 20)
+  assert.ok(lesson0[1].title.includes('ምሳሌ'))
+  assert.ok(lesson0[2].highlight && lesson0[2].highlight.length > 20)
+  assert.ok(lesson0[3].highlight && lesson0[3].highlight.includes('ጸሎት'))
+
+  const lesson1 = buildMeaningfulLessonDeck({
+    solution: sampleSolution,
+    category: sampleWeek1.category,
+    weekNumber: 1,
+    bonusQuestionIndex: 1,
+  })
+  assert.notEqual(lesson0[2].body, lesson1[2].body)
 })
 
+test('Full 52-week catalog has zero stale 4-clue wording, rich Q1 (Weeks 1-13) depth, and Firestore-safe clue lengths', () => {
+  const staleFourCluePattern =
+    /አራቱን ፍንጮች|አራቱ ፍንጮች|ከአራቱ ፍንጮች|በአራቱ ፍንጮች|አራት ፍንጮች|አራት ፍንጭ|አራታችሁ/
 
+  for (const mystery of SEASON_1_MYSTERIES) {
+    const serialized = JSON.stringify({
+      title: mystery.title,
+      subtitle: mystery.subtitle,
+      briefing: mystery.briefing,
+      centralQuestion: mystery.centralQuestion,
+      clues: mystery.clues,
+      stageNotes: mystery.stageNotes,
+      hints: mystery.hints,
+    })
+    assert.equal(
+      staleFourCluePattern.test(serialized),
+      false,
+      `Found stale 4-clue wording in ${mystery.id} (${mystery.title})`,
+    )
+
+    // Verify Firestore security rule bounds on every clue
+    for (const c of mystery.clues) {
+      assert.ok(c.id.length <= 128, `clueId too long in ${mystery.id}`)
+      assert.ok(c.title.length <= 180, `title too long in ${mystery.id}`)
+      assert.ok(c.whyItMatters.length <= 500, `whyItMatters too long in ${mystery.id}`)
+      assert.ok(c.content.length <= 1500, `content too long in ${mystery.id}`)
+      assert.ok(c.stage >= 1 && c.stage <= 3, `invalid stage in ${mystery.id}`)
+    }
+
+    // All 13 Quarter 1 mysteries (full 3-month semester) ship 8+ hand-crafted clues & deep lessons
+    if (mystery.weekSuggestion <= 13) {
+      assert.ok(
+        mystery.clues.length >= 8,
+        `Week ${mystery.weekSuggestion} expected >= 8 hand-crafted clues, got ${mystery.clues.length}`,
+      )
+      assert.ok(
+        mystery.solution.scriptureReferences.length >= 2,
+        `Week ${mystery.weekSuggestion} expected >= 2 Scriptures`,
+      )
+      assert.ok(
+        mystery.solution.keyLessons.length >= 2,
+        `Week ${mystery.weekSuggestion} expected >= 2 meaningful lessons`,
+      )
+      assert.ok(
+        mystery.solution.discussionPrompts.length >= 2,
+        `Week ${mystery.weekSuggestion} expected >= 2 discussion prompts`,
+      )
+    }
+  }
+
+  // Confirm 4-clue Q2 mystery expands seamlessly to 12 unique non-duplicate pieces
+  const week14 = SEASON_1_MYSTERIES[13]
+  const plan12 = distributeCluesAndRoles({
+    clues: week14.clues,
+    participants: Array.from({ length: 12 }, (_, i) => ({
+      memberId: `q2m${i + 1}`,
+      fullName: `አባል ${i + 1}`,
+    })),
+    weekNumber: 14,
+    extraContext: {
+      fallbackClue: week14.fallbackClue,
+      investigationLeads: week14.investigationLeads,
+      stageNotes: week14.stageNotes,
+      setting: week14.setting,
+      centralQuestion: week14.centralQuestion,
+    },
+  })
+  assert.equal(plan12.assignments.length, 12)
+  assert.equal(new Set(plan12.assignments.map((a) => a.clue.content)).size, 12)
+  assert.equal(plan12.supportingAssignments.length, 0)
+})

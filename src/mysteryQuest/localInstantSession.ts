@@ -30,7 +30,7 @@ export type LocalInstantBundle = {
   campusCheers: MysteryCampusCheerDoc[]
 }
 
-const STORAGE_PREFIX = 'mq_instant_am_v4_'
+const STORAGE_PREFIX = 'mq_instant_am_v5_'
 
 function storageKey(familyId: string): string {
   return `${STORAGE_PREFIX}${familyId}`
@@ -76,6 +76,13 @@ export async function loadOrCreateInstantLocalBundle(params: {
     clues: mystery.clues,
     participants,
     weekNumber: weekNum,
+    extraContext: {
+      fallbackClue: mystery.fallbackClue,
+      investigationLeads: mystery.investigationLeads,
+      stageNotes: mystery.stageNotes,
+      setting: mystery.setting,
+      centralQuestion: mystery.centralQuestion,
+    },
   })
 
   // Ensure the current viewer always has at least one personal clue in instant play

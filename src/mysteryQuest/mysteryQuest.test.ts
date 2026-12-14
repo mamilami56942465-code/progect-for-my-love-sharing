@@ -178,7 +178,7 @@ describe('Family Mystery Quest — 52-Week No-Repeat Simulation & Multi-Season S
 describe('Family Mystery Quest — Dynamic Family Sizes, Rotation & Recovery', () => {
   const sampleMystery = SEASON_1_MYSTERIES[0]
 
-  it('adapts dynamically to 0, 1, 2, 4, 8, and 15 family members and rotates roles across weeks', () => {
+  it('guarantees zero spectators across 0, 1, 2, 4, 10, 12, and 15 family members with unique clues and weekly rotation', () => {
     // 0 members -> unassigned pool ready for late arrivals
     const emptyPlan = distributeCluesAndRoles({
       clues: sampleMystery.clues,
@@ -188,7 +188,7 @@ describe('Family Mystery Quest — Dynamic Family Sizes, Rotation & Recovery', (
     expect(emptyPlan.assignments.length).toBe(sampleMystery.clues.length)
     expect(emptyPlan.assignments.every((a) => a.assignedMemberId === null)).toBe(true)
 
-    // 2 members (< 4 clues) -> every clue still assigned round-robin
+    // 2 members (< clues) -> every clue still assigned round-robin with balanced counts
     const smallPlan = distributeCluesAndRoles({
       clues: sampleMystery.clues,
       participants: [
@@ -197,31 +197,74 @@ describe('Family Mystery Quest — Dynamic Family Sizes, Rotation & Recovery', (
       ],
       weekNumber: 1,
     })
-    expect(smallPlan.assignments.length).toBe(4)
-    expect(smallPlan.assignments.filter((a) => a.assignedMemberId === 'm1').length).toBe(2)
-    expect(smallPlan.assignments.filter((a) => a.assignedMemberId === 'm2').length).toBe(2)
+    expect(smallPlan.assignments.length).toBe(sampleMystery.clues.length)
+    expect(smallPlan.assignments.filter((a) => a.assignedMemberId === 'm1').length).toBe(
+      Math.ceil(sampleMystery.clues.length / 2),
+    )
+    expect(smallPlan.assignments.filter((a) => a.assignedMemberId === 'm2').length).toBe(
+      Math.floor(sampleMystery.clues.length / 2),
+    )
 
-    // 10 members (> 4 clues) -> 4 primary clues + 6 meaningful supporting roles
-    const tenMembers = Array.from({ length: 10 }, (_, idx) => ({
+    // 12 members on Week 1 (12 hand-crafted clues) -> every member gets a unique piece, 0 spectators
+    const twelveMembers = Array.from({ length: 12 }, (_, idx) => ({
       memberId: `m${String(idx + 1).padStart(2, '0')}`,
       fullName: `Member ${idx + 1}`,
     }))
     const week1Plan = distributeCluesAndRoles({
       clues: sampleMystery.clues,
-      participants: tenMembers,
+      participants: twelveMembers,
       weekNumber: 1,
+      extraContext: {
+        fallbackClue: sampleMystery.fallbackClue,
+        investigationLeads: sampleMystery.investigationLeads,
+        stageNotes: sampleMystery.stageNotes,
+        setting: sampleMystery.setting,
+        centralQuestion: sampleMystery.centralQuestion,
+      },
     })
     const week2Plan = distributeCluesAndRoles({
       clues: sampleMystery.clues,
-      participants: tenMembers,
+      participants: twelveMembers,
       weekNumber: 2,
+      extraContext: {
+        fallbackClue: sampleMystery.fallbackClue,
+        investigationLeads: sampleMystery.investigationLeads,
+        stageNotes: sampleMystery.stageNotes,
+        setting: sampleMystery.setting,
+        centralQuestion: sampleMystery.centralQuestion,
+      },
     })
-    expect(week1Plan.assignments.length).toBe(4)
-    expect(week1Plan.supportingAssignments.length).toBe(6)
+    expect(week1Plan.assignments.length).toBe(12)
+    expect(week1Plan.supportingAssignments.length).toBe(0)
+    expect(new Set(week1Plan.assignments.map((a) => a.assignedMemberId)).size).toBe(12)
+    expect(new Set(week1Plan.assignments.map((a) => a.clue.content)).size).toBe(12)
     expect(week1Plan.representativeMemberId).not.toBe(week2Plan.representativeMemberId)
     expect(week1Plan.assignments[0].assignedMemberId).not.toBe(
       week2Plan.assignments[0].assignedMemberId,
     )
+
+    // 15 members on a 4-clue mystery (Week 5) -> engine synthesizes 11 unique interlocking pieces, 0 spectators
+    const fourClueMystery = SEASON_1_MYSTERIES[4]
+    const fifteenMembers = Array.from({ length: 15 }, (_, idx) => ({
+      memberId: `big${String(idx + 1).padStart(2, '0')}`,
+      fullName: `Family Member ${idx + 1}`,
+    }))
+    const bigPlan = distributeCluesAndRoles({
+      clues: fourClueMystery.clues,
+      participants: fifteenMembers,
+      weekNumber: 5,
+      extraContext: {
+        fallbackClue: fourClueMystery.fallbackClue,
+        investigationLeads: fourClueMystery.investigationLeads,
+        stageNotes: fourClueMystery.stageNotes,
+        setting: fourClueMystery.setting,
+        centralQuestion: fourClueMystery.centralQuestion,
+      },
+    })
+    expect(bigPlan.assignments.length).toBe(15)
+    expect(bigPlan.supportingAssignments.length).toBe(0)
+    expect(new Set(bigPlan.assignments.map((a) => a.assignedMemberId)).size).toBe(15)
+    expect(new Set(bigPlan.assignments.map((a) => a.clue.content)).size).toBe(15)
   })
 
   it('handles late-arriving members and absent-member clue recovery without blocking completion', () => {

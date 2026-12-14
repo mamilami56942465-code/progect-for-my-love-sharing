@@ -1200,6 +1200,13 @@ export async function scheduleMysterySessionRecord(
     clues: payload.mystery.clues,
     participants: payload.participants.map((p) => ({ memberId: p.memberId, fullName: p.fullName })),
     weekNumber: payload.weekNumber,
+    extraContext: {
+      fallbackClue: payload.mystery.fallbackClue,
+      investigationLeads: payload.mystery.investigationLeads,
+      stageNotes: payload.mystery.stageNotes,
+      setting: payload.mystery.setting,
+      centralQuestion: payload.mystery.centralQuestion,
+    },
   })
 
   const codeByMemberId = new Map<string, string>()

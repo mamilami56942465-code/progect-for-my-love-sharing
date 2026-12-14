@@ -72,12 +72,17 @@ export function MysteryQuestEntryCard({
           {activeSession ? (
             <>
               <h3 className="mq-entry-title">{activeSession.briefingSnapshot.title}</h3>
+              <p className="mq-entry-piece-line">
+                <span>
+                  {activeSession.totalCluesCount} ልዩ ቁራጮች · ሁሉም አባል አስፈላጊ ነው · 5 ደረጃዎች
+                </span>
+              </p>
               <p className="mq-entry-desc">
                 {isDone
-                  ? 'እውነቱ ተገልጧል! የልብ ወግ ካርዶችን ክፈቱና በቃሉ ተጨዋወቱ።'
+                  ? 'እውነቱ ተገልጧል! የመጽሐፍ ቅዱስ መርሑንና የሕይወት ትምህርት ካርዶቹን ከቤተሰብህ ጋር ክፈቱ።'
                   : isTableOpen
-                    ? 'የቤተሰብ ጠረጴዛ ተከፍቷል — ፊት ለፊት ተቀምጣችሁ ሚስጥሩን ፍቱ!'
-                    : 'የታሸገ ፍንጭህ ደርሷል! እየውና ቡና ወይም ስብሰባ ላይ ከቤተሰብህ ጋር ፊት ለፊት ፍታው።'}
+                    ? 'የቤተሰብ የምርመራ ሰሌዳ ተከፍቷል — ሁሉም ቁራጩን እያጋራ ካርዶቹን ገልብጡ!'
+                    : 'የታሸገው ቁራጭህ ደርሷል! ማኅተሙን ስበርና ቡና ወይም ስብሰባ ላይ ፊት ለፊት ከቤተሰብህ ጋር አገናኙ።'}
               </p>
 
               <div className="mq-entry-footer">
@@ -96,10 +101,10 @@ export function MysteryQuestEntryCard({
                   )}
                   <span>
                     {isDone
-                      ? 'እውነቱንና የልብ ወጉን ክፈት'
+                      ? 'እውነቱንና ትምህርቱን ክፈት'
                       : isTableOpen
-                        ? 'ወደ ቤተሰብ ጠረጴዛ ግባ'
-                        : 'ሚስጥሩን ክፈት'}
+                        ? 'ወደ ምርመራ ሰሌዳ ግባ'
+                        : 'የታሸገውን ሚስጥር ክፈት'}
                   </span>
                   <ArrowRight size={16} aria-hidden="true" />
                 </button>

@@ -48,28 +48,136 @@ export type ClueDistributionPlan = {
   representativeName: string | null
 }
 
+export type ClueDistributionContext = {
+  fallbackClue?: MysteryClueTemplate
+  investigationLeads?: Array<{
+    id: string
+    kind: 'suspect' | 'location' | 'object' | 'event'
+    name: string
+    summary: string
+    stage: 1 | 2 | 3
+  }>
+  stageNotes?: string[]
+  setting?: string
+  centralQuestion?: string
+}
+
+const LEAD_KIND_AMHARIC: Record<'suspect' | 'location' | 'object' | 'event', string> = {
+  suspect: 'የሰው መረጃ',
+  location: 'የቦታ ምልከታ',
+  object: 'የዕቃ ምርመራ',
+  event: 'የክስተት ዝርዝር',
+}
+
 /**
- * Deterministic, fair clue & role distribution supporting any family size (1..50+).
- * - Rotates starting offsets by weekNumber so no member is stuck in the same role every week.
- * - Small families (< clues): every participant receives 1+ clues (round-robin) so nothing is dropped.
- * - Large families (> clues): every primary clue is assigned to a distinct member, and additional
- *   members receive meaningful supporting investigative roles paired with an investigation focus.
- * - Empty family (0 active members): creates unassigned pool slots ready for late entry / reassignment.
+ * Builds additional unique, non-duplicate, logically interlocking mystery pieces whenever a family
+ * has more members than the mystery's base clue list, so NO ONE is ever left as a spectator.
+ * Never leaks the final solution; instead distributes exclusive field dossiers & cross-check keys
+ * that must be combined face-to-face with the primary clues.
+ */
+function buildExtraEssentialPieces(params: {
+  baseClues: MysteryClueTemplate[]
+  neededCount: number
+  extraContext?: ClueDistributionContext
+}): MysteryClueTemplate[] {
+  if (params.neededCount <= 0) return []
+  const extras: MysteryClueTemplate[] = []
+  const seenContent = new Set(params.baseClues.map((c) => c.content.trim().toLowerCase()))
+
+  const pushUnique = (item: MysteryClueTemplate) => {
+    const key = item.content.trim().toLowerCase()
+    if (!key || seenContent.has(key)) return false
+    seenContent.add(key)
+    extras.push(item)
+    return true
+  }
+
+  // 1. Include the mystery's verification witness/fallback clue as an essential piece
+  if (params.extraContext?.fallbackClue && extras.length < params.neededCount) {
+    pushUnique({
+      ...params.extraContext.fallbackClue,
+      id: `${params.extraContext.fallbackClue.id}_piece`,
+      whyItMatters:
+        params.extraContext.fallbackClue.whyItMatters ||
+        'ይህ የማረጋገጫ ፍንጭ የቤተሰቡን መላምት ከተሳሳተ ግምት ያድናል።',
+    })
+  }
+
+  // 2. Transform each investigation lead into an exclusive Field Dossier held by one member
+  const leads = params.extraContext?.investigationLeads ?? []
+  for (let i = 0; i < leads.length && extras.length < params.neededCount; i += 1) {
+    const lead = leads[i]
+    const pairedBase = params.baseClues[i % Math.max(1, params.baseClues.length)]
+    const kindLabel = LEAD_KIND_AMHARIC[lead.kind]
+    pushUnique({
+      id: `${lead.id}_dossier`,
+      title: `${kindLabel}፡ ${lead.name}`,
+      evidenceType: lead.kind === 'suspect' ? 'testimony' : lead.kind === 'object' ? 'artifact' : 'observation',
+      stage: lead.stage,
+      whyItMatters: `ስለ «${lead.name}» ይህን ልዩ መረጃ የምታውቀው አንተ ብቻ ነህ — ከ«${pairedBase?.title ?? 'ዋናው ፍንጭ'}» ጋር ካልተገናኘ ታሪኩ ይጎድላል።`,
+      content: `የመስክ ማስታወሻ ስለ «${lead.name}»፦ ${lead.summary} ቤተሰቡ በጠረጴዛ ዙሪያ ሲወያይ ይህን ነጥብ ከ«${pairedBase?.title ?? 'ሌሎች ፍንጮች'}» ጋር በማነጻጸር የሚጋጭ ወይም የሚገጥም ነገር እንዳለ ጠይቅ!`,
+      connectionHint: `«${lead.name}» በታሪኩ ውስጥ ያለውን ሚና ከ«${pairedBase?.title ?? 'ዋናው ፍንጭ'}» ጋር ያገናኛል።`,
+    })
+  }
+
+  // 3. Build interlocking Cross-Check Keys from primary clues' connectionHints & stageNotes
+  const stageNotes = params.extraContext?.stageNotes ?? []
+  let round = 0
+  while (extras.length < params.neededCount && params.baseClues.length > 0 && round < 4) {
+    for (let i = 0; i < params.baseClues.length && extras.length < params.neededCount; i += 1) {
+      const clueA = params.baseClues[i]
+      const clueB = params.baseClues[(i + 1 + round) % params.baseClues.length]
+      const note = stageNotes[(i + round) % Math.max(1, stageNotes.length)]
+      const pieceNum = extras.length + 1
+      const text =
+        round === 0 && clueA.connectionHint.trim().length >= 16
+          ? `የመገጣጠሚያ ቁልፍ #${pieceNum}፦ «${clueA.title}» የያዘውን ጓደኛህን ፈልገህ ቃሉን ስማ! ${clueA.connectionHint}${
+              note ? ` በተጨማሪም ቤተሰቡን ይህን ጠይቅ፦ “${note}”` : ''
+            }`
+          : `የምርመራ ቁልፍ #${pieceNum}፦ «${clueA.title}» እና «${clueB.title}» የሚሉትን ሁለት ፍንጮች በአንድ ላይ አገናዝብ! ${
+              note ? `መሪ ጥያቄህ፦ “${note}”` : 'በሁለቱ መካከል ያለውን የሰዓት ወይም የምክንያት ግንኙነት አጣራ።'
+            } (ቁልፍ ጥያቄ፦ ${params.extraContext?.centralQuestion ?? 'ሁለቱ ፍንጮች አንድ ላይ ምን ያሳያሉ?'})`
+
+      pushUnique({
+        id: `${clueA.id}_link_${round}_${i}`,
+        title: `የመገጣጠሚያ ቁልፍ #${pieceNum} (${clueA.title})`,
+        evidenceType: 'document',
+        stage: clueA.stage,
+        whyItMatters: `«${clueA.title}» እና «${clueB.title}» የሚገጣጠሙበትን ቁልፍ የያዝከው አንተ ነህ — ካልተናገርክ ቤተሰቡ የተሳሳተ መደምደሚያ ላይ ሊደርስ ይችላል።`,
+        content: text,
+        connectionHint: `«${clueA.title}» እና «${clueB.title}» አንድ ላይ እንዲገጣጠሙ ያግዛል።`,
+      })
+    }
+    round += 1
+  }
+
+  return extras
+}
+
+/**
+ * Deterministic, fair, zero-spectator clue & role distribution supporting any family size (1..50+).
+ * - Rotates starting offsets by weekNumber so no member is stuck in the same slot every week.
+ * - Small families (< clues): every participant receives 1+ distinct primary clues (round-robin).
+ * - Large families (> clues): EVERY SINGLE family member receives a unique, non-duplicate,
+ *   essential piece of the mystery (primary clues + verification witness + field dossiers +
+ *   interlocking cross-check keys). Zero spectators!
+ * - Empty family (0 active members): creates unassigned pool slots ready for late entry.
  */
 export function distributeCluesAndRoles(params: {
   clues: MysteryClueTemplate[]
   participants: ParticipantInput[]
   weekNumber: number
+  extraContext?: ClueDistributionContext
 }): ClueDistributionPlan {
   const sortedParticipants = [...params.participants].sort((a, b) =>
     a.memberId.localeCompare(b.memberId),
   )
-  const clues = params.clues
+  const baseClues = params.clues
   const weekOffset = Math.max(0, params.weekNumber - 1)
 
   if (sortedParticipants.length === 0) {
     return {
-      assignments: clues.map((clue) => ({
+      assignments: baseClues.map((clue) => ({
         clue,
         assignedMemberId: null,
         assignedMemberName: 'Unassigned (Ready for member)',
@@ -89,14 +197,25 @@ export function distributeCluesAndRoles(params: {
     ...sortedParticipants.slice(0, offset),
   ]
 
-  const assignments: ClueDistributionItem[] = clues.map((clue, index) => {
+  // Guarantee EVERY family member receives a unique piece of the mystery
+  const extraNeeded = Math.max(0, rotated.length - baseClues.length)
+  const extraPieces = buildExtraEssentialPieces({
+    baseClues,
+    neededCount: extraNeeded,
+    extraContext: params.extraContext,
+  })
+  const fullClueDeck = [...baseClues, ...extraPieces]
+
+  const assignments: ClueDistributionItem[] = fullClueDeck.map((clue, index) => {
     const holder = rotated[index % rotated.length]
-    const role: SupportRoleId =
-      index < rotated.length
-        ? index === rotated.length - 1
-          ? 'final-reasoning-presenter'
-          : 'lead-clue-holder'
-        : SUPPORT_ROLE_ROTATION[(index + weekOffset) % SUPPORT_ROLE_ROTATION.length]
+    const isPrimary = index < baseClues.length
+    const role: SupportRoleId = isPrimary
+      ? index === rotated.length - 1
+        ? 'final-reasoning-presenter'
+        : 'lead-clue-holder'
+      : index === rotated.length - 1
+        ? 'final-reasoning-presenter'
+        : SUPPORT_ROLE_ROTATION[(index - baseClues.length + weekOffset) % (SUPPORT_ROLE_ROTATION.length - 1)]
 
     return {
       clue,
@@ -107,32 +226,12 @@ export function distributeCluesAndRoles(params: {
     }
   })
 
-  // Supporting roles when participants exceed primary clue count
-  const supportingAssignments: ClueDistributionPlan['supportingAssignments'] = []
-  if (rotated.length > clues.length && clues.length > 0) {
-    for (let i = clues.length; i < rotated.length; i += 1) {
-      const member = rotated[i]
-      const isLastMember = i === rotated.length - 1
-      const role: SupportRoleId = isLastMember
-        ? 'final-reasoning-presenter'
-        : SUPPORT_ROLE_ROTATION[(i - clues.length + weekOffset) % (SUPPORT_ROLE_ROTATION.length - 1)]
-      const pairedClue = clues[(i + weekOffset) % clues.length]
-      supportingAssignments.push({
-        memberId: member.memberId,
-        fullName: member.fullName,
-        assignedRole: role,
-        pairedClueId: pairedClue.id,
-        pairedClueTitle: pairedClue.title,
-      })
-    }
-  }
-
   // Representative defaults to the rotated presenter for fair weekly rotation
   const rep = rotated[rotated.length - 1]
 
   return {
     assignments,
-    supportingAssignments,
+    supportingAssignments: [],
     representativeMemberId: rep.memberId,
     representativeName: rep.fullName,
   }
