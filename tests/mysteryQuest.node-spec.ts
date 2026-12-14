@@ -14,6 +14,13 @@ import {
   validateMysteryDefinition,
   verifyTableHandshakeCodes,
 } from '../src/mysteryQuest/engine'
+import {
+  BONUS_FELLOWSHIP_QUESTIONS,
+  buildHeartConversationDeck,
+  computeHotspotPositions,
+  pickSceneTheme,
+  resolveInitialGameView,
+} from '../src/mysteryQuest/gameFlow'
 
 test('Season 1 ships 52 unique, validated weekly mysteries across all 12 categories', () => {
   assert.equal(SEASON_1_MYSTERIES.length, 52)
@@ -176,4 +183,76 @@ test('In-person table handshake codes are deterministic 2-digit numbers and bloc
   assert.equal(isRescuedClue({ isFallbackClue: true, sharedNote: '' }), true)
   assert.equal(isRescuedClue({ isFallbackClue: false, sharedNote: 'Read aloud at coffee' }), false)
 })
+
+test('Redesigned tabletop game flow helpers pick valid scenes, hotspots, initial view, and heart deck', () => {
+  assert.equal(pickSceneTheme('biblical-historical'), 'biblical')
+  assert.equal(pickSceneTheme('everyday-christian-values'), 'buna')
+  assert.equal(pickSceneTheme('logic-deduction'), 'campus')
+  assert.equal(pickSceneTheme(null), 'campus')
+
+  assert.deepEqual(computeHotspotPositions(0), [])
+  const spots = computeHotspotPositions(4)
+  assert.equal(spots.length, 4)
+  for (const s of spots) {
+    assert.ok(s.xPct >= 20 && s.xPct <= 80, `xPct out of safe bounds: ${s.xPct}`)
+    assert.ok(s.yPct >= 30 && s.yPct <= 75, `yPct out of safe bounds: ${s.yPct}`)
+  }
+
+  assert.equal(
+    resolveInitialGameView({
+      hasSession: false,
+      hasSeenIntro: true,
+      isRevealed: false,
+      isTableUnlocked: false,
+    }),
+    'intro',
+  )
+  assert.equal(
+    resolveInitialGameView({
+      hasSession: true,
+      hasSeenIntro: false,
+      isRevealed: false,
+      isTableUnlocked: false,
+    }),
+    'intro',
+  )
+  assert.equal(
+    resolveInitialGameView({
+      hasSession: true,
+      hasSeenIntro: true,
+      isRevealed: false,
+      isTableUnlocked: false,
+    }),
+    'solo-prep',
+  )
+  assert.equal(
+    resolveInitialGameView({
+      hasSession: true,
+      hasSeenIntro: true,
+      isRevealed: false,
+      isTableUnlocked: true,
+    }),
+    'table-ceremony',
+  )
+  assert.equal(
+    resolveInitialGameView({
+      hasSession: true,
+      hasSeenIntro: false,
+      isRevealed: true,
+      isTableUnlocked: true,
+    }),
+    'truth-reveal',
+  )
+
+  const deck0 = buildHeartConversationDeck({ solution: null, weekNumber: 1, bonusQuestionIndex: 0 })
+  assert.equal(deck0.length, 3)
+  assert.equal(deck0[0].kind, 'scripture')
+  assert.equal(deck0[1].kind, 'conversation')
+  assert.equal(deck0[2].kind, 'prayer')
+  assert.ok(BONUS_FELLOWSHIP_QUESTIONS.includes(deck0[1].body))
+
+  const deck1 = buildHeartConversationDeck({ solution: null, weekNumber: 1, bonusQuestionIndex: 1 })
+  assert.notEqual(deck0[1].body, deck1[1].body)
+})
+
 

@@ -238,6 +238,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               updatedAt: toIso(data.updatedAt),
             })
           }
+          setAuthError('')
           setLoading(false)
         },
         (err) => {

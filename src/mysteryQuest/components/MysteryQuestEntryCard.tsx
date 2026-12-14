@@ -1,11 +1,12 @@
-import { ArrowRight, Compass, Globe2, History, Sparkles } from 'lucide-react'
-import {
-  MYSTERY_CATEGORY_LABELS,
-  MYSTERY_DIFFICULTY_LABELS,
-  type MysteryCampusCheerDoc,
-  type MysteryCampusFamilyCardDoc,
-  type MysterySessionDoc,
+import { useState } from 'react'
+import { ArrowRight, Coffee, Compass, History, Sparkles } from 'lucide-react'
+import { NATURAL_CATEGORY_LABELS, NATURAL_DIFFICULTY_LABELS } from '../gameFlow'
+import type {
+  MysteryCampusCheerDoc,
+  MysteryCampusFamilyCardDoc,
+  MysterySessionDoc,
 } from '../types'
+import { getSceneImageForCategory } from './MysteryVisualStage'
 
 export type MysteryQuestEntryCardProps = {
   familyName: string
@@ -21,28 +22,19 @@ export function MysteryQuestEntryCard({
   familyName,
   activeSession,
   completedCount,
-  campusBoard = [],
-  campusCheers = [],
   onOpenQuest,
-  onOpenCampusHall,
 }: MysteryQuestEntryCardProps) {
-  const investigatingCount = campusBoard.filter((c) => c.status === 'active').length
-  const solvedFamiliesCount = campusBoard.filter(
-    (c) => c.status === 'revealed' || c.status === 'completed' || c.solvedCount > 0,
-  ).length
-
-  const cluePct =
-    activeSession && activeSession.totalCluesCount > 0
-      ? Math.min(
-          100,
-          Math.round((activeSession.sharedCluesCount / activeSession.totalCluesCount) * 100),
-        )
-      : 0
+  const [imgFailed, setImgFailed] = useState(false)
+  const backdropSrc = getSceneImageForCategory(
+    activeSession?.briefingSnapshot.category ?? 'everyday-christian-values',
+  )
 
   const isDone =
     activeSession?.status === 'revealed' ||
     activeSession?.status === 'completed' ||
     activeSession?.status === 'submitted'
+
+  const isTableOpen = Boolean(activeSession && (activeSession.currentStage >= 2 || isDone))
 
   return (
     <section
@@ -50,104 +42,91 @@ export function MysteryQuestEntryCard({
       aria-label="የቤተሰብ ሚስጥር ጨዋታ"
       data-testid="mystery-quest-entry-card"
     >
-      <div className="mq-entry-card">
-        <div className="mq-entry-eyebrow">
-          <Compass size={16} aria-hidden="true" />
-          <span>የቤተሰብ ሚስጥር ጨዋታ · ሳምንታዊ የጋራ ጨዋታ</span>
-        </div>
+      <div className="mq-entry-visual">
+        {!imgFailed ? (
+          <img
+            src={backdropSrc}
+            alt="የሳምንቱ የቤተሰብ ሚስጥር ጨዋታ ምስል"
+            referrerPolicy="no-referrer"
+            className="mq-entry-bg-img"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <div className="mq-stage-fallback" aria-hidden="true" />
+        )}
+        <div className="mq-entry-scrim" aria-hidden="true" />
 
-        {activeSession ? (
-          <>
-            <h3 className="mq-entry-title">{activeSession.briefingSnapshot.title}</h3>
-            <p className="mq-entry-meta">
-              ሳምንት {activeSession.weekNumber} ·{' '}
-              {MYSTERY_CATEGORY_LABELS[activeSession.briefingSnapshot.category]} ·{' '}
-              {MYSTERY_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]} ·{' '}
-              {activeSession.briefingSnapshot.estimatedMinutes} ደቂቃ
-            </p>
-            <p className="mq-entry-desc">{activeSession.briefingSnapshot.subtitle}</p>
+        <div className="mq-entry-content">
+          <div className="mq-entry-eyebrow">
+            <Compass size={15} aria-hidden="true" />
+            <span>
+              የሳምንቱ ሚስጥር
+              {activeSession
+                ? ` · ሳምንት ${activeSession.weekNumber} · ${NATURAL_CATEGORY_LABELS[activeSession.briefingSnapshot.category]} · ${NATURAL_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]}`
+                : completedCount > 0
+                  ? ` · ${completedCount} ሚስጥሮች ተፈተዋል`
+                  : ''}
+            </span>
+          </div>
 
-            <div>
-              <div
-                className="mq-entry-progress-row"
-                style={{ borderTop: 'none', paddingTop: 0, marginBottom: 6 }}
-              >
-                <span>{isDone ? 'መልሱ ተገልጧል!' : 'ፍንጭህን ክፈትና አብረን እንፍታው'}</span>
-                <span>
-                  {activeSession.sharedCluesCount}/{activeSession.totalCluesCount} ፍንጮች ተጋርተዋል
-                  {completedCount > 0 ? ` · ${completedCount} የተፈቱ` : ''}
-                </span>
-              </div>
-              <div className="mq-progress-track" aria-hidden="true">
-                <div className="mq-progress-fill" style={{ width: `${Math.max(12, cluePct)}%` }} />
-              </div>
-            </div>
+          {activeSession ? (
+            <>
+              <h3 className="mq-entry-title">{activeSession.briefingSnapshot.title}</h3>
+              <p className="mq-entry-desc">
+                {isDone
+                  ? 'እውነቱ ተገልጧል! የልብ ወግ ካርዶችን ክፈቱና በቃሉ ተጨዋወቱ።'
+                  : isTableOpen
+                    ? 'የቤተሰብ ጠረጴዛ ተከፍቷል — ፊት ለፊት ተቀምጣችሁ ሚስጥሩን ፍቱ!'
+                    : 'የታሸገ ፍንጭህ ደርሷል! እየውና ቡና ወይም ስብሰባ ላይ ከቤተሰብህ ጋር ፊት ለፊት ፍታው።'}
+              </p>
 
-            {campusBoard.length > 0 && (
-              <div className="mq-pulse-strip">
-                <span>
-                  <Globe2
-                    size={14}
-                    aria-hidden="true"
-                    style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }}
-                  />
-                  ካምፓስ አዳራሽ፡ <strong>{investigatingCount}</strong> በጨዋታ ላይ ·{' '}
-                  <strong>{solvedFamiliesCount}</strong> ጨርሰዋል ·{' '}
-                  <strong>{campusCheers.length}</strong> የማበረታቻ መልእክቶች
-                </span>
-              </div>
-            )}
-
-            <div className="mq-entry-actions">
-              <button
-                type="button"
-                className="mq-btn mq-btn-gold"
-                onClick={onOpenQuest}
-                data-testid="open-mystery-quest-btn"
-              >
-                <Sparkles size={16} aria-hidden="true" />
-                <span>{isDone ? 'መልሱንና ውይይቱን እይ' : 'ጨዋታውን ጀምር'}</span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
-              {onOpenCampusHall && (
+              <div className="mq-entry-footer">
                 <button
                   type="button"
-                  className="mq-btn mq-btn-ghost-dark"
-                  onClick={onOpenCampusHall}
-                  data-testid="open-campus-hall-btn"
+                  className="mq-game-btn mq-game-btn-gold"
+                  onClick={onOpenQuest}
+                  data-testid="open-mystery-quest-btn"
                 >
-                  <Globe2 size={16} aria-hidden="true" />
-                  <span>ካምፓስ አዳራሽ</span>
+                  {isDone ? (
+                    <Sparkles size={16} aria-hidden="true" />
+                  ) : isTableOpen ? (
+                    <Coffee size={16} aria-hidden="true" />
+                  ) : (
+                    <Sparkles size={16} aria-hidden="true" />
+                  )}
+                  <span>
+                    {isDone
+                      ? 'እውነቱንና የልብ ወጉን ክፈት'
+                      : isTableOpen
+                        ? 'ወደ ቤተሰብ ጠረጴዛ ግባ'
+                        : 'ሚስጥሩን ክፈት'}
+                  </span>
+                  <ArrowRight size={16} aria-hidden="true" />
                 </button>
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            <h3 className="mq-entry-title">
-              የ{familyName || 'ቤተሰባችሁ'} ሳምንታዊ ሚስጥር ጨዋታ
-            </h3>
-            <p className="mq-entry-desc">
-              እያንዳንዱ አባል የተለየ ሚስጥራዊ ፍንጭ ያገኛል። ፍንጫችሁን አጋርታችሁ አብራችሁ መልሱን ድረሱበት!
-            </p>
-            <div className="mq-entry-progress-row">
-              <span>{completedCount} ጨዋታዎች ተፈተዋል</span>
-              {campusBoard.length > 0 && <span>{campusBoard.length} ቤተሰቦች በካምፓስ አዳራሽ</span>}
-            </div>
-            <div className="mq-entry-actions">
-              <button
-                type="button"
-                className="mq-btn mq-btn-gold"
-                onClick={onOpenQuest}
-                data-testid="open-mystery-quest-btn"
-              >
-                <History size={16} aria-hidden="true" />
-                <span>ጨዋታውንና ካምፓስ አዳራሹን ክፈት</span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
-            </div>
-          </>
-        )}
+              </div>
+            </>
+          ) : (
+            <>
+              <h3 className="mq-entry-title">የ{familyName || 'ቤተሰባችሁ'} ሳምንታዊ ሚስጥር</h3>
+              <p className="mq-entry-desc">
+                አንድ ሚስጥር፣ የተለያዩ ፍንጮች — ቡና ወይም ስብሰባ ላይ ፊት ለፊት ተገናኝተን የምንፈታው የሕብረት ጨዋታ።
+              </p>
+
+              <div className="mq-entry-footer">
+                <button
+                  type="button"
+                  className="mq-game-btn mq-game-btn-gold"
+                  onClick={onOpenQuest}
+                  data-testid="open-mystery-quest-btn"
+                >
+                  <History size={16} aria-hidden="true" />
+                  <span>አጨዋወቱን እይ</span>
+                  <ArrowRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </section>
   )

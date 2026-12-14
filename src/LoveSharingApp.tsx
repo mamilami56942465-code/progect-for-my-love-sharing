@@ -212,6 +212,7 @@ function AuthenticatedWorkspace() {
       activeMemberCode,
       (docData) => {
         setCodeBusy(false)
+        setCodeError('')
         if (docData) {
           setCodePortal(docData)
         } else {
@@ -220,8 +221,9 @@ function AuthenticatedWorkspace() {
           setCodePortal(null)
         }
       },
-      () => {
+      (err) => {
         setCodeBusy(false)
+        setCodeError((prev) => prev || extractUserFacingError(err))
       },
     )
     return unsub
@@ -235,7 +237,10 @@ function AuthenticatedWorkspace() {
     }
     setDataError('')
     const unsub = subscribeLeaderWorkspace(
-      (data) => setWorkspace(data),
+      (data) => {
+        setWorkspace(data)
+        setDataError((prev) => (prev ? '' : prev))
+      },
       (err) => setDataError(extractUserFacingError(err)),
     )
     return unsub
