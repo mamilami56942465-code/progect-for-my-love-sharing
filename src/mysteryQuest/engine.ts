@@ -292,12 +292,13 @@ export function buildFrozenBriefingSnapshot(mystery: MysteryDefinition): FrozenM
       : [],
     explanationPlaceholder:
       mystery.answer.explanationPlaceholder ??
-      'Summarize how your family connected the clues to reach this conclusion.',
+      'ቤተሰባችሁ ፍንጮቹን እንዴት እንዳገናኛቸው በአጭሩ ጻፉ (አማራጭ)።',
     fallbackClue: { ...mystery.fallbackClue },
   }
 }
 
-const SCRIPTURE_REF_REGEX = /^(?:[1-3]\s+)?[A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)*\s+\d+(?::\d+(?:-\d+)?)?(?:,\s*\d+(?:-\d+)?)*$/
+const SCRIPTURE_REF_REGEX =
+  /^(?:[1-3]\s+)?(?:[A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)*|[\u1200-\u137F]+(?:\s+[\u1200-\u137F]+)*)\s+\d+(?::\d+(?:-\d+)?)?(?:,\s*\d+(?:-\d+)?)*$/
 
 /**
  * Validates a mystery before approval/publication:
@@ -698,3 +699,110 @@ export function evaluateMysteryPermission(
       return false
   }
 }
+
+/**
+ * Deterministic 2-digit Secret Table Code (11..98) unique per member & weekly session.
+ * Each member sees ONLY their own 2-digit code on their phone so unlocking the answer
+ * box without a parent requires sitting face-to-face with teammates and exchanging codes.
+ */
+export function computeMemberHandshakeCode(sessionId: string, memberId: string): string {
+  const input = `${sessionId.trim()}::${memberId.trim()}::table-meetup-v1`
+  let hash = 2166136261
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  const normalized = (hash >>> 0) % 88 // 0..87
+  return String(11 + normalized)
+}
+
+/**
+ * Verifies that members sitting together in person entered valid 2-digit Table Codes
+ * belonging to distinct family members, including at least one teammate other than the viewer.
+ */
+export function verifyTableHandshakeCodes(params: {
+  sessionId: string
+  participantMemberIds: string[]
+  enteredCodes: string[]
+  viewerMemberId?: string | null
+}): { valid: boolean; matchedMemberIds: string[]; reason?: string } {
+  const uniqueParticipants = Array.from(
+    new Set(params.participantMemberIds.map((id) => id.trim()).filter(Boolean)),
+  )
+  const cleanedInputs = params.enteredCodes
+    .map((c) => c.replace(/\D/g, '').slice(0, 2))
+    .filter((c) => c.length === 2)
+
+  if (cleanedInputs.length < 2 && uniqueParticipants.length >= 2) {
+    return {
+      valid: false,
+      matchedMemberIds: [],
+      reason: 'እባክህ የ2 የቤተሰብ አባላትን ባለ 2-አኃዝ «የጠረጴዛ ኮድ» አስገባ።',
+    }
+  }
+
+  // Map each valid 2-digit code to all participants with that code (handle rare hash collisions gracefully)
+  const participantsByCode = new Map<string, string[]>()
+  for (const memberId of uniqueParticipants) {
+    const code = computeMemberHandshakeCode(params.sessionId, memberId)
+    const list = participantsByCode.get(code) ?? []
+    list.push(memberId)
+    participantsByCode.set(code, list)
+  }
+
+  const matched = new Set<string>()
+  let matchedTeammate = false
+  const viewerId = params.viewerMemberId?.trim() || null
+
+  for (const code of cleanedInputs) {
+    const owners = participantsByCode.get(code)
+    if (!owners || owners.length === 0) continue
+    // Prefer matching a teammate first if two members ever collide on the same 2-digit code
+    const teammateOwner = owners.find((id) => id !== viewerId && !matched.has(id))
+    const anyOwner = owners.find((id) => !matched.has(id))
+    const chosen = teammateOwner ?? anyOwner
+    if (chosen) {
+      matched.add(chosen)
+      if (!viewerId || chosen !== viewerId) {
+        matchedTeammate = true
+      }
+    }
+  }
+
+  const requiredDistinct = uniqueParticipants.length >= 2 ? 2 : 1
+  if (matched.size < requiredDistinct) {
+    return {
+      valid: false,
+      matchedMemberIds: Array.from(matched),
+      reason:
+        'ኮዶቹ አልተዛመዱም ወይም ተመሳሳይ ኮድ ደግመሃል — ከቤተሰብ ጓደኛህ ስልክ ላይ ያለውን ባለ 2-አኃዝ ኮድ ጠይቀህ አስገባ።',
+    }
+  }
+
+  const hasTeammates = viewerId
+    ? uniqueParticipants.some((id) => id !== viewerId)
+    : uniqueParticipants.length >= 2
+  if (hasTeammates && !matchedTeammate) {
+    return {
+      valid: false,
+      matchedMemberIds: Array.from(matched),
+      reason: 'የአንተን ኮድ ብቻ አይበቃም — ቢያንስ የ1 የቤተሰብ ጓደኛህን ኮድ በአካል ተቀብለህ አስገባ።',
+    }
+  }
+
+  return { valid: true, matchedMemberIds: Array.from(matched) }
+}
+
+/**
+ * Returns true when a clue was rescued by a leader/parent for an absent member so
+ * the family table can still read its evidence without being blocked.
+ */
+export function isRescuedClue(clue: {
+  isFallbackClue?: boolean
+  sharedNote?: string
+}): boolean {
+  if (clue.isFallbackClue) return true
+  const note = (clue.sharedNote ?? '').trim()
+  return note.startsWith('[RESCUED]') || note.toLowerCase().includes('released by leader')
+}
+

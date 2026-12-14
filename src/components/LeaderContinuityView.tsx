@@ -26,7 +26,7 @@ type LeaderContinuityViewProps = {
     isLeader: boolean
     memberId: string | null
   }) => Promise<void>
-  onBuildBackupPayload: () => DepartmentBackupPayload
+  onBuildBackupPayload: () => DepartmentBackupPayload | Promise<DepartmentBackupPayload>
 }
 
 export function LeaderContinuityView({
@@ -121,8 +121,9 @@ export function LeaderContinuityView({
     e.preventDefault()
     setBackupMessage('')
     setError('')
+    setBusy(true)
     try {
-      const payload = onBuildBackupPayload()
+      const payload = await onBuildBackupPayload()
       const envelope = await encryptBackupPayload(payload, backupPassphrase)
       const blob = new Blob([JSON.stringify(envelope, null, 2)], {
         type: 'application/json',
@@ -137,6 +138,8 @@ export function LeaderContinuityView({
       setBackupMessage('Backup exported.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Export failed.')
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -256,9 +259,9 @@ export function LeaderContinuityView({
             </div>
             {error ? <p className="ls-error-line">{error}</p> : null}
             {backupMessage ? <p className="ls-muted-sm">{backupMessage}</p> : null}
-            <button type="submit" className="ls-btn ls-btn-primary ls-btn-sm">
+            <button type="submit" className="ls-btn ls-btn-primary ls-btn-sm" disabled={busy}>
               <Download size={15} aria-hidden="true" />
-              <span>Export</span>
+              <span>{busy ? 'Exporting…' : 'Export'}</span>
             </button>
           </form>
         </section>

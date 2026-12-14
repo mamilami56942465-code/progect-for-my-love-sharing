@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { CalendarPlus, CheckCheck, PlusCircle, RotateCcw, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { CalendarPlus, CheckCheck, Globe, PlusCircle, RotateCcw, Search, SlidersHorizontal, Trash2, Users } from 'lucide-react'
 import type { LeaderWorkspaceData, MemberDoc, SemesterDoc } from '../firebase/types'
 import {
   ACTIVITY_CATEGORY_LABELS,
@@ -50,6 +50,11 @@ type LeaderActivitiesViewProps = {
     member: MemberDoc
     status: ExtendedParticipationStatus
   }) => Promise<void>
+  onBulkRecordParticipation?: (input: {
+    activity: ActivityRecord
+    members: MemberDoc[]
+    status: ExtendedParticipationStatus
+  }) => Promise<void>
   onRecordPointTx: (input: {
     semesterId: string
     memberId: string | null
@@ -71,6 +76,7 @@ export function LeaderActivitiesView({
   onCreateActivity,
   onDeleteActivity,
   onRecordParticipation,
+  onBulkRecordParticipation,
   onRecordPointTx,
   onReverseTx,
   onResetAllPointsTo50,
@@ -87,14 +93,21 @@ export function LeaderActivitiesView({
     [workspace.activities, displaySemester],
   )
 
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'everyone' | 'family'>('all')
+  const filteredSemesterActivities = useMemo(() => {
+    if (scopeFilter === 'everyone') return semesterActivities.filter((a) => !a.familyId)
+    if (scopeFilter === 'family') return semesterActivities.filter((a) => Boolean(a.familyId))
+    return semesterActivities
+  }, [semesterActivities, scopeFilter])
+
   const [selectedActivityId, setSelectedActivityId] = useState<string>(
     () => semesterActivities[0]?.id ?? '',
   )
-  const effectiveActivityId = semesterActivities.some((a) => a.id === selectedActivityId)
+  const effectiveActivityId = filteredSemesterActivities.some((a) => a.id === selectedActivityId)
     ? selectedActivityId
-    : semesterActivities[0]?.id ?? ''
+    : filteredSemesterActivities[0]?.id ?? ''
   const selectedActivity =
-    semesterActivities.find((a) => a.id === effectiveActivityId) ?? null
+    filteredSemesterActivities.find((a) => a.id === effectiveActivityId) ?? null
 
   const [semesterModalOpen, setSemesterModalOpen] = useState(false)
   const [closeSemesterOpen, setCloseSemesterOpen] = useState(false)
@@ -105,9 +118,14 @@ export function LeaderActivitiesView({
   const [reverseTarget, setReverseTarget] = useState<LedgerPointTransaction | null>(null)
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
   const [reset50Open, setReset50Open] = useState(false)
+  const [rosterSearch, setRosterSearch] = useState('')
+  const [rosterFamilyFilter, setRosterFamilyFilter] = useState('all')
+  const [savingMemberIds, setSavingMemberIds] = useState<Record<string, boolean>>({})
+  const [rosterError, setRosterError] = useState('')
 
   const [semName, setSemName] = useState('')
   const [semDate, setSemDate] = useState(todayAddisIsoDate())
+  const [actScope, setActScope] = useState<'all' | 'family'>('all')
   const [actName, setActName] = useState('')
   const [actDescription, setActDescription] = useState('')
   const [actCategory, setActCategory] = useState<ActivityCategory>('department-program')
@@ -172,7 +190,50 @@ export function LeaderActivitiesView({
     return activeMembers
   }, [selectedActivity, activeMembers])
 
+  const participationByMemberId = useMemo(() => {
+    const map = new Map<string, ExtendedParticipationStatus>()
+    if (!selectedActivity) return map
+    for (const rec of workspace.participationRecords) {
+      if (rec.activityId === selectedActivity.id) {
+        map.set(rec.memberId, rec.status)
+      }
+    }
+    return map
+  }, [selectedActivity, workspace.participationRecords])
+
+  const recordedRosterCount = useMemo(
+    () =>
+      rosterMembers.filter((m) => {
+        const status = participationByMemberId.get(m.id)
+        return Boolean(status && status !== 'not-recorded')
+      }).length,
+    [rosterMembers, participationByMemberId],
+  )
+
+  const filteredRosterMembers = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase()
+    const applyFamilyFilter = !selectedActivity?.familyId && rosterFamilyFilter !== 'all'
+    return rosterMembers.filter((member) => {
+      if (applyFamilyFilter) {
+        if (rosterFamilyFilter === 'unassigned') {
+          if (member.familyId !== null) return false
+        } else if (member.familyId !== rosterFamilyFilter) {
+          return false
+        }
+      }
+      if (!q) return true
+      const code = resolveMemberCode(member.id, member.memberCode) ?? ''
+      const famName = member.familyId ? (familyNameById.get(member.familyId) ?? '') : ''
+      return (
+        member.fullName.toLowerCase().includes(q) ||
+        code.includes(q.replace(/^#/, '')) ||
+        famName.toLowerCase().includes(q)
+      )
+    })
+  }, [rosterMembers, rosterSearch, rosterFamilyFilter, selectedActivity, familyNameById])
+
   const openAssignTaskDialog = () => {
+    setActScope('all')
     setActName('')
     setActDescription('')
     setActCategory('department-program')
@@ -213,24 +274,60 @@ export function LeaderActivitiesView({
 
   const handleBulkMarkParticipated = async () => {
     if (!selectedActivity) return
+    setError('')
+    setRosterError('')
     setBusy(true)
     try {
       const unrecorded = rosterMembers.filter((member) => {
-        const rec = workspace.participationRecords.find(
-          (r) => r.activityId === selectedActivity.id && r.memberId === member.id,
-        )
-        return !rec || rec.status === 'not-recorded'
+        const status = participationByMemberId.get(member.id)
+        return !status || status === 'not-recorded'
       })
-      for (const member of unrecorded) {
-        await onRecordParticipation({
-          activity: selectedActivity,
-          member,
-          status: 'participated',
-        })
+      if (unrecorded.length > 0) {
+        if (onBulkRecordParticipation) {
+          await onBulkRecordParticipation({
+            activity: selectedActivity,
+            members: unrecorded,
+            status: 'participated',
+          })
+        } else {
+          for (const member of unrecorded) {
+            await onRecordParticipation({
+              activity: selectedActivity,
+              member,
+              status: 'participated',
+            })
+          }
+        }
       }
       setBulkConfirmOpen(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to mark attendance.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  const handleSingleParticipationChange = async (
+    member: MemberDoc,
+    status: ExtendedParticipationStatus,
+  ) => {
+    if (!selectedActivity) return
+    setRosterError('')
+    setSavingMemberIds((prev) => ({ ...prev, [member.id]: true }))
+    try {
+      await onRecordParticipation({
+        activity: selectedActivity,
+        member,
+        status,
+      })
+    } catch (err) {
+      setRosterError(err instanceof Error ? err.message : 'Failed to save attendance.')
+    } finally {
+      setSavingMemberIds((prev) => {
+        const next = { ...prev }
+        delete next[member.id]
+        return next
+      })
     }
   }
 
@@ -251,6 +348,10 @@ export function LeaderActivitiesView({
   const handleCreateActivitySubmit = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
+    if (actScope === 'family' && !actFamilyId) {
+      setError('Select which family should receive this weekly task.')
+      return
+    }
     setBusy(true)
     try {
       const createdId = await onCreateActivity({
@@ -260,10 +361,11 @@ export function LeaderActivitiesView({
         date: actDate,
         time: actTime,
         semesterId: activeSemester?.id ?? '',
-        familyId: actFamilyId || null,
+        familyId: actScope === 'family' ? actFamilyId : null,
         participationRequirement: actRequirement,
       })
       if (typeof createdId === 'string' && createdId) {
+        setScopeFilter('all')
         setSelectedActivityId(createdId)
       }
       setActivityModalOpen(false)
@@ -414,6 +516,27 @@ export function LeaderActivitiesView({
 
       <div className="ls-split-layout">
         <aside className="ls-sheet ls-list-col" aria-label="Activities">
+          <div className="ls-mini-tabs ls-scope-filter-bar" role="tablist" aria-label="Filter by target">
+            {(
+              [
+                ['all', 'All'],
+                ['everyone', 'All members'],
+                ['family', 'Single family'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={scopeFilter === key}
+                className={`ls-mini-tab ${scopeFilter === key ? 'ls-mini-tab-active' : ''}`}
+                onClick={() => setScopeFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="ls-mobile-select-wrap">
             <label htmlFor="mobile-activity-select" className="ls-sr-only">
               Select activity
@@ -424,12 +547,16 @@ export function LeaderActivitiesView({
               value={effectiveActivityId}
               onChange={(e) => setSelectedActivityId(e.target.value)}
             >
-              {semesterActivities.length === 0 ? (
+              {filteredSemesterActivities.length === 0 ? (
                 <option value="">No activities</option>
               ) : (
-                semesterActivities.map((act) => (
+                filteredSemesterActivities.map((act) => (
                   <option key={act.id} value={act.id}>
-                    {act.name} ({formatAddisDate(act.date)})
+                    {act.name} ·{' '}
+                    {act.familyId
+                      ? familyNameById.get(act.familyId) ?? 'Family'
+                      : 'All members'}{' '}
+                    ({formatAddisDate(act.date)})
                   </option>
                 ))
               )}
@@ -437,23 +564,33 @@ export function LeaderActivitiesView({
           </div>
 
           <div className="ls-desktop-only-list">
-            <h3 className="ls-sublabel">Activities ({semesterActivities.length})</h3>
-            {semesterActivities.length === 0 ? (
+            <h3 className="ls-sublabel">Activities ({filteredSemesterActivities.length})</h3>
+            {filteredSemesterActivities.length === 0 ? (
               <p className="ls-muted-sm">None</p>
             ) : (
               <ul className="ls-selectable-list">
-                {semesterActivities.map((act) => (
-                  <li key={act.id}>
-                    <button
-                      type="button"
-                      className={`ls-selectable-item ${act.id === selectedActivity?.id ? 'ls-selectable-active' : ''}`}
-                      onClick={() => setSelectedActivityId(act.id)}
-                    >
-                      <span className="ls-row-title">{act.name}</span>
-                      <span className="ls-muted-sm ls-mono">{formatAddisDate(act.date)}</span>
-                    </button>
-                  </li>
-                ))}
+                {filteredSemesterActivities.map((act) => {
+                  const targetLabel = act.familyId
+                    ? familyNameById.get(act.familyId) ?? 'Family'
+                    : 'All members'
+                  return (
+                    <li key={act.id}>
+                      <button
+                        type="button"
+                        className={`ls-selectable-item ${act.id === selectedActivity?.id ? 'ls-selectable-active' : ''}`}
+                        onClick={() => setSelectedActivityId(act.id)}
+                      >
+                        <span className="ls-row-title">{act.name}</span>
+                        <span className="ls-muted-sm ls-mono">{formatAddisDate(act.date)}</span>
+                        <span
+                          className={`ls-target-tag ${act.familyId ? 'ls-target-tag-family' : ''}`}
+                        >
+                          {targetLabel}
+                        </span>
+                      </button>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </div>
@@ -462,7 +599,7 @@ export function LeaderActivitiesView({
         <section className="ls-sheet" aria-label="Attendance roster">
           {!selectedActivity ? (
             <div className="ls-inline-between">
-              <p className="ls-muted-sm">No tasks assigned yet</p>
+              <p className="ls-muted-sm">No tasks match this filter yet</p>
               <button
                 type="button"
                 className="ls-btn ls-btn-primary ls-btn-sm"
@@ -476,14 +613,22 @@ export function LeaderActivitiesView({
             <div className="ls-view-stack">
               <div className="ls-sheet-head">
                 <div>
-                  <h3 className="ls-sheet-title">{selectedActivity.name}</h3>
+                  <div className="ls-inline-actions">
+                    <h3 className="ls-sheet-title">{selectedActivity.name}</h3>
+                    <span
+                      className={`ls-target-tag ${selectedActivity.familyId ? 'ls-target-tag-family' : ''}`}
+                      data-testid="selected-activity-target-badge"
+                    >
+                      {selectedActivity.familyId
+                        ? familyNameById.get(selectedActivity.familyId) ?? 'Family'
+                        : 'All members'}
+                    </span>
+                  </div>
                   <p className="ls-muted-sm ls-mono">
                     {formatAddisDate(selectedActivity.date)}
                     {selectedActivity.time ? ` · ${selectedActivity.time}` : ''} ·{' '}
-                    {ACTIVITY_CATEGORY_LABELS[selectedActivity.category]} ·{' '}
-                    {selectedActivity.familyId
-                      ? familyNameById.get(selectedActivity.familyId) ?? 'Family'
-                      : 'All members'}
+                    {ACTIVITY_CATEGORY_LABELS[selectedActivity.category]} · {recordedRosterCount}/
+                    {rosterMembers.length} recorded
                   </p>
                 </div>
 
@@ -492,7 +637,10 @@ export function LeaderActivitiesView({
                     <button
                       type="button"
                       className="ls-btn ls-btn-ghost ls-btn-sm"
-                      onClick={() => setBulkConfirmOpen(true)}
+                      onClick={() => {
+                        setError('')
+                        setBulkConfirmOpen(true)
+                      }}
                     >
                       <CheckCheck size={14} aria-hidden="true" />
                       <span>Mark all</span>
@@ -516,51 +664,91 @@ export function LeaderActivitiesView({
                 <p className="ls-task-note-box">{selectedActivity.description}</p>
               ) : null}
 
-              <ul className="ls-roster-list">
-                {rosterMembers.slice(0, 50).map((member) => {
-                  const rec = workspace.participationRecords.find(
-                    (r) => r.activityId === selectedActivity.id && r.memberId === member.id,
-                  )
-                  const currentStatus: ExtendedParticipationStatus = rec?.status ?? 'not-recorded'
-                  const code = resolveMemberCode(member.id, member.memberCode) ?? '---'
+              <div className="ls-toolbar">
+                <div className="ls-search-wrap">
+                  <Search size={15} className="ls-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="ls-search-input"
+                    aria-label="Filter attendance roster"
+                    placeholder={`Search ${rosterMembers.length} members by name or #ID…`}
+                    value={rosterSearch}
+                    onChange={(e) => setRosterSearch(e.target.value)}
+                    data-testid="attendance-roster-search"
+                  />
+                </div>
+                {!selectedActivity.familyId ? (
+                  <select
+                    aria-label="Filter roster by family"
+                    className="ls-inline-select"
+                    value={rosterFamilyFilter}
+                    onChange={(e) => setRosterFamilyFilter(e.target.value)}
+                    data-testid="attendance-roster-family-filter"
+                  >
+                    <option value="all">All families ({rosterMembers.length})</option>
+                    {activeFamilies.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                    <option value="unassigned">Unassigned</option>
+                  </select>
+                ) : null}
+              </div>
 
-                  return (
-                    <li key={member.id} className="ls-roster-row">
-                      <div className="ls-roster-member">
-                        <p className="ls-row-title">
-                          <span className="ls-mono ls-id-inline">#{code}</span> {member.fullName}
-                        </p>
-                        <p className="ls-muted-sm">
-                          {member.familyId
-                            ? familyNameById.get(member.familyId) ?? member.familyId
-                            : 'Unassigned'}
-                        </p>
-                      </div>
-                      <select
-                        aria-label={`Status for ${member.fullName}`}
-                        className="ls-inline-select"
-                        value={currentStatus}
-                        disabled={!activeSemester}
-                        onChange={(e) =>
-                          onRecordParticipation({
-                            activity: selectedActivity,
-                            member,
-                            status: e.target.value as ExtendedParticipationStatus,
-                          })
-                        }
-                      >
-                        {(Object.keys(PARTICIPATION_STATUS_LABELS) as ExtendedParticipationStatus[]).map(
-                          (statusKey) => (
+              {rosterError ? (
+                <p className="ls-error-line" role="alert">
+                  {rosterError}
+                </p>
+              ) : null}
+
+              {filteredRosterMembers.length === 0 ? (
+                <p className="ls-muted-sm">No matching members found.</p>
+              ) : (
+                <ul className="ls-roster-list" data-testid="attendance-roster-list">
+                  {filteredRosterMembers.map((member) => {
+                    const currentStatus: ExtendedParticipationStatus =
+                      participationByMemberId.get(member.id) ?? 'not-recorded'
+                    const code = resolveMemberCode(member.id, member.memberCode) ?? '---'
+                    const isRowSaving = Boolean(savingMemberIds[member.id])
+
+                    return (
+                      <li key={member.id} className="ls-roster-row">
+                        <div className="ls-roster-member">
+                          <p className="ls-row-title">
+                            <span className="ls-mono ls-id-inline">#{code}</span> {member.fullName}
+                          </p>
+                          <p className="ls-muted-sm">
+                            {member.familyId
+                              ? familyNameById.get(member.familyId) ?? member.familyId
+                              : 'Unassigned'}
+                          </p>
+                        </div>
+                        <select
+                          aria-label={`Status for ${member.fullName}`}
+                          className="ls-inline-select"
+                          value={currentStatus}
+                          disabled={!activeSemester || isRowSaving || busy}
+                          onChange={(e) =>
+                            void handleSingleParticipationChange(
+                              member,
+                              e.target.value as ExtendedParticipationStatus,
+                            )
+                          }
+                        >
+                          {(
+                            Object.keys(PARTICIPATION_STATUS_LABELS) as ExtendedParticipationStatus[]
+                          ).map((statusKey) => (
                             <option key={statusKey} value={statusKey}>
                               {PARTICIPATION_STATUS_LABELS[statusKey]}
                             </option>
-                          ),
-                        )}
-                      </select>
-                    </li>
-                  )
-                })}
-              </ul>
+                          ))}
+                        </select>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
             </div>
           )}
         </section>
@@ -817,11 +1005,86 @@ export function LeaderActivitiesView({
       >
         <form className="ls-form" onSubmit={handleCreateActivitySubmit}>
           <div className="ls-field">
+            <label>Who is this task for?</label>
+            <div className="ls-scope-toggle" role="radiogroup" aria-label="Task target">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={actScope === 'all'}
+                data-testid="task-scope-all"
+                className={`ls-scope-choice ${actScope === 'all' ? 'ls-scope-choice-active' : ''}`}
+                onClick={() => {
+                  setActScope('all')
+                  setActFamilyId('')
+                  if (actCategory === 'family-meeting') {
+                    setActCategory('department-program')
+                  }
+                  setError('')
+                }}
+              >
+                <span className="ls-scope-choice-title">
+                  <Globe size={15} aria-hidden="true" />
+                  <span>All members</span>
+                </span>
+                <span className="ls-scope-choice-sub">
+                  Everyone across all {activeFamilies.length} families
+                </span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={actScope === 'family'}
+                data-testid="task-scope-family"
+                className={`ls-scope-choice ${actScope === 'family' ? 'ls-scope-choice-active' : ''}`}
+                onClick={() => {
+                  setActScope('family')
+                  if (!actFamilyId) {
+                    setActFamilyId(activeFamilies[0]?.id ?? '')
+                  }
+                  setError('')
+                }}
+              >
+                <span className="ls-scope-choice-title">
+                  <Users size={15} aria-hidden="true" />
+                  <span>Single family</span>
+                </span>
+                <span className="ls-scope-choice-sub">
+                  Assign one family a task for this week
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {actScope === 'family' ? (
+            <div className="ls-field">
+              <label htmlFor="act-family">Select family for this week</label>
+              <select
+                id="act-family"
+                data-testid="task-family-select"
+                value={actFamilyId}
+                onChange={(e) => setActFamilyId(e.target.value)}
+                required
+              >
+                <option value="">Choose a family…</option>
+                {activeFamilies.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
+          <div className="ls-field">
             <label htmlFor="act-name">Task title</label>
             <input
               id="act-name"
               type="text"
-              placeholder="e.g. Friday Prayer & Weekly Plan"
+              placeholder={
+                actScope === 'family'
+                  ? 'e.g. Weekly Family Outreach & Coffee Check-in'
+                  : 'e.g. Friday Prayer & Weekly Plan'
+              }
               value={actName}
               onChange={(e) => setActName(e.target.value)}
               required
@@ -836,8 +1099,11 @@ export function LeaderActivitiesView({
                 onChange={(e) => {
                   const nextCat = e.target.value as ActivityCategory
                   setActCategory(nextCat)
-                  if (nextCat === 'family-meeting' && !actFamilyId) {
-                    setActFamilyId(activeFamilies[0]?.id ?? '')
+                  if (nextCat === 'family-meeting') {
+                    setActScope('family')
+                    if (!actFamilyId) {
+                      setActFamilyId(activeFamilies[0]?.id ?? '')
+                    }
                   }
                 }}
               >
@@ -859,27 +1125,6 @@ export function LeaderActivitiesView({
                 <option value="optional">Optional</option>
               </select>
             </div>
-          </div>
-
-          <div className="ls-field">
-            <label htmlFor="act-family">Assign to</label>
-            <select
-              id="act-family"
-              value={actFamilyId}
-              onChange={(e) => setActFamilyId(e.target.value)}
-              required={actCategory === 'family-meeting'}
-            >
-              {actCategory !== 'family-meeting' ? (
-                <option value="">All members (everyone)</option>
-              ) : (
-                <option value="">Select family…</option>
-              )}
-              {activeFamilies.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div className="ls-two-col-tight">
@@ -978,6 +1223,10 @@ export function LeaderActivitiesView({
         onClose={() => setBulkConfirmOpen(false)}
       >
         <p className="ls-row-title">{selectedActivity?.name}</p>
+        <p className="ls-muted-sm ls-mt-sm">
+          Updates all unrecorded members in this {rosterMembers.length}-member roster in one batch.
+        </p>
+        {error ? <p className="ls-error-line ls-mt-sm">{error}</p> : null}
         <div className="ls-actions-end ls-mt-md">
           <button type="button" className="ls-btn ls-btn-ghost" onClick={() => setBulkConfirmOpen(false)}>
             Cancel
@@ -988,7 +1237,7 @@ export function LeaderActivitiesView({
             disabled={busy}
             onClick={handleBulkMarkParticipated}
           >
-            Confirm
+            {busy ? 'Saving…' : 'Confirm'}
           </button>
         </div>
       </AccessibleDialog>

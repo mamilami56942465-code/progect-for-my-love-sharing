@@ -1856,3 +1856,226 @@ a:focus-visible {
     overflow: visible;
   }
 }
+
+/* ============================================================================
+   PARENT CHILDREN DIRECTORY (CALL & TEXT) + LEADER TASK SCOPE CONTROLS
+   ============================================================================ */
+.ls-parent-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--accent-soft, #e8f1ee);
+  color: var(--accent, #143a2f);
+  border: 1px solid rgba(20, 58, 47, 0.18);
+}
+
+.ls-parent-directory {
+  border-color: rgba(20, 58, 47, 0.22);
+}
+
+.ls-child-search-wrap {
+  position: relative;
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.ls-child-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.ls-child-search-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px 8px 36px;
+  border: 1px solid var(--border-subtle, #d5ddd9);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--bg-canvas, #fafaf7);
+  color: var(--ink-primary);
+  font-size: 14px;
+  box-sizing: border-box;
+}
+
+.ls-child-search-input:focus {
+  outline: none;
+  border-color: var(--accent, #143a2f);
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(20, 58, 47, 0.1);
+}
+
+.ls-children-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ls-child-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.ls-child-row:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.ls-child-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.ls-child-name-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ls-child-code {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.ls-child-phone {
+  margin: 3px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-secondary, #34433d);
+  letter-spacing: 0.02em;
+}
+
+.ls-contact-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ls-contact-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm, 8px);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.ls-contact-btn:active {
+  transform: scale(0.97);
+}
+
+.ls-contact-call {
+  background: var(--accent, #143a2f);
+  color: #ffffff;
+  border: 1px solid var(--accent, #143a2f);
+}
+
+.ls-contact-call:hover {
+  background: #0f2c23;
+}
+
+.ls-contact-sms {
+  background: #ffffff;
+  color: var(--accent, #143a2f);
+  border: 1px solid rgba(20, 58, 47, 0.28);
+}
+
+.ls-contact-sms:hover {
+  background: var(--accent-soft, #e8f1ee);
+}
+
+.ls-coparent-block {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-hairline);
+}
+
+/* Leader Assign Task — 2-Choice Target Toggle */
+.ls-scope-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.ls-scope-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 12px 13px;
+  border-radius: var(--radius-sm, 10px);
+  border: 1.5px solid var(--border-hairline);
+  background: var(--bg-surface, #ffffff);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ls-scope-choice:hover {
+  border-color: rgba(20, 58, 47, 0.4);
+}
+
+.ls-scope-choice-active {
+  border-color: var(--accent, #143a2f);
+  background: var(--accent-soft, #eef5f2);
+  box-shadow: 0 0 0 1px var(--accent, #143a2f);
+}
+
+.ls-scope-choice-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ls-scope-choice-sub {
+  font-size: 12px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}
+
+.ls-target-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  background: #edf3f0;
+  color: var(--accent, #143a2f);
+}
+
+.ls-target-tag-family {
+  background: #fef3e4;
+  color: #92400e;
+}
+
+.ls-scope-filter-bar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+

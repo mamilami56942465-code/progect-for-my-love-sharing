@@ -412,5 +412,121 @@ test('Weekly feed partitions upcoming tasks soonest-first and detects newly assi
   )
 })
 
+test('Family parents receive their children phone numbers on portal login while regular members never receive phone numbers', () => {
+  const members = [
+    { id: 'p-father', fullName: 'Habte', status: 'active' as const, familyId: 'fam-1', memberCode: '180' },
+    { id: 'p-mother', fullName: 'Tade', status: 'active' as const, familyId: 'fam-1', memberCode: '181' },
+    { id: 'c-1', fullName: 'Thoone', status: 'active' as const, familyId: 'fam-1', memberCode: '101' },
+    { id: 'c-2', fullName: 'Tinsae', status: 'active' as const, familyId: 'fam-1', memberCode: '102' },
+    { id: 'other-1', fullName: 'Other Family Student', status: 'active' as const, familyId: 'fam-2', memberCode: '110' },
+  ]
+  const families = [
+    { id: 'fam-1', name: 'Group 1 (Habte & Tade)', status: 'active' as const },
+    { id: 'fam-2', name: 'Group 2', status: 'active' as const },
+  ]
+  const parentAssignments = [
+    { familyId: 'fam-1', memberId: 'p-father', parentName: 'Habte', role: 'father' as const, status: 'current' as const },
+    { familyId: 'fam-1', memberId: 'p-mother', parentName: 'Tade', role: 'mother' as const, status: 'current' as const },
+  ]
+  const memberPrivateMap = {
+    'p-father': '0911111111',
+    'p-mother': '0922222222',
+    'c-1': '0912256511',
+    'c-2': '0933333333',
+    'other-1': '0999999999',
+  }
+
+  const parentPortal = computeMemberPortalSnapshot({
+    member: members[0],
+    code: '180',
+    families,
+    members,
+    parentAssignments,
+    memberPrivateMap,
+    activities: [],
+    participationRecords: [],
+    pointTransactions: [],
+    activeSemesterId: 'sem-1',
+    approvedPolicy: null,
+  })
+  assert.equal(parentPortal.isFamilyParent, true)
+  assert.equal(parentPortal.parentRole, 'father')
+  assert.equal(parentPortal.childrenContacts?.length, 3) // 2 children + 1 co-parent; excludes self & other family
+  const childIds = (parentPortal.childrenContacts ?? []).filter((c) => !c.isCoParent).map((c) => c.memberId)
+  assert.deepEqual(childIds, ['c-1', 'c-2'])
+  assert.equal(parentPortal.childrenContacts?.find((c) => c.memberId === 'c-1')?.phoneNumber, '0912256511')
+  assert.equal(parentPortal.childrenContacts?.find((c) => c.memberId === 'p-mother')?.isCoParent, true)
+  assert.equal(parentPortal.childrenContacts?.some((c) => c.memberId === 'other-1'), false)
+
+  const childPortal = computeMemberPortalSnapshot({
+    member: members[2],
+    code: '101',
+    families,
+    members,
+    parentAssignments,
+    memberPrivateMap,
+    activities: [],
+    participationRecords: [],
+    pointTransactions: [],
+    activeSemesterId: 'sem-1',
+    approvedPolicy: null,
+  })
+  assert.equal(childPortal.isFamilyParent, false)
+  assert.equal(childPortal.parentRole, null)
+  assert.deepEqual(childPortal.childrenContacts, [])
+})
+
+import {
+  extractPrimaryPhoneForDial,
+  hasPortalSnapshotChanged,
+  parsePhoneNumbers,
+} from '../src/data/memberCodeModel.ts'
+
+test('Dual phone numbers parse cleanly so Call/Text links dial only the primary number', () => {
+  assert.equal(extractPrimaryPhoneForDial('+251707197595 / 0908093897'), '+251707197595')
+  assert.equal(extractPrimaryPhoneForDial('0964953062 / 0994151598'), '0964953062')
+  assert.equal(extractPrimaryPhoneForDial('0912 25 65 11'), '0912256511')
+  assert.equal(extractPrimaryPhoneForDial(''), '')
+
+  const dual = parsePhoneNumbers('+251707197595 / 0908093897')
+  assert.equal(dual.length, 2)
+  assert.equal(dual[0].href, '+251707197595')
+  assert.equal(dual[1].href, '0908093897')
+})
+
+test('Portal snapshot diff detects unchanged vs changed portals so 95+ user syncs skip no-op writes', () => {
+  const baseSnapshot = computeMemberPortalSnapshot({
+    member: { id: 'm1', fullName: 'Hana Tesfaye', status: 'active', familyId: 'fam-1', memberCode: '101' },
+    code: '101',
+    families: [{ id: 'fam-1', name: 'Group 1', status: 'active' }],
+    members: [{ id: 'm1', fullName: 'Hana Tesfaye', status: 'active', familyId: 'fam-1', memberCode: '101' }],
+    parentAssignments: [],
+    activities: [],
+    participationRecords: [],
+    pointTransactions: [],
+    activeSemesterId: 'sem-1',
+    approvedPolicy: null,
+    updatedAt: '2026-12-01T00:00:00Z',
+  })
+
+  const existingRaw: Record<string, unknown> = {
+    ...baseSnapshot,
+    updatedAt: '2026-11-01T00:00:00Z',
+  }
+
+  // Only updatedAt differs -> should NOT trigger a Firestore write
+  assert.equal(hasPortalSnapshotChanged(existingRaw, baseSnapshot), false)
+
+  // Points changed -> MUST trigger a Firestore write
+  assert.equal(
+    hasPortalSnapshotChanged(existingRaw, { ...baseSnapshot, individualPoints: baseSnapshot.individualPoints + 4 }),
+    true,
+  )
+
+  // Missing doc -> MUST trigger a Firestore write
+  assert.equal(hasPortalSnapshotChanged(undefined, baseSnapshot), true)
+})
+
+
 
 

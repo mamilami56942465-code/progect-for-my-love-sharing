@@ -13,26 +13,26 @@ export type MysteryCategory =
   | 'creative-narrative'
 
 export const MYSTERY_CATEGORY_LABELS: Record<MysteryCategory, string> = {
-  'biblical-historical': 'Biblical Historical',
-  'scripture-discovery': 'Scripture Discovery',
-  'character-decisions': 'Character & Decisions',
-  'logic-deduction': 'Logic & Deduction',
-  'timeline-reconstruction': 'Timeline Reconstruction',
-  'pattern-discovery': 'Pattern Discovery',
-  'historical-investigation': 'Historical Investigation',
-  'ethical-dilemma': 'Ethical Dilemma',
-  'everyday-christian-values': 'Christian Values in Life',
-  'general-reasoning': 'General Reasoning',
-  'information-sharing': 'Information Sharing',
-  'creative-narrative': 'Creative Narrative',
+  'biblical-historical': 'የመጽሐፍ ቅዱስ ታሪክ',
+  'scripture-discovery': 'የቃል ፍለጋ',
+  'character-decisions': 'ባህሪና ውሳኔ',
+  'logic-deduction': 'አመክንዮ ጨዋታ',
+  'timeline-reconstruction': 'የሰዓት ቅደም ተከተል',
+  'pattern-discovery': 'የተደበቀ ንድፍ',
+  'historical-investigation': 'ታሪካዊ ምርመራ',
+  'ethical-dilemma': 'የሕሊና ፈተና',
+  'everyday-christian-values': 'የጊቢና የሕይወት እሴት',
+  'general-reasoning': 'ብልሃትና ምርመራ',
+  'information-sharing': 'የፍንጭ ቅንጅት',
+  'creative-narrative': 'አዝናኝ ታሪክ',
 }
 
 export type MysteryDifficulty = 'accessible' | 'moderate' | 'challenging'
 
 export const MYSTERY_DIFFICULTY_LABELS: Record<MysteryDifficulty, string> = {
-  accessible: 'Accessible',
-  moderate: 'Moderate',
-  challenging: 'Challenging',
+  accessible: 'ቀላል',
+  moderate: 'መካከለኛ',
+  challenging: 'ፈታኝ',
 }
 
 export type MysteryContentStatus =
@@ -70,39 +70,32 @@ export const SUPPORT_ROLE_META: Record<
   { label: string; responsibility: string }
 > = {
   'lead-clue-holder': {
-    label: 'Primary Clue Holder',
-    responsibility:
-      'Present your private evidence clearly and check how it aligns with other clues.',
+    label: 'ዋና ፍንጭ ያዥ',
+    responsibility: 'ፍንጭህን ለቤተሰቡ አንብብና ከሌሎች ጋር አገናዝብ።',
   },
   'evidence-investigator': {
-    label: 'Evidence Investigator',
-    responsibility:
-      'Compare physical facts, objects, and testimonies to spot missing links or hidden details.',
+    label: 'ማስረጃ አጣሪ',
+    responsibility: 'የቀረቡትን ፍንጮች እያነጻጸርክ የተደበቀውን እውነት ፈልግ።',
   },
   'timeline-investigator': {
-    label: 'Timeline Investigator',
-    responsibility:
-      'Track sequence, travel times, and overlapping events so no alibi goes unchecked.',
+    label: 'የሰዓት ተከታታይ',
+    responsibility: 'ማን መቼ የት እንደነበረ በቅደም ተከተል አጣራ።',
   },
   'scripture-researcher': {
-    label: 'Scripture & Context Researcher',
-    responsibility:
-      'Verify historical context, textual details, and biblical principles when relevant.',
+    label: 'የቃል ፈላጊ',
+    responsibility: 'ታሪኩ ከመጽሐፍ ቅዱስ እውነት ጋር እንዴት እንደሚገናኝ አሳይ።',
   },
   'pattern-analyst': {
-    label: 'Pattern Analyst',
-    responsibility:
-      'Look for repeated motifs, numbers, relationships, or subtle contradictions across clues.',
+    label: 'ልዩነት አዳኝ',
+    responsibility: 'በፍንጮች መካከል ያለውን ግጭት ወይም ተመሳሳይነት ጠቁም።',
   },
   'alternative-theory-reviewer': {
-    label: 'Alternative-Theory Reviewer',
-    responsibility:
-      'Stress-test the family hypothesis by asking what else could explain the same facts.',
+    label: 'ሌላ እይታ አቅራቢ',
+    responsibility: '“ቆይ ሌላ ምክንያት ቢኖርስ?” ብለህ ቤተሰቡ እንዳይቸኩል ጠይቅ።',
   },
   'final-reasoning-presenter': {
-    label: 'Final Reasoning Presenter',
-    responsibility:
-      'Synthesize every voice in the family and summarize the agreed answer before submission.',
+    label: 'የመጨረሻ አጠቃላይ',
+    responsibility: 'የሁሉንም ሐሳብ ሰብስበህ የቤተሰቡን የጋራ መልስ አቅርብ።',
   },
 }
 
@@ -210,10 +203,10 @@ export type MysterySessionStatus =
 export type InvestigationStage = 1 | 2 | 3 | 4
 
 export const INVESTIGATION_STAGE_LABELS: Record<InvestigationStage, string> = {
-  1: 'Initial Discovery',
-  2: 'Active Investigation',
-  3: 'Additional Evidence',
-  4: 'Final Reasoning',
+  1: 'ፍንጭ መክፈት',
+  2: 'መመርመር',
+  3: 'ማገናዘብ',
+  4: 'የጋራ መልስ',
 }
 
 /**
@@ -288,6 +281,7 @@ export type MysteryClueAssignmentDoc = {
   whyItMatters: string
   content: string
   assignedMemberId: string | null
+  assignedMemberCode?: string | null
   assignedMemberName: string
   assignedRole: SupportRoleId
   isFallbackClue: boolean
@@ -301,8 +295,10 @@ export type MysteryContributionKind =
   | 'interpretation'
   | 'contradiction'
   | 'lead-note'
+  | 'lead-vote'
   | 'team-decision'
   | 'reflection'
+  | 'encouragement'
 
 export type MysteryContributionDoc = {
   id: string
@@ -310,6 +306,7 @@ export type MysteryContributionDoc = {
   familyId: string
   authorUid: string
   authorMemberId: string | null
+  authorMemberCode?: string | null
   authorName: string
   kind: MysteryContributionKind
   targetRef: string | null
@@ -327,6 +324,7 @@ export type MysteryOfficialSubmissionDoc = {
   contentVersion: number
   submittedByUid: string
   submittedByMemberId: string | null
+  submittedByMemberCode?: string | null
   submittedByName: string
   answerNormalized: string
   answerDisplay: string
@@ -386,4 +384,40 @@ export type MysteryRoleContext = {
   memberId: string | null
   memberFamilyId: string | null
   parentFamilyIds: string[]
+}
+
+export type MysteryDistributionMode = 'same-for-all' | 'unique-per-family'
+
+export type MysteryCampusCheerKind = 'prayer' | 'cheer' | 'celebration' | 'challenge'
+
+export type MysteryCampusFamilyCardDoc = {
+  id: string
+  familyId: string
+  familyName: string
+  activeSessionId: string | null
+  activeWeekNumber: number | null
+  activeMysteryTitle: string | null
+  activeCategory: MysteryCategory | null
+  status: 'waiting' | MysterySessionStatus
+  currentStage: InvestigationStage
+  sharedCluesCount: number
+  totalCluesCount: number
+  solvedCount: number
+  lastSolvedTitle: string | null
+  cheerCount: number
+  updatedAt: string
+}
+
+export type MysteryCampusCheerDoc = {
+  id: string
+  fromFamilyId: string
+  fromFamilyName: string
+  fromMemberId: string | null
+  fromMemberCode?: string | null
+  fromMemberName: string
+  toFamilyId: string
+  toFamilyName: string
+  kind: MysteryCampusCheerKind
+  message: string
+  createdAt: string
 }

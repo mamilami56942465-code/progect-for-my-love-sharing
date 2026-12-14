@@ -7,7 +7,6 @@ import {
   archiveFamilyRecord,
   assignFamilyParentRecord,
   assignMemberFamilyRecord,
-  buildBackupPayloadFromWorkspace,
   closeSemesterRecord,
   createAccountInvitation,
   createActivityRecord,
@@ -16,7 +15,9 @@ import {
   endFamilyParentRecord,
   ensureOnlyLoveShare2019Directory,
   importLoveShare2019DirectoryIntoFirestore,
+  loadCompleteBackupPayloadFromFirestore,
   loadMemberPortalByCode,
+  recordBulkMemberParticipation,
   recordManualPointTransaction,
   recordMemberParticipation,
   renameFamilyRecord,
@@ -45,7 +46,16 @@ import { OfflineIndicator } from './components/PWAInstallButton'
 import { PreviewWorkbench, type PreviewRole } from './components/PreviewWorkbench'
 import { MysteryQuestEntryCard } from './mysteryQuest/components/MysteryQuestEntryCard'
 import { MysteryQuestLeaderView } from './mysteryQuest/components/MysteryQuestLeaderView'
-import { MysteryQuestMemberHub } from './mysteryQuest/components/MysteryQuestMemberHub'
+import { MysteryQuestMemberHub, type HubTab } from './mysteryQuest/components/MysteryQuestMemberHub'
+import {
+  applyLocalCampusCheer,
+  applyLocalContribution,
+  applyLocalStageOrHint,
+  applyLocalSubmission,
+  loadOrCreateInstantLocalBundle,
+  saveInstantLocalBundle,
+  type LocalInstantBundle,
+} from './mysteryQuest/localInstantSession'
 import {
   addLateMemberToSessionRecord,
   addMysteryContributionRecord,
@@ -53,12 +63,16 @@ import {
   authorizeMysteryRevealRecord,
   completeMysterySessionRecord,
   createMysterySeasonRecord,
+  ensureSeason1MysteryQuestReady,
+  launchWeeklyMysteryForAllFamilies,
   releaseOrReassignClueRecord,
   saveMysteryDefinitionRecord,
   scheduleMysterySessionRecord,
   seedSeason1CatalogToFirestore,
+  sendCampusCheerRecord,
   shareOwnClueRecord,
   submitOfficialMysteryAnswerRecord,
+  subscribeCodeMemberMysteryPortal,
   subscribeLeaderMysteryWorkspace,
   subscribeMemberMysteryPortal,
   unlockMysterySessionHintRecord,
@@ -145,12 +159,15 @@ function AuthenticatedWorkspace() {
   const [dataError, setDataError] = useState('')
   const [seedBusy, setSeedBusy] = useState(false)
   const autoSyncedUidRef = useRef<string | null>(null)
+  const autoSeededMysteryUidRef = useRef<string | null>(null)
   const [leaderMystery, setLeaderMystery] = useState<LeaderMysteryWorkspaceData>({
     seasons: [],
     library: [],
     sessions: [],
     cluesBySessionId: {},
     history: [],
+    campusBoard: [],
+    campusCheers: [],
   })
   const [memberMystery, setMemberMystery] = useState<MemberMysteryPortalData>({
     activeSession: null,
@@ -159,8 +176,26 @@ function AuthenticatedWorkspace() {
     submission: null,
     solution: null,
     history: [],
+    campusBoard: [],
+    campusCheers: [],
+    loaded: false,
   })
+  const [codeMystery, setCodeMystery] = useState<MemberMysteryPortalData>({
+    activeSession: null,
+    clues: [],
+    contributions: [],
+    submission: null,
+    solution: null,
+    history: [],
+    campusBoard: [],
+    campusCheers: [],
+    loaded: false,
+  })
+  const [instantBundle, setInstantBundle] = useState<LocalInstantBundle | null>(null)
   const [memberMysteryOpen, setMemberMysteryOpen] = useState(false)
+  const [memberMysteryInitialTab, setMemberMysteryInitialTab] = useState<HubTab | undefined>(
+    undefined,
+  )
 
   const isLeaderActive = Boolean(
     firebaseUser?.emailVerified && profile?.status === 'active' && profile.isLeader,
@@ -247,12 +282,123 @@ function AuthenticatedWorkspace() {
     return unsub
   }, [isLeaderActive])
 
+  // Auto-seed Season 1's 52 mysteries & auto-launch Week 1 across all active families once on leader sign-in
   useEffect(() => {
-    if (!isMemberOrParentActive || !profile) {
+    if (!isLeaderActive || !firebaseUser || !profile || !workspace) return
+    const activeFamilies = workspace.families.filter((f) => f.status === 'active')
+    if (activeFamilies.length === 0) return
+    if (autoSeededMysteryUidRef.current === firebaseUser.uid) return
+    autoSeededMysteryUidRef.current = firebaseUser.uid
+
+    const leaderActor: ActorInfo = {
+      uid: firebaseUser.uid,
+      email: profile.email,
+      displayName: profile.displayName,
+    }
+    void ensureSeason1MysteryQuestReady(leaderActor, workspace.families, workspace.members)
+      .then((res) => {
+        if (res.launchedCount > 0) {
+          setFeedback(
+            `የቤተሰብ ሚስጥር ጨዋታ ተጀምሯል! ሳምንት 1 ለ${res.launchedCount} ቤተሰቦች ተልኳል።`,
+          )
+        }
+      })
+      .catch(() => {
+        // Non-blocking background setup
+      })
+  }, [isLeaderActive, firebaseUser, profile, workspace])
+
+  // Primitive keys so routine memberPortals/{code} updates (points/tasks) do NOT tear down
+  // and re-subscribe all Mystery Quest listeners across 95+ connected phones simultaneously.
+  const codePortalFamilyId = codePortal?.familyId ?? null
+  const codePortalMemberId = codePortal?.memberId ?? null
+  const codePortalCode = codePortal?.code ?? null
+  const codePortalStatus = codePortal?.status ?? null
+  const codePortalFamilyName = codePortal?.familyName ?? 'Your Family'
+  const codePortalFullName = codePortal?.fullName ?? ''
+  const codePortalFamilyMembersRef = useRef(codePortal?.familyMembers ?? [])
+  useEffect(() => {
+    codePortalFamilyMembersRef.current = codePortal?.familyMembers ?? []
+  }, [codePortal?.familyMembers])
+
+  // Real-time cloud Mystery Quest subscription for 3-digit Member Code portal players
+  useEffect(() => {
+    if (
+      firebaseUser ||
+      !codePortalFamilyId ||
+      !codePortalMemberId ||
+      !codePortalCode ||
+      codePortalStatus === 'inactive'
+    ) {
+      return
+    }
+    const unsub = subscribeCodeMemberMysteryPortal(
+      {
+        familyId: codePortalFamilyId,
+        memberId: codePortalMemberId,
+        memberCode: codePortalCode,
+      },
+      (data) => setCodeMystery(data),
+      () => {},
+    )
+    return unsub
+  }, [firebaseUser, codePortalFamilyId, codePortalMemberId, codePortalCode, codePortalStatus])
+
+  // Deterministic Instant-Play fallback if 3-digit member opens app before admin signs in once
+  useEffect(() => {
+    if (
+      firebaseUser ||
+      !codePortalFamilyId ||
+      !codePortalMemberId ||
+      !codePortalCode ||
+      codePortalStatus === 'inactive'
+    ) {
+      return
+    }
+    if (!codeMystery.loaded || codeMystery.activeSession) {
+      return
+    }
+    let cancelled = false
+    void loadOrCreateInstantLocalBundle({
+      familyId: codePortalFamilyId,
+      familyName: codePortalFamilyName,
+      viewerMemberId: codePortalMemberId,
+      viewerMemberCode: codePortalCode,
+      viewerName: codePortalFullName,
+      familyMembers: codePortalFamilyMembersRef.current,
+    }).then((bundle) => {
+      if (!cancelled) setInstantBundle(bundle)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    firebaseUser,
+    codePortalFamilyId,
+    codePortalMemberId,
+    codePortalCode,
+    codePortalStatus,
+    codePortalFamilyName,
+    codePortalFullName,
+    codeMystery.loaded,
+    codeMystery.activeSession,
+  ])
+
+  const profileUid = profile?.uid ?? null
+  const profileMemberId = profile?.memberId ?? null
+  const profileMemberFamilyId = profile?.memberFamilyId ?? null
+  const profileParentFamiliesKey = (profile?.parentFamilyIds ?? []).join(',')
+  const profileRef = useRef(profile)
+  useEffect(() => {
+    profileRef.current = profile
+  }, [profile])
+
+  useEffect(() => {
+    if (!isMemberOrParentActive || !profileUid || !profileRef.current) {
       return
     }
     const unsub = subscribeScopedMemberOrParentPortal(
-      profile,
+      profileRef.current,
       (data) => {
         setDataError('')
         setPortal(data)
@@ -260,20 +406,26 @@ function AuthenticatedWorkspace() {
       (err) => setDataError(extractUserFacingError(err)),
     )
     return unsub
-  }, [isMemberOrParentActive, profile])
+  }, [
+    isMemberOrParentActive,
+    profileUid,
+    profileMemberId,
+    profileMemberFamilyId,
+    profileParentFamiliesKey,
+  ])
 
   const memberMysteryFamilyId =
     profile?.memberFamilyId ?? portal?.ownFamily?.id ?? profile?.parentFamilyIds?.[0] ?? null
 
   useEffect(() => {
-    if (!isMemberOrParentActive || !profile || !memberMysteryFamilyId) return
+    if (!isMemberOrParentActive || !profileUid || !memberMysteryFamilyId) return
     const unsub = subscribeMemberMysteryPortal(
-      { familyId: memberMysteryFamilyId, memberId: profile.memberId },
+      { familyId: memberMysteryFamilyId, memberId: profileMemberId },
       (data) => setMemberMystery(data),
       () => {},
     )
     return unsub
-  }, [isMemberOrParentActive, memberMysteryFamilyId, profile])
+  }, [isMemberOrParentActive, memberMysteryFamilyId, profileUid, profileMemberId])
 
   const handleMemberCodeSubmit = async (code: string) => {
     setCodeError('')
@@ -321,6 +473,34 @@ function AuthenticatedWorkspace() {
   }
 
   if (!firebaseUser && codePortal) {
+    const useCloud = Boolean(codeMystery.activeSession)
+    const activeSession = useCloud ? codeMystery.activeSession : instantBundle?.session ?? null
+    const activeClues = useCloud ? codeMystery.clues : instantBundle?.clues ?? []
+    const activeContribs = useCloud
+      ? codeMystery.contributions
+      : instantBundle?.contributions ?? []
+    const activeSubmission = useCloud ? codeMystery.submission : instantBundle?.submission ?? null
+    const activeSolution = useCloud
+      ? codeMystery.solution
+      : activeSession &&
+          (activeSession.status === 'submitted' ||
+            activeSession.status === 'revealed' ||
+            activeSession.status === 'completed')
+        ? instantBundle?.solution ?? null
+        : null
+    const activeHistory = useCloud ? codeMystery.history : instantBundle?.history ?? []
+    const activeBoard =
+      codeMystery.campusBoard.length > 0
+        ? codeMystery.campusBoard
+        : instantBundle?.campusBoard ?? []
+    const activeCheers =
+      codeMystery.campusCheers.length > 0
+        ? codeMystery.campusCheers
+        : instantBundle?.campusCheers ?? []
+    const famId = codePortal.familyId ?? 'unassigned'
+    const famName = codePortal.familyName ?? 'Your Family'
+    const actorProof = { memberCode: codePortal.code, memberId: codePortal.memberId }
+
     return (
       <CodeMemberProfileView
         portal={codePortal}
@@ -328,18 +508,233 @@ function AuthenticatedWorkspace() {
           await updateMemberPortalPhoto(codePortal.code, photoDataUrl)
           setCodePortal((prev) => (prev ? { ...prev, photoDataUrl } : prev))
         }}
-        onSignOut={handleCodeSignOut}
+        onSignOut={() => {
+          setMemberMysteryOpen(false)
+          handleCodeSignOut()
+        }}
         mysteryEntrySlot={
-          <MysteryQuestEntryCard
-            familyName={codePortal.familyName ?? 'Your Family'}
-            activeSession={null}
-            completedCount={0}
-            requiresGoogleSignIn
-            onOpenQuest={() => {}}
-            onRequestGoogleSignIn={() => {
-              void signInWithGoogle()
-            }}
-          />
+          codePortal.familyId && codePortal.status === 'active' ? (
+            <MysteryQuestEntryCard
+              familyName={famName}
+              activeSession={activeSession}
+              completedCount={activeHistory.length}
+              campusBoard={activeBoard}
+              campusCheers={activeCheers}
+              onOpenQuest={() => {
+                setMemberMysteryInitialTab(undefined)
+                setMemberMysteryOpen(true)
+              }}
+              onOpenCampusHall={() => {
+                setMemberMysteryInitialTab('campus')
+                setMemberMysteryOpen(true)
+              }}
+            />
+          ) : null
+        }
+        mysteryFullView={
+          memberMysteryOpen && codePortal.familyId && codePortal.status === 'active' ? (
+            <MysteryQuestMemberHub
+              familyId={famId}
+              familyName={famName}
+              viewerMemberId={codePortal.memberId}
+              viewerMemberCode={codePortal.code}
+              viewerName={codePortal.fullName}
+              viewerIsFamilyParent={codePortal.isFamilyParent === true}
+              viewerIsLeader={false}
+              familyMembers={codePortal.familyMembers}
+              isInstantLocalMode={!useCloud && Boolean(instantBundle)}
+              initialTab={memberMysteryInitialTab}
+              session={activeSession}
+              clues={activeClues}
+              contributions={activeContribs}
+              submission={activeSubmission}
+              solution={activeSolution}
+              history={activeHistory}
+              campusBoard={activeBoard}
+              campusCheers={activeCheers}
+              onBack={() => setMemberMysteryOpen(false)}
+              onShareClue={async (clueId, sharedNote, discussed) => {
+                if (!activeSession) return
+                if (useCloud) {
+                  await shareOwnClueRecord({
+                    sessionId: activeSession.id,
+                    familyId: famId,
+                    clueId,
+                    sharedNote,
+                    discussed,
+                    actorProof,
+                  })
+                  return
+                }
+                if (instantBundle) {
+                  const target = instantBundle.clues.find((c) => c.id === clueId)
+                  const newlyShared = target && !target.isSharedWithFamily
+                  const nextShared = newlyShared
+                    ? instantBundle.session.sharedCluesCount + 1
+                    : instantBundle.session.sharedCluesCount
+                  const nextBundle: LocalInstantBundle = {
+                    ...instantBundle,
+                    session: { ...instantBundle.session, sharedCluesCount: nextShared },
+                    clues: instantBundle.clues.map((c) =>
+                      c.id === clueId
+                        ? { ...c, isSharedWithFamily: true, discussed, sharedNote }
+                        : c,
+                    ),
+                    campusBoard: instantBundle.campusBoard.map((card) =>
+                      card.familyId === famId ? { ...card, sharedCluesCount: nextShared } : card,
+                    ),
+                  }
+                  saveInstantLocalBundle(famId, nextBundle)
+                  setInstantBundle(nextBundle)
+                }
+              }}
+              onAddContribution={async (payload) => {
+                if (!activeSession) return
+                if (useCloud) {
+                  await addMysteryContributionRecord({
+                    sessionId: activeSession.id,
+                    familyId: famId,
+                    authorUid: `portal_${codePortal.code}`,
+                    authorMemberId: codePortal.memberId,
+                    authorMemberCode: codePortal.code,
+                    authorName: codePortal.fullName,
+                    ...payload,
+                  })
+                  return
+                }
+                if (instantBundle) {
+                  setInstantBundle(
+                    applyLocalContribution(instantBundle, {
+                      authorUid: `portal_${codePortal.code}`,
+                      authorMemberId: codePortal.memberId,
+                      authorName: codePortal.fullName,
+                      ...payload,
+                    }),
+                  )
+                }
+              }}
+              onAdvanceStage={async (nextStage) => {
+                if (!activeSession) return
+                if (useCloud) {
+                  await advanceMysterySessionStageRecord(
+                    activeSession.id,
+                    nextStage,
+                    famId,
+                    actorProof,
+                  )
+                  return
+                }
+                if (instantBundle) {
+                  setInstantBundle(applyLocalStageOrHint(instantBundle, { currentStage: nextStage }))
+                }
+              }}
+              onUnlockHint={async (nextLevel) => {
+                if (!activeSession) return
+                if (useCloud) {
+                  await unlockMysterySessionHintRecord(activeSession.id, nextLevel, actorProof)
+                  return
+                }
+                if (instantBundle) {
+                  setInstantBundle(
+                    applyLocalStageOrHint(instantBundle, { unlockedHintLevel: nextLevel }),
+                  )
+                }
+              }}
+              onSubmitOfficialAnswer={async (payload) => {
+                if (!activeSession) return
+                if (useCloud) {
+                  await submitOfficialMysteryAnswerRecord({
+                    session: activeSession,
+                    actorUid: `portal_${codePortal.code}`,
+                    actorMemberId: codePortal.memberId,
+                    actorMemberCode: codePortal.code,
+                    actorName: codePortal.fullName,
+                    ...payload,
+                  })
+                  return
+                }
+                if (instantBundle) {
+                  const res = await applyLocalSubmission(instantBundle, {
+                    actorUid: `portal_${codePortal.code}`,
+                    actorMemberId: codePortal.memberId,
+                    actorName: codePortal.fullName,
+                    ...payload,
+                  })
+                  setInstantBundle(res.next)
+                }
+              }}
+              onCompleteSession={async () => {
+                if (!activeSession) return
+                if (useCloud) {
+                  await completeMysterySessionRecord(activeSession.id, actorProof)
+                  return
+                }
+                if (instantBundle) {
+                  const nowIso = new Date().toISOString()
+                  const nextBundle: LocalInstantBundle = {
+                    ...instantBundle,
+                    session: {
+                      ...instantBundle.session,
+                      status: 'completed',
+                      completedAt: nowIso,
+                    },
+                    history: [
+                      {
+                        id: instantBundle.session.id,
+                        sessionId: instantBundle.session.id,
+                        seasonId: instantBundle.session.seasonId,
+                        seasonNumber: instantBundle.session.seasonNumber,
+                        weekNumber: instantBundle.session.weekNumber,
+                        mysteryId: instantBundle.session.mysteryId,
+                        mysteryTitle: instantBundle.session.briefingSnapshot.title,
+                        category: instantBundle.session.briefingSnapshot.category,
+                        contentVersion: instantBundle.session.contentVersion,
+                        familyId: famId,
+                        familyName: famName,
+                        meetingDate: instantBundle.session.meetingDate,
+                        isCorrect: Boolean(instantBundle.session.isCorrect),
+                        hintsUsed: instantBundle.session.unlockedHintLevel,
+                        participantCount: instantBundle.session.participantMemberIds.length,
+                        cluesSharedCount: instantBundle.session.sharedCluesCount,
+                        submittedAnswerDisplay:
+                          instantBundle.session.submittedAnswerDisplay ?? 'Submitted',
+                        correctAnswerDisplay:
+                          instantBundle.solution.solution.correctAnswerDisplay,
+                        completedAt: nowIso,
+                      },
+                      ...instantBundle.history,
+                    ],
+                  }
+                  saveInstantLocalBundle(famId, nextBundle)
+                  setInstantBundle(nextBundle)
+                }
+              }}
+              onSendCampusCheer={async (payload) => {
+                if (useCloud || codeMystery.campusBoard.length > 0) {
+                  await sendCampusCheerRecord({
+                    fromFamilyId: famId,
+                    fromFamilyName: famName,
+                    fromMemberId: codePortal.memberId,
+                    fromMemberCode: codePortal.code,
+                    fromMemberName: codePortal.fullName,
+                    ...payload,
+                  })
+                  return
+                }
+                if (instantBundle) {
+                  setInstantBundle(
+                    applyLocalCampusCheer(instantBundle, {
+                      fromFamilyId: famId,
+                      fromFamilyName: famName,
+                      fromMemberId: codePortal.memberId,
+                      fromMemberName: codePortal.fullName,
+                      ...payload,
+                    }),
+                  )
+                }
+              }}
+            />
+          ) : null
         }
       />
     )
@@ -407,29 +802,45 @@ function AuthenticatedWorkspace() {
               familyName={familyName}
               activeSession={memberMystery.activeSession}
               completedCount={memberMystery.history.length}
-              onOpenQuest={() => setMemberMysteryOpen(true)}
+              campusBoard={memberMystery.campusBoard}
+              campusCheers={memberMystery.campusCheers}
+              onOpenQuest={() => {
+                setMemberMysteryInitialTab(undefined)
+                setMemberMysteryOpen(true)
+              }}
+              onOpenCampusHall={() => {
+                setMemberMysteryInitialTab('campus')
+                setMemberMysteryOpen(true)
+              }}
             />
           ) : null
         }
         mysteryFullView={
           memberMysteryOpen && memberMysteryFamilyId ? (
             <MysteryQuestMemberHub
+              familyId={memberMysteryFamilyId}
               familyName={familyName}
               viewerMemberId={profile.memberId}
+              viewerMemberCode={portal.ownMember?.memberCode ?? null}
               viewerName={portal.ownMember?.fullName ?? profile.displayName}
               viewerIsFamilyParent={viewerIsFamilyParent}
               viewerIsLeader={false}
+              familyMembers={portal.familyPeers.map((m) => ({ memberId: m.id, fullName: m.fullName }))}
+              initialTab={memberMysteryInitialTab}
               session={memberMystery.activeSession}
               clues={memberMystery.clues}
               contributions={memberMystery.contributions}
               submission={memberMystery.submission}
               solution={memberMystery.solution}
               history={memberMystery.history}
+              campusBoard={memberMystery.campusBoard}
+              campusCheers={memberMystery.campusCheers}
               onBack={() => setMemberMysteryOpen(false)}
               onShareClue={async (clueId, sharedNote, discussed) => {
                 if (!memberMystery.activeSession) return
                 await shareOwnClueRecord({
                   sessionId: memberMystery.activeSession.id,
+                  familyId: memberMystery.activeSession.familyId,
                   clueId,
                   sharedNote,
                   discussed,
@@ -448,7 +859,11 @@ function AuthenticatedWorkspace() {
               }}
               onAdvanceStage={async (nextStage) => {
                 if (!memberMystery.activeSession) return
-                await advanceMysterySessionStageRecord(memberMystery.activeSession.id, nextStage)
+                await advanceMysterySessionStageRecord(
+                  memberMystery.activeSession.id,
+                  nextStage,
+                  memberMystery.activeSession.familyId,
+                )
               }}
               onUnlockHint={async (nextLevel) => {
                 if (!memberMystery.activeSession) return
@@ -468,6 +883,15 @@ function AuthenticatedWorkspace() {
                 if (!memberMystery.activeSession) return
                 await completeMysterySessionRecord(memberMystery.activeSession.id)
               }}
+              onSendCampusCheer={async (payload) => {
+                await sendCampusCheerRecord({
+                  fromFamilyId: memberMysteryFamilyId,
+                  fromFamilyName: familyName,
+                  fromMemberId: profile.memberId,
+                  fromMemberName: portal.ownMember?.fullName ?? profile.displayName,
+                  ...payload,
+                })
+              }}
             />
           ) : null
         }
@@ -484,13 +908,20 @@ function AuthenticatedWorkspace() {
   const runAction = async <T,>(
     fn: () => Promise<T>,
     successMsg?: string,
-    refreshPortals = false,
+    refreshPortals:
+      | boolean
+      | {
+          onlyFamilyIds?: Iterable<string | null | undefined>
+          onlyMemberIds?: Iterable<string | null | undefined>
+        } = false,
   ): Promise<T> => {
     setDataError('')
     try {
       const result = await fn()
-      if (refreshPortals) {
+      if (refreshPortals === true) {
         await syncMemberPortalsFromFirestore(actor)
+      } else if (refreshPortals) {
+        await syncMemberPortalsFromFirestore(actor, refreshPortals)
       }
       if (successMsg) setFeedback(successMsg)
       return result
@@ -556,10 +987,14 @@ function AuthenticatedWorkspace() {
                 setFeedback(`Added ${input.fullName.trim()} (#${created.memberCode}).`)
               }}
               onUpdateMember={async (input) => {
+                const prevMember = workspace.members.find((m) => m.id === input.memberId)
                 await runAction(
                   () => updateMemberRecord(actor, workspace, input),
                   `Saved ${input.fullName.trim()}.`,
-                  true,
+                  {
+                    onlyMemberIds: [input.memberId],
+                    onlyFamilyIds: [prevMember?.familyId],
+                  },
                 )
               }}
             />
@@ -575,7 +1010,7 @@ function AuthenticatedWorkspace() {
                 await runAction(
                   () => renameFamilyRecord(actor, family, name),
                   `Renamed to ${name.trim()}.`,
-                  true,
+                  { onlyFamilyIds: [family.id] },
                 )
               }}
               onArchiveFamily={async (familyId) => {
@@ -585,24 +1020,29 @@ function AuthenticatedWorkspace() {
                 )
               }}
               onAssignMember={async (memberId, familyId) => {
+                const prevMember = workspace.members.find((m) => m.id === memberId)
                 await runAction(
                   () => assignMemberFamilyRecord(actor, workspace, memberId, familyId),
                   familyId ? 'Assigned.' : 'Unassigned.',
-                  true,
+                  {
+                    onlyMemberIds: [memberId],
+                    onlyFamilyIds: [prevMember?.familyId, familyId],
+                  },
                 )
               }}
               onAssignParent={async (input) => {
                 await runAction(
                   () => assignFamilyParentRecord(actor, workspace, input),
                   'Parent assigned.',
-                  true,
+                  { onlyFamilyIds: [input.familyId], onlyMemberIds: [input.memberId] },
                 )
               }}
               onEndParent={async (assignmentId) => {
+                const target = workspace.parentAssignments.find((p) => p.id === assignmentId)
                 await runAction(
                   () => endFamilyParentRecord(actor, workspace, assignmentId),
                   'Parent ended.',
-                  true,
+                  { onlyFamilyIds: [target?.familyId], onlyMemberIds: [target?.memberId] },
                 )
               }}
               importBusy={seedBusy}
@@ -645,35 +1085,49 @@ function AuthenticatedWorkspace() {
                 return runAction(
                   () => createActivityRecord(actor, workspace, input),
                   `Assigned ${input.name.trim()}.`,
-                  true,
+                  input.familyId ? { onlyFamilyIds: [input.familyId] } : true,
                 )
               }}
               onDeleteActivity={async (activity) => {
                 await runAction(
                   () => deleteActivityRecord(actor, activity),
                   `Removed ${activity.name}.`,
-                  true,
+                  activity.familyId ? { onlyFamilyIds: [activity.familyId] } : true,
                 )
               }}
               onRecordParticipation={async (input) => {
                 await runAction(
                   () => recordMemberParticipation(actor, workspace, input),
                   undefined,
-                  true,
+                  { onlyMemberIds: [input.member.id], onlyFamilyIds: [input.member.familyId] },
                 )
+              }}
+              onBulkRecordParticipation={async (input) => {
+                const res = await runAction(
+                  () => recordBulkMemberParticipation(actor, workspace, input),
+                  undefined,
+                  false,
+                )
+                if (res.updatedCount > 0) {
+                  setFeedback(`Marked ${res.updatedCount} members participated.`)
+                }
               }}
               onRecordPointTx={async (input) => {
                 await runAction(
                   () => recordManualPointTransaction(actor, input),
                   'Points recorded.',
-                  true,
+                  input.memberId || input.familyIdAtTime
+                    ? { onlyMemberIds: [input.memberId], onlyFamilyIds: [input.familyIdAtTime] }
+                    : true,
                 )
               }}
               onReverseTx={async (tx, reason) => {
                 await runAction(
                   () => reversePointTransactionRecord(actor, tx, reason),
                   'Reversed.',
-                  true,
+                  tx.memberId || tx.familyIdAtTime
+                    ? { onlyMemberIds: [tx.memberId], onlyFamilyIds: [tx.familyIdAtTime] }
+                    : true,
                 )
               }}
               onResetAllPointsTo50={async () => {
@@ -695,28 +1149,30 @@ function AuthenticatedWorkspace() {
               sessions={leaderMystery.sessions}
               cluesBySessionId={leaderMystery.cluesBySessionId}
               history={leaderMystery.history}
+              campusBoard={leaderMystery.campusBoard}
+              campusCheers={leaderMystery.campusCheers}
               onSeedSeason1Catalog={async () => {
                 await runAction(
                   () => seedSeason1CatalogToFirestore(actor),
-                  'Synced 52-week Season 1 Mystery Quest catalog.',
+                  '52 የአማርኛ የቤተሰብ ሚስጥር ጨዋታዎች ተዘምነዋል።',
                 )
               }}
               onCreateSeason={async (payload) => {
                 await runAction(
                   () => createMysterySeasonRecord(actor, payload),
-                  `Created Season ${payload.seasonNumber}.`,
+                  `ምዕራፍ ${payload.seasonNumber} ተፈጥሯል።`,
                 )
               }}
               onSaveMystery={async (mystery) => {
                 await runAction(
                   () => saveMysteryDefinitionRecord(actor, mystery, leaderMystery.library),
-                  `Saved mystery "${mystery.title}".`,
+                  `«${mystery.title}» ተቀምጧል።`,
                 )
               }}
               onUpdateMysteryStatus={async (mysteryId, status) => {
                 await runAction(
                   () => updateMysteryStatusRecord(actor, mysteryId, status),
-                  `Updated mystery status to ${status}.`,
+                  'የጨዋታው ሁኔታ ተዘምኗል።',
                 )
               }}
               onScheduleSession={async (payload) => {
@@ -727,25 +1183,41 @@ function AuthenticatedWorkspace() {
                       existingSessions: leaderMystery.sessions,
                       existingHistory: leaderMystery.history,
                     }),
-                  `Assigned "${payload.mystery.title}" to ${payload.family.name}.`,
+                  `«${payload.mystery.title}» ለ${payload.family.name} ተመድቧል።`,
+                )
+              }}
+              onLaunchAllFamilies={async (payload) => {
+                return runAction(
+                  () =>
+                    launchWeeklyMysteryForAllFamilies(actor, {
+                      ...payload,
+                      families: workspace.families,
+                      members: workspace.members,
+                      library: leaderMystery.library,
+                      existingSessions: leaderMystery.sessions,
+                      existingHistory: leaderMystery.history,
+                    }),
+                  `ሳምንት ${payload.weekNumber} ለሁሉም ንቁ ቤተሰቦች ተልኳል!`,
                 )
               }}
               onUpdateSessionStatus={async (sessionId, status) => {
+                const famId = leaderMystery.sessions.find((s) => s.id === sessionId)?.familyId
                 await runAction(
-                  () => updateMysterySessionStatusRecord(sessionId, status),
-                  `Session updated to ${status}.`,
+                  () => updateMysterySessionStatusRecord(sessionId, status, famId),
+                  'የጨዋታው ሁኔታ ተቀይሯል።',
                 )
               }}
               onAdvanceSessionStage={async (sessionId, nextStage) => {
+                const famId = leaderMystery.sessions.find((s) => s.id === sessionId)?.familyId
                 await runAction(
-                  () => advanceMysterySessionStageRecord(sessionId, nextStage),
-                  `Session advanced to Stage ${nextStage}.`,
+                  () => advanceMysterySessionStageRecord(sessionId, nextStage, famId),
+                  `ጨዋታው ወደ ደረጃ ${nextStage} አልፏል።`,
                 )
               }}
               onUnlockSessionHint={async (sessionId, nextLevel) => {
                 await runAction(
                   () => unlockMysterySessionHintRecord(sessionId, nextLevel),
-                  `Unlocked Hint ${nextLevel}.`,
+                  `ፍንጭ ${nextLevel} ተከፍቷል።`,
                 )
               }}
               onReleaseOrReassignClue={async (payload) => {
@@ -755,7 +1227,7 @@ function AuthenticatedWorkspace() {
                 if (!existingClue) return
                 await runAction(
                   () => releaseOrReassignClueRecord({ ...payload, existingClue }),
-                  'Updated clue assignment.',
+                  'የፍንጩ ምደባ ተዘምኗል።',
                 )
               }}
               onAddLateMember={async (payload) => {
@@ -767,19 +1239,33 @@ function AuthenticatedWorkspace() {
                       existingClues,
                       member: payload.member,
                     }),
-                  `Added ${payload.member.fullName} to session.`,
+                  `${payload.member.fullName} ወደ ጨዋታው ገብቷል።`,
                 )
               }}
               onAuthorizeReveal={async (sessionId) => {
+                const famId = leaderMystery.sessions.find((s) => s.id === sessionId)?.familyId
                 await runAction(
-                  () => authorizeMysteryRevealRecord(sessionId),
-                  'Solution revealed for family.',
+                  () => authorizeMysteryRevealRecord(sessionId, famId),
+                  'መልሱ ለቤተሰቡ ተገልጧል።',
                 )
               }}
               onCompleteSession={async (sessionId) => {
                 await runAction(
                   () => completeMysterySessionRecord(sessionId),
-                  'Session completed and archived to family history.',
+                  'ጨዋታው ተጠናቆ በታሪክ ተመዝግቧል።',
+                )
+              }}
+              onSendCampusCheer={async (payload) => {
+                await runAction(
+                  () =>
+                    sendCampusCheerRecord({
+                      fromFamilyId: 'department',
+                      fromFamilyName: 'ፍቅር ማካፈል ዲፓርትመንት',
+                      fromMemberId: null,
+                      fromMemberName: profile.displayName || 'የዲፓርትመንት መሪ',
+                      ...payload,
+                    }),
+                  `ማበረታቻ ለ${payload.toFamilyName} ተልኳል።`,
                 )
               }}
             />
@@ -801,7 +1287,7 @@ function AuthenticatedWorkspace() {
                   `Updated ${input.targetUser.email}.`,
                 )
               }}
-              onBuildBackupPayload={() => buildBackupPayloadFromWorkspace(actor, workspace)}
+              onBuildBackupPayload={() => loadCompleteBackupPayloadFromFirestore(actor)}
             />
           ) : null}
         </>

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   Bell,
   BellRing,
@@ -8,11 +8,15 @@ import {
   ChevronRight,
   Clock,
   LogOut,
+  MessageSquare,
+  Phone,
+  Search,
   Trash2,
   Users,
   X,
 } from 'lucide-react'
 import type { MemberCodePortalDoc, MemberPortalData, UserProfileDoc } from '../firebase/types'
+import { subscribeMemberPortalByCode, updateMemberPortalPhoto } from '../firebase/repository'
 import {
   ACTIVITY_CATEGORY_LABELS,
   DEFAULT_MEMBER_STARTING_POINTS,
@@ -23,6 +27,8 @@ import { formatAddisDate, todayAddisIsoDate } from '../data/dateUtils'
 import { compressProfileImageFile } from '../data/imageCompress'
 import {
   computeEvaluationFromRate,
+  extractPrimaryPhoneForDial,
+  isValidMemberCode,
   type PortalActivitySummary,
 } from '../data/memberCodeModel'
 import {
@@ -61,6 +67,10 @@ function getInitials(fullName: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
 }
 
+function sanitizePhoneHref(phone: string): string {
+  return extractPrimaryPhoneForDial(phone)
+}
+
 export function CodeMemberProfileView({
   portal,
   onUpdatePhoto,
@@ -71,6 +81,7 @@ export function CodeMemberProfileView({
 }: CodeMemberProfileProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all')
+  const [childQuery, setChildQuery] = useState('')
   const [selectedTask, setSelectedTask] = useState<PortalActivitySummary | null>(null)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [photoError, setPhotoError] = useState('')
@@ -137,6 +148,26 @@ export function CodeMemberProfileView({
     () => portal.familyMembers.filter((m) => m.memberId !== portal.memberId),
     [portal.familyMembers, portal.memberId],
   )
+
+  const isParent = portal.isFamilyParent === true
+  const parentChildren = useMemo(
+    () => (isParent ? (portal.childrenContacts ?? []).filter((c) => !c.isCoParent) : []),
+    [isParent, portal.childrenContacts],
+  )
+  const coParents = useMemo(
+    () => (isParent ? (portal.childrenContacts ?? []).filter((c) => c.isCoParent) : []),
+    [isParent, portal.childrenContacts],
+  )
+  const filteredChildren = useMemo(() => {
+    const q = childQuery.trim().toLowerCase()
+    if (!q) return parentChildren
+    return parentChildren.filter(
+      (c) =>
+        c.fullName.toLowerCase().includes(q) ||
+        c.phoneNumber.toLowerCase().includes(q) ||
+        (c.memberCode ?? '').includes(q),
+    )
+  }, [parentChildren, childQuery])
 
   const openTaskDetails = (task: PortalActivitySummary) => {
     markSeen(task.activityId)
@@ -222,7 +253,7 @@ export function CodeMemberProfileView({
               type="button"
               className="ls-avatar-trigger"
               onClick={() => fileInputRef.current?.click()}
-              disabled={photoBusy}
+              disabled={photoBusy || portal.status === 'inactive'}
               aria-label="Change profile photo"
             >
               {portal.photoDataUrl ? (
@@ -251,31 +282,45 @@ export function CodeMemberProfileView({
             <div className="ls-identity-top">
               <h1 className="ls-profile-name">{portal.fullName}</h1>
               <span className="ls-code-tag ls-mono">#{portal.code}</span>
+              {portal.status === 'inactive' ? (
+                <span className="ls-status-pill ls-status-missed">Inactive</span>
+              ) : null}
+              {isParent && portal.status === 'active' ? (
+                <span className="ls-parent-badge" data-testid="parent-role-badge">
+                  {portal.parentRole === 'mother' ? 'Family Mother' : 'Family Father'}
+                </span>
+              ) : null}
             </div>
             <p className="ls-profile-family">
               {portal.familyName ?? 'Unassigned'}
             </p>
-            <div className="ls-photo-actions">
-              <button
-                type="button"
-                className="ls-text-btn"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={photoBusy}
-              >
-                {photoBusy ? 'Saving…' : portal.photoDataUrl ? 'Change photo' : 'Add photo'}
-              </button>
-              {portal.photoDataUrl ? (
+            {portal.status === 'inactive' ? (
+              <p className="ls-error-line" role="status">
+                This membership is currently marked inactive. Contact a department leader if you need it restored.
+              </p>
+            ) : (
+              <div className="ls-photo-actions">
                 <button
                   type="button"
-                  className="ls-text-btn ls-text-danger"
-                  onClick={handleRemovePhoto}
+                  className="ls-text-btn"
+                  onClick={() => fileInputRef.current?.click()}
                   disabled={photoBusy}
                 >
-                  <Trash2 size={13} aria-hidden="true" />
-                  <span>Remove</span>
+                  {photoBusy ? 'Saving…' : portal.photoDataUrl ? 'Change photo' : 'Add photo'}
                 </button>
-              ) : null}
-            </div>
+                {portal.photoDataUrl ? (
+                  <button
+                    type="button"
+                    className="ls-text-btn ls-text-danger"
+                    onClick={handleRemovePhoto}
+                    disabled={photoBusy}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
+                ) : null}
+              </div>
+            )}
             {photoError ? (
               <p className="ls-error-line" role="alert">
                 {photoError}
@@ -307,6 +352,142 @@ export function CodeMemberProfileView({
             <span className="ls-score-sub">{portal.evaluationLabel}</span>
           </div>
         </section>
+
+        {isParent ? (
+          <section
+            className="ls-sheet ls-parent-directory"
+            aria-labelledby="ls-children-heading"
+            data-testid="parent-children-directory"
+          >
+            <div className="ls-sheet-head">
+              <div>
+                <h2 id="ls-children-heading" className="ls-sheet-title">
+                  My Children
+                </h2>
+                <p className="ls-muted-sm">
+                  {portal.familyName ?? 'Your family'} · {parentChildren.length}{' '}
+                  {parentChildren.length === 1 ? 'child' : 'children'} — tap Call or Text to check in
+                </p>
+              </div>
+              <span className="ls-meta-mono ls-mono">
+                <Phone size={13} aria-hidden="true" /> {parentChildren.filter((c) => Boolean(c.phoneNumber)).length}/{parentChildren.length}
+              </span>
+            </div>
+
+            {parentChildren.length > 5 ? (
+              <div className="ls-child-search-wrap">
+                <Search size={15} className="ls-child-search-icon" aria-hidden="true" />
+                <input
+                  type="search"
+                  className="ls-input ls-child-search-input"
+                  value={childQuery}
+                  onChange={(e) => setChildQuery(e.target.value)}
+                  placeholder="Find a child by name, phone, or ID…"
+                  aria-label="Search children"
+                />
+              </div>
+            ) : null}
+
+            {filteredChildren.length === 0 ? (
+              <p className="ls-muted-sm">
+                {parentChildren.length === 0
+                  ? 'No children assigned to your family yet.'
+                  : 'No child matches your search.'}
+              </p>
+            ) : (
+              <ul className="ls-children-list">
+                {filteredChildren.map((child) => {
+                  const dial = sanitizePhoneHref(child.phoneNumber)
+                  return (
+                    <li
+                      key={child.memberId}
+                      className="ls-child-row"
+                      data-testid={`parent-child-row-${child.memberId}`}
+                    >
+                      <div className="ls-child-info">
+                        <div className="ls-child-name-line">
+                          <span className="ls-row-title">{child.fullName}</span>
+                          {child.memberCode ? (
+                            <span className="ls-child-code ls-mono">#{child.memberCode}</span>
+                          ) : null}
+                        </div>
+                        <p className={`ls-child-phone ls-mono ${child.phoneNumber ? '' : 'ls-muted-sm'}`}>
+                          {child.phoneNumber || 'No phone on file'}
+                        </p>
+                      </div>
+                      {dial ? (
+                        <div className="ls-contact-actions">
+                          <a
+                            href={`tel:${dial}`}
+                            className="ls-contact-btn ls-contact-call"
+                            aria-label={`Call ${child.fullName}`}
+                          >
+                            <Phone size={14} aria-hidden="true" />
+                            <span>Call</span>
+                          </a>
+                          <a
+                            href={`sms:${dial}`}
+                            className="ls-contact-btn ls-contact-sms"
+                            aria-label={`Text ${child.fullName}`}
+                          >
+                            <MessageSquare size={14} aria-hidden="true" />
+                            <span>Text</span>
+                          </a>
+                        </div>
+                      ) : null}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+
+            {coParents.length > 0 ? (
+              <div className="ls-subblock ls-coparent-block">
+                <h3 className="ls-sublabel">Co-Parent</h3>
+                <ul className="ls-children-list">
+                  {coParents.map((cp) => {
+                    const dial = sanitizePhoneHref(cp.phoneNumber)
+                    return (
+                      <li key={cp.memberId} className="ls-child-row ls-child-row-coparent">
+                        <div className="ls-child-info">
+                          <div className="ls-child-name-line">
+                            <span className="ls-row-title">{cp.fullName}</span>
+                            <span className="ls-muted-sm">
+                              {cp.parentRole === 'mother' ? 'Family Mother' : 'Family Father'}
+                            </span>
+                          </div>
+                          <p className={`ls-child-phone ls-mono ${cp.phoneNumber ? '' : 'ls-muted-sm'}`}>
+                            {cp.phoneNumber || 'No phone on file'}
+                          </p>
+                        </div>
+                        {dial ? (
+                          <div className="ls-contact-actions">
+                            <a
+                              href={`tel:${dial}`}
+                              className="ls-contact-btn ls-contact-call"
+                              aria-label={`Call ${cp.fullName}`}
+                            >
+                              <Phone size={14} aria-hidden="true" />
+                              <span>Call</span>
+                            </a>
+                            <a
+                              href={`sms:${dial}`}
+                              className="ls-contact-btn ls-contact-sms"
+                              aria-label={`Text ${cp.fullName}`}
+                            >
+                              <MessageSquare size={14} aria-hidden="true" />
+                              <span>Text</span>
+                            </a>
+                          </div>
+                        ) : null}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
 
         {mysteryEntrySlot ?? null}
 
@@ -539,9 +720,24 @@ export function MemberPortalView({
   mysteryEntrySlot,
   mysteryFullView,
 }: LegacyMemberPortalProps) {
+  const memberCode = portal.ownMember?.memberCode ?? null
+  const validCode = isValidMemberCode(memberCode) ? memberCode : null
+  const [liveCodePortal, setLiveCodePortal] = useState<MemberCodePortalDoc | null>(null)
   const [localPhoto, setLocalPhoto] = useState<string | null>(
     portal.ownMember?.photoDataUrl ?? null,
   )
+
+  useEffect(() => {
+    if (!validCode || previewBanner) return
+    const unsub = subscribeMemberPortalByCode(
+      validCode,
+      (docData) => {
+        if (docData) setLiveCodePortal(docData)
+      },
+      () => {},
+    )
+    return unsub
+  }, [validCode, previewBanner])
 
   const basePoints = portal.approvedPolicy?.startingPoints ?? DEFAULT_MEMBER_STARTING_POINTS
   const txSum = portal.ownTransactions.reduce((sum, tx) => sum + tx.amount, 0)
@@ -555,16 +751,25 @@ export function MemberPortalView({
   const attendanceRate = recorded.length > 0 ? Math.round((attended / recorded.length) * 100) : 0
 
   const partMap = new Map(portal.ownParticipations.map((p) => [p.activityId, p.status]))
-  const snapshot: MemberCodePortalDoc = {
-    code: portal.ownMember?.memberCode ?? '---',
+  const myParentAssignment = portal.familyParents.find(
+    (p) =>
+      p.status === 'current' &&
+      ((portal.ownMember && p.memberId === portal.ownMember.id) ||
+        profile.parentFamilyIds.includes(p.familyId)),
+  )
+  const fallbackSnapshot: MemberCodePortalDoc = {
+    code: validCode ?? '---',
     memberId: portal.ownMember?.id ?? profile.uid,
     fullName: portal.ownMember?.fullName ?? profile.displayName,
     status: portal.ownMember?.status ?? 'active',
     photoDataUrl: localPhoto,
     familyId: portal.ownFamily?.id ?? null,
     familyName: portal.ownFamily?.name ?? null,
+    isFamilyParent: Boolean(myParentAssignment) || profile.parentFamilyIds.length > 0,
+    parentRole: myParentAssignment?.role ?? null,
     parents: portal.familyParents.map((p) => ({ name: p.parentName, role: p.role })),
     familyMembers: portal.familyPeers.map((m) => ({ memberId: m.id, fullName: m.fullName })),
+    childrenContacts: [],
     individualPoints,
     familyPoints,
     evaluationLabel: computeEvaluationFromRate(recorded.length, attendanceRate),
@@ -584,10 +789,20 @@ export function MemberPortalView({
     updatedAt: portal.ownMember?.updatedAt ?? '',
   }
 
+  // Prefer the leader-synced memberPortals/{code} snapshot when available so Google-signed-in
+  // parents also see their children's Call/Text contacts, true family average points, and saved photo.
+  const effectivePortal: MemberCodePortalDoc = liveCodePortal ?? fallbackSnapshot
+
   return (
     <CodeMemberProfileView
-      portal={snapshot}
-      onUpdatePhoto={async (url) => setLocalPhoto(url)}
+      portal={effectivePortal}
+      onUpdatePhoto={async (url) => {
+        if (validCode && !previewBanner) {
+          await updateMemberPortalPhoto(validCode, url)
+          setLiveCodePortal((prev) => (prev ? { ...prev, photoDataUrl: url } : prev))
+        }
+        setLocalPhoto(url)
+      }}
       onSignOut={onSignOut}
       previewBanner={previewBanner}
       mysteryEntrySlot={mysteryEntrySlot}

@@ -271,24 +271,43 @@ export function AccessPendingScreen({
         ) : null}
 
         {emailVerified && !isBlocked && !canInitializeFirstLeader ? (
-          <form className="ls-form" onSubmit={handleClaim}>
-            <div className="ls-field">
-              <label htmlFor="ls-invite-code">Invite code</label>
-              <input
-                id="ls-invite-code"
-                type="text"
-                placeholder="LS-XXXXXX-XXXXXX"
-                className="ls-mono"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                required
-              />
-            </div>
-            <button type="submit" className="ls-btn ls-btn-primary ls-btn-full" disabled={busy}>
-              <KeyRound size={16} aria-hidden="true" />
-              <span>{busy ? 'Verifying…' : 'Activate'}</span>
+          <div className="ls-form">
+            <p className="ls-muted-sm" style={{ margin: 0, lineHeight: 1.5 }}>
+              <strong>Regular family members don’t need a Google account or invite code.</strong>{' '}
+              Sign in with your <strong>3-Digit Member ID</strong> to view your profile and play
+              Family Mystery Quest immediately.
+            </p>
+            <button
+              type="button"
+              className="ls-btn ls-btn-primary ls-btn-full"
+              onClick={onSignOut}
+              data-testid="ls-switch-to-member-code-btn"
+            >
+              <ArrowRight size={16} aria-hidden="true" />
+              <span>Play &amp; View Profile with 3-Digit ID Instead</span>
             </button>
-          </form>
+
+            <hr style={{ border: 0, borderTop: '1px solid var(--ls-border, #e2e8f0)', margin: '4px 0' }} />
+
+            <form className="ls-form" onSubmit={handleClaim}>
+              <div className="ls-field">
+                <label htmlFor="ls-invite-code">Leader / Admin Invite Code (given by your leader, not emailed)</label>
+                <input
+                  id="ls-invite-code"
+                  type="text"
+                  placeholder="LS-XXXXXX-XXXXXX"
+                  className="ls-mono"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  required
+                />
+              </div>
+              <button type="submit" className="ls-btn ls-btn-ghost ls-btn-full" disabled={busy}>
+                <KeyRound size={16} aria-hidden="true" />
+                <span>{busy ? 'Verifying…' : 'Activate Admin Invite'}</span>
+              </button>
+            </form>
+          </div>
         ) : null}
 
         {error || authError ? (

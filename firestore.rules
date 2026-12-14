@@ -479,7 +479,7 @@ service cloud.firestore {
       let d = incoming();
       return isValidMemberCode(code)
         && d.keys().hasAll(['code', 'memberId', 'fullName', 'status', 'parents', 'familyMembers', 'individualPoints', 'familyPoints', 'evaluationLabel', 'attendanceRate', 'activities', 'updatedAt'])
-        && d.keys().hasOnly(['code', 'memberId', 'fullName', 'status', 'photoDataUrl', 'familyId', 'familyName', 'parents', 'familyMembers', 'individualPoints', 'familyPoints', 'evaluationLabel', 'attendanceRate', 'activities', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'memberId', 'fullName', 'status', 'photoDataUrl', 'familyId', 'familyName', 'isFamilyParent', 'parentRole', 'parents', 'familyMembers', 'childrenContacts', 'individualPoints', 'familyPoints', 'evaluationLabel', 'attendanceRate', 'activities', 'updatedAt'])
         && d.code == code
         && isValidId(d.memberId)
         && isNonEmptyString(d.fullName, 160)
@@ -487,8 +487,12 @@ service cloud.firestore {
         && isOptionalPhotoDataUrl(d, 'photoDataUrl')
         && isOptionalId(d, 'familyId')
         && isOptionalString(d, 'familyName', 160)
+        && (!('isFamilyParent' in d) || d.isFamilyParent is bool)
+        && (!('parentRole' in d) || d.parentRole == null || d.parentRole in ['mother', 'father'])
         && d.parents is list && d.parents.size() <= 10
         && d.familyMembers is list && d.familyMembers.size() <= 60
+        && (!('childrenContacts' in d) || (d.childrenContacts is list && d.childrenContacts.size() <= 60))
+        && (!('childrenContacts' in d) || d.childrenContacts.size() == 0 || ('isFamilyParent' in d && d.isFamilyParent == true))
         && d.individualPoints is int && d.individualPoints >= -100000 && d.individualPoints <= 100000
         && d.familyPoints is int && d.familyPoints >= -100000 && d.familyPoints <= 100000
         && isNonEmptyString(d.evaluationLabel, 40)
@@ -500,6 +504,7 @@ service cloud.firestore {
     function isValidPortalPhotoPatch(code) {
       let d = incoming();
       return isValidMemberCode(code)
+        && existing().status == 'active'
         && d.diff(existing()).affectedKeys().hasOnly(['photoDataUrl', 'updatedAt'])
         && isOptionalPhotoDataUrl(d, 'photoDataUrl')
         && d.updatedAt == request.time;
@@ -811,7 +816,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // FAMILY MYSTERY QUEST HELPERS & ZERO-TRUST RULES (COLLECTIONS 17–24)
+    // FAMILY MYSTERY QUEST HELPERS & ZERO-TRUST RULES (COLLECTIONS 17–26)
     // =========================================================================
 
     function isFamilyParentFor(familyId) {
@@ -827,6 +832,26 @@ service cloud.firestore {
           sessionData.get('representativeMemberId', null) == null
         )
       );
+    }
+
+    // Verifies a 3-digit Member ID against the leader-authored memberPortals/{code} lookup doc.
+    // Explicitly requires status == 'active' so inactivated members lose Mystery Quest write access immediately.
+    function isPortalMemberOfFamily(code, memberId, familyId) {
+      return isValidMemberCode(code)
+        && isValidId(memberId)
+        && isValidId(familyId)
+        && exists(/databases/$(database)/documents/memberPortals/$(code))
+        && get(/databases/$(database)/documents/memberPortals/$(code)).data.status == 'active'
+        && get(/databases/$(database)/documents/memberPortals/$(code)).data.memberId == memberId
+        && get(/databases/$(database)/documents/memberPortals/$(code)).data.familyId == familyId;
+    }
+
+    function isVerifiedPortalCode(code, memberId) {
+      return isValidMemberCode(code)
+        && isValidId(memberId)
+        && exists(/databases/$(database)/documents/memberPortals/$(code))
+        && get(/databases/$(database)/documents/memberPortals/$(code)).data.status == 'active'
+        && get(/databases/$(database)/documents/memberPortals/$(code)).data.memberId == memberId;
     }
 
     function isValidMysterySeason(seasonId, isCreate) {
@@ -877,7 +902,7 @@ service cloud.firestore {
     function isValidMysterySessionCreate(sessionId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'status', 'currentStage', 'unlockedHintLevel', 'participantMemberIds', 'totalCluesCount', 'sharedCluesCount', 'answerSalt', 'acceptedAnswerHashes', 'briefingSnapshot', 'createdAt', 'createdBy', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'status', 'currentStage', 'unlockedHintLevel', 'representativeMemberId', 'representativeName', 'participantMemberIds', 'totalCluesCount', 'sharedCluesCount', 'answerSalt', 'acceptedAnswerHashes', 'briefingSnapshot', 'submittedAt', 'submittedByUid', 'submittedByName', 'submittedAnswerDisplay', 'submittedExplanation', 'isCorrect', 'revealedAt', 'completedAt', 'createdAt', 'createdBy', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'status', 'currentStage', 'unlockedHintLevel', 'representativeMemberId', 'representativeName', 'participantMemberIds', 'totalCluesCount', 'sharedCluesCount', 'answerSalt', 'acceptedAnswerHashes', 'briefingSnapshot', 'submittedAt', 'submittedByUid', 'submittedByName', 'submittedAnswerDisplay', 'submittedExplanation', 'isCorrect', 'revealedAt', 'completedAt', 'lastActorMemberCode', 'lastActorMemberId', 'createdAt', 'createdBy', 'updatedAt'])
         && d.id == sessionId
         && isValidId(d.id)
         && isValidId(d.seasonId)
@@ -925,7 +950,7 @@ service cloud.firestore {
     function isValidMysteryClueCreate(sessionId, clueId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'sessionId', 'familyId', 'clueId', 'title', 'evidenceType', 'stage', 'whyItMatters', 'content', 'assignedMemberName', 'assignedRole', 'isFallbackClue', 'isSharedWithFamily', 'discussed', 'sharedNote', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'clueId', 'title', 'evidenceType', 'stage', 'whyItMatters', 'content', 'assignedMemberId', 'assignedMemberName', 'assignedRole', 'isFallbackClue', 'isSharedWithFamily', 'discussed', 'sharedNote', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'clueId', 'title', 'evidenceType', 'stage', 'whyItMatters', 'content', 'assignedMemberId', 'assignedMemberCode', 'assignedMemberName', 'assignedRole', 'isFallbackClue', 'isSharedWithFamily', 'discussed', 'sharedNote', 'actorMemberCode', 'updatedAt'])
         && d.id == clueId
         && d.sessionId == sessionId
         && isValidId(d.id)
@@ -938,6 +963,7 @@ service cloud.firestore {
         && isNonEmptyString(d.whyItMatters, 500)
         && isNonEmptyString(d.content, 1500)
         && isOptionalId(d, 'assignedMemberId')
+        && isOptionalMemberCode(d, 'assignedMemberCode')
         && isNonEmptyString(d.assignedMemberName, 160)
         && isNonEmptyString(d.assignedRole, 60)
         && d.isFallbackClue is bool
@@ -949,27 +975,29 @@ service cloud.firestore {
 
     function isValidMysteryClueOwnerSharePatch() {
       let d = incoming();
-      return d.diff(existing()).affectedKeys().hasOnly(['isSharedWithFamily', 'discussed', 'sharedNote', 'updatedAt'])
+      return d.diff(existing()).affectedKeys().hasOnly(['isSharedWithFamily', 'discussed', 'sharedNote', 'actorMemberCode', 'updatedAt'])
         && d.isSharedWithFamily is bool
         && (existing().isSharedWithFamily == false || d.isSharedWithFamily == true)
         && d.discussed is bool
         && d.sharedNote is string && d.sharedNote.size() <= 400
+        && isOptionalMemberCode(d, 'actorMemberCode')
         && d.updatedAt == request.time;
     }
 
     function isValidMysteryContribution(sessionId, contribId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'sessionId', 'familyId', 'authorUid', 'authorName', 'kind', 'text', 'isVoluntary', 'createdAt'])
-        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'authorUid', 'authorMemberId', 'authorName', 'kind', 'targetRef', 'text', 'isVoluntary', 'createdAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'authorUid', 'authorMemberId', 'authorMemberCode', 'authorName', 'kind', 'targetRef', 'text', 'isVoluntary', 'createdAt'])
         && d.id == contribId
         && d.sessionId == sessionId
         && isValidId(d.id)
         && isValidId(d.sessionId)
         && isValidId(d.familyId)
-        && d.authorUid == request.auth.uid
+        && isValidId(d.authorUid)
         && isOptionalId(d, 'authorMemberId')
+        && isOptionalMemberCode(d, 'authorMemberCode')
         && isNonEmptyString(d.authorName, 160)
-        && d.kind in ['interpretation', 'contradiction', 'lead-note', 'team-decision', 'reflection']
+        && d.kind in ['interpretation', 'contradiction', 'lead-note', 'lead-vote', 'team-decision', 'reflection', 'encouragement']
         && isOptionalString(d, 'targetRef', 160)
         && isNonEmptyString(d.text, 500)
         && d.isVoluntary is bool
@@ -979,7 +1007,7 @@ service cloud.firestore {
     function isValidMysteryOfficialSubmission(sessionId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'sessionId', 'familyId', 'seasonId', 'mysteryId', 'contentVersion', 'submittedByUid', 'submittedByName', 'answerNormalized', 'answerDisplay', 'reasoningNote', 'hintsUsed', 'isCorrect', 'submittedAt'])
-        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'seasonId', 'mysteryId', 'contentVersion', 'submittedByUid', 'submittedByMemberId', 'submittedByName', 'answerNormalized', 'answerDisplay', 'reasoningNote', 'hintsUsed', 'isCorrect', 'submittedAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'familyId', 'seasonId', 'mysteryId', 'contentVersion', 'submittedByUid', 'submittedByMemberId', 'submittedByMemberCode', 'submittedByName', 'answerNormalized', 'answerDisplay', 'reasoningNote', 'hintsUsed', 'isCorrect', 'submittedAt'])
         && d.id == 'official'
         && d.sessionId == sessionId
         && isValidId(d.sessionId)
@@ -987,8 +1015,9 @@ service cloud.firestore {
         && isValidId(d.seasonId)
         && isValidId(d.mysteryId)
         && d.contentVersion is int && d.contentVersion >= 1
-        && d.submittedByUid == request.auth.uid
+        && isValidId(d.submittedByUid)
         && isOptionalId(d, 'submittedByMemberId')
+        && isOptionalMemberCode(d, 'submittedByMemberCode')
         && isNonEmptyString(d.submittedByName, 160)
         && isNonEmptyString(d.answerNormalized, 300)
         && isNonEmptyString(d.answerDisplay, 300)
@@ -1014,7 +1043,7 @@ service cloud.firestore {
     function isValidMysteryHistoryDoc(historyId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'sessionId', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'mysteryTitle', 'category', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'isCorrect', 'hintsUsed', 'participantCount', 'cluesSharedCount', 'submittedAnswerDisplay', 'correctAnswerDisplay', 'completedAt'])
-        && d.keys().hasOnly(['id', 'sessionId', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'mysteryTitle', 'category', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'isCorrect', 'hintsUsed', 'participantCount', 'cluesSharedCount', 'submittedAnswerDisplay', 'correctAnswerDisplay', 'completedAt'])
+        && d.keys().hasOnly(['id', 'sessionId', 'seasonId', 'seasonNumber', 'weekNumber', 'mysteryId', 'mysteryTitle', 'category', 'contentVersion', 'familyId', 'familyName', 'meetingDate', 'isCorrect', 'hintsUsed', 'participantCount', 'cluesSharedCount', 'submittedAnswerDisplay', 'correctAnswerDisplay', 'completedByMemberCode', 'completedByMemberId', 'completedAt'])
         && d.id == historyId
         && d.sessionId == historyId
         && isValidId(d.id)
@@ -1034,12 +1063,57 @@ service cloud.firestore {
         && d.cluesSharedCount is int && d.cluesSharedCount >= 0 && d.cluesSharedCount <= 30
         && isNonEmptyString(d.submittedAnswerDisplay, 300)
         && isNonEmptyString(d.correctAnswerDisplay, 300)
+        && isOptionalMemberCode(d, 'completedByMemberCode')
+        && isOptionalId(d, 'completedByMemberId')
         && d.completedAt == request.time;
+    }
+
+    function isValidCampusFamilyCard(familyId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'familyId', 'familyName', 'status', 'currentStage', 'sharedCluesCount', 'totalCluesCount', 'solvedCount', 'cheerCount', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'familyId', 'familyName', 'activeSessionId', 'activeWeekNumber', 'activeMysteryTitle', 'activeCategory', 'status', 'currentStage', 'sharedCluesCount', 'totalCluesCount', 'solvedCount', 'lastSolvedTitle', 'cheerCount', 'actorMemberCode', 'actorMemberId', 'updatedAt'])
+        && d.id == familyId
+        && d.familyId == familyId
+        && isValidId(d.familyId)
+        && isNonEmptyString(d.familyName, 160)
+        && isOptionalId(d, 'activeSessionId')
+        && isOptionalInt(d, 'activeWeekNumber')
+        && isOptionalString(d, 'activeMysteryTitle', 180)
+        && isOptionalString(d, 'activeCategory', 60)
+        && d.status in ['waiting', 'scheduled', 'active', 'paused', 'submitted', 'revealed', 'completed']
+        && d.currentStage is int && d.currentStage >= 1 && d.currentStage <= 4
+        && d.sharedCluesCount is int && d.sharedCluesCount >= 0 && d.sharedCluesCount <= 30
+        && d.totalCluesCount is int && d.totalCluesCount >= 0 && d.totalCluesCount <= 30
+        && d.solvedCount is int && d.solvedCount >= 0 && d.solvedCount <= 500
+        && isOptionalString(d, 'lastSolvedTitle', 180)
+        && d.cheerCount is int && d.cheerCount >= 0 && d.cheerCount <= 100000
+        && isOptionalMemberCode(d, 'actorMemberCode')
+        && isOptionalId(d, 'actorMemberId')
+        && d.updatedAt == request.time;
+    }
+
+    function isValidCampusCheer(cheerId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'fromFamilyId', 'fromFamilyName', 'fromMemberName', 'toFamilyId', 'toFamilyName', 'kind', 'message', 'createdAt'])
+        && d.keys().hasOnly(['id', 'fromFamilyId', 'fromFamilyName', 'fromMemberId', 'fromMemberCode', 'fromMemberName', 'toFamilyId', 'toFamilyName', 'kind', 'message', 'createdAt'])
+        && d.id == cheerId
+        && isValidId(d.id)
+        && isValidId(d.fromFamilyId)
+        && isNonEmptyString(d.fromFamilyName, 160)
+        && isOptionalId(d, 'fromMemberId')
+        && isOptionalMemberCode(d, 'fromMemberCode')
+        && isNonEmptyString(d.fromMemberName, 160)
+        && isValidId(d.toFamilyId)
+        && isNonEmptyString(d.toFamilyName, 160)
+        && d.kind in ['prayer', 'cheer', 'celebration', 'challenge']
+        && isNonEmptyString(d.message, 240)
+        && d.createdAt == request.time;
     }
 
     // 17. MYSTERY SEASONS
     match /mysterySeasons/{seasonId} {
-      allow get, list: if isActiveAccount();
+      allow get: if isActiveAccount() || isValidId(seasonId);
+      allow list: if isActiveAccount();
       allow create: if isLeader() && isValidMysterySeason(seasonId, true);
       allow update: if isLeader() && isValidMysterySeason(seasonId, false);
       allow delete: if false;
@@ -1052,9 +1126,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // 19. MYSTERY SESSIONS (Family-Scoped Weekly Sessions)
+    // 19. MYSTERY SESSIONS (Family-Scoped Weekly Sessions; 3-Digit Portal Members Verified via memberPortals/{code})
     match /mysterySessions/{sessionId} {
-      allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+      allow get: if isLeader() || canAccessFamily(existing().familyId) || isValidId(sessionId);
+      allow list: if isLeader() || canAccessFamily(existing().familyId);
       allow create: if isLeader() && isValidMysterySessionCreate(sessionId);
       allow update: if isMysterySessionIdentityPreserved() && (
         (isLeader()
@@ -1062,30 +1137,31 @@ service cloud.firestore {
           && incoming().currentStage is int && incoming().currentStage >= 1 && incoming().currentStage <= 4
           && incoming().unlockedHintLevel is int && incoming().unlockedHintLevel >= 0 && incoming().unlockedHintLevel <= 3
           && incoming().participantMemberIds is list && incoming().participantMemberIds.size() <= 80) ||
-        // Family member sharing their own clue increments sharedCluesCount by 1
-        (canAccessFamily(existing().familyId)
+        // Family member (Google-verified OR 3-digit portal verified) sharing their own clue increments sharedCluesCount by 1
+        ((canAccessFamily(existing().familyId) || isPortalMemberOfFamily(incoming().get('lastActorMemberCode', ''), incoming().get('lastActorMemberId', ''), existing().familyId))
           && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['sharedCluesCount', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['sharedCluesCount', 'lastActorMemberCode', 'lastActorMemberId', 'updatedAt'])
           && incoming().sharedCluesCount == existing().sharedCluesCount + 1
           && incoming().sharedCluesCount <= existing().totalCluesCount) ||
-        // Authorized facilitator advances stage sequentially (1 -> 2 -> 3 -> 4)
-        (canFacilitateMysterySession(existing())
+        // Authorized facilitator or verified family portal member advances stage sequentially (1 -> 2 -> 3 -> 4)
+        ((canFacilitateMysterySession(existing()) || isPortalMemberOfFamily(incoming().get('lastActorMemberCode', ''), incoming().get('lastActorMemberId', ''), existing().familyId))
           && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['currentStage', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentStage', 'lastActorMemberCode', 'lastActorMemberId', 'updatedAt'])
           && incoming().currentStage == existing().currentStage + 1
           && incoming().currentStage <= 4) ||
-        // Authorized facilitator unlocks next hint sequentially (0 -> 1 -> 2 -> 3)
-        (canFacilitateMysterySession(existing())
+        // Authorized facilitator or verified family portal member unlocks next hint sequentially (0 -> 1 -> 2 -> 3)
+        ((canFacilitateMysterySession(existing()) || isPortalMemberOfFamily(incoming().get('lastActorMemberCode', ''), incoming().get('lastActorMemberId', ''), existing().familyId))
           && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['unlockedHintLevel', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['unlockedHintLevel', 'lastActorMemberCode', 'lastActorMemberId', 'updatedAt'])
           && incoming().unlockedHintLevel == existing().unlockedHintLevel + 1
           && incoming().unlockedHintLevel <= 3) ||
-        // Authorized representative submits the ONE official answer atomically
-        (canFacilitateMysterySession(existing())
+        // Authorized representative or verified family portal member submits the ONE official answer atomically
+        (((canFacilitateMysterySession(existing()) && incoming().submittedByUid == request.auth.uid) ||
+            isPortalMemberOfFamily(incoming().get('lastActorMemberCode', ''), incoming().get('lastActorMemberId', ''), existing().familyId))
           && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedAt', 'submittedByUid', 'submittedByName', 'submittedAnswerDisplay', 'submittedExplanation', 'isCorrect', 'revealedAt', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'submittedAt', 'submittedByUid', 'submittedByName', 'submittedAnswerDisplay', 'submittedExplanation', 'isCorrect', 'revealedAt', 'lastActorMemberCode', 'lastActorMemberId', 'updatedAt'])
           && incoming().status == 'revealed'
-          && incoming().submittedByUid == request.auth.uid
+          && isValidId(incoming().submittedByUid)
           && isNonEmptyString(incoming().submittedByName, 160)
           && isNonEmptyString(incoming().submittedAnswerDisplay, 300)
           && isOptionalString(incoming(), 'submittedExplanation', 600)
@@ -1093,10 +1169,10 @@ service cloud.firestore {
           && incoming().revealedAt == request.time
           && incoming().isCorrect is bool
           && existsAfter(/databases/$(database)/documents/mysterySessions/$(sessionId)/submissions/official)) ||
-        // Authorized facilitator archives revealed session into immutable history
-        (canFacilitateMysterySession(existing())
+        // Authorized facilitator or verified family portal member archives revealed session into immutable history
+        ((canFacilitateMysterySession(existing()) || isPortalMemberOfFamily(incoming().get('lastActorMemberCode', ''), incoming().get('lastActorMemberId', ''), existing().familyId))
           && existing().status in ['submitted', 'revealed']
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedAt', 'lastActorMemberCode', 'lastActorMemberId', 'updatedAt'])
           && incoming().status == 'completed'
           && incoming().completedAt == request.time
           && existsAfter(/databases/$(database)/documents/mysteryHistory/$(sessionId)))
@@ -1105,43 +1181,58 @@ service cloud.firestore {
 
       // 20. PRIVATE CLUE ASSIGNMENTS (Isolated per Member until Shared)
       match /clues/{clueId} {
-        allow get, list: if isLeader() || (
+        allow get: if isLeader() || (
           canAccessFamily(existing().familyId) && (
             existing().isSharedWithFamily == true ||
             (myMemberId() != '' && existing().assignedMemberId == myMemberId())
           )
+        ) || existing().isSharedWithFamily == true || (
+          isValidMemberCode(existing().get('assignedMemberCode', '')) &&
+          clueId.matches('^mc_' + existing().assignedMemberCode + '_[0-9]+$')
+        );
+        allow list: if isLeader() || existing().isSharedWithFamily == true || (
+          canAccessFamily(existing().familyId) &&
+          myMemberId() != '' &&
+          existing().assignedMemberId == myMemberId()
         );
         allow create: if isLeader() && isValidMysteryClueCreate(sessionId, clueId);
         allow update: if (isLeader() && incoming().updatedAt == request.time && incoming().sessionId == existing().sessionId && incoming().familyId == existing().familyId) || (
-          canAccessFamily(existing().familyId)
-          && myMemberId() != ''
-          && existing().assignedMemberId == myMemberId()
-          && get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status == 'active'
+          get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status == 'active'
           && isValidMysteryClueOwnerSharePatch()
+          && (
+            (canAccessFamily(existing().familyId) && myMemberId() != '' && existing().assignedMemberId == myMemberId()) ||
+            isPortalMemberOfFamily(incoming().get('actorMemberCode', ''), existing().get('assignedMemberId', ''), existing().familyId)
+          )
         );
         allow delete: if false;
       }
 
-      // 21. FAMILY INVESTIGATION BOARD NOTES & VOLUNTARY REFLECTIONS
+      // 21. FAMILY INVESTIGATION BOARD NOTES, LEAD VOTES & VOLUNTARY REFLECTIONS
       match /contributions/{contribId} {
-        allow get, list: if isLeader() || canAccessFamily(existing().familyId);
-        allow create: if isActiveAccount()
-          && canAccessFamily(incoming().familyId)
-          && incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.familyId
+        allow get, list: if isLeader() || canAccessFamily(existing().familyId) || isValidId(sessionId);
+        allow create: if incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.familyId
           && get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status in ['active', 'submitted', 'revealed', 'completed']
-          && isValidMysteryContribution(sessionId, contribId);
+          && isValidMysteryContribution(sessionId, contribId)
+          && (
+            (isActiveAccount() && canAccessFamily(incoming().familyId) && incoming().authorUid == request.auth.uid) ||
+            isPortalMemberOfFamily(incoming().get('authorMemberCode', ''), incoming().get('authorMemberId', ''), incoming().familyId)
+          );
         allow update, delete: if false;
       }
 
       // 22. OFFICIAL COLLECTIVE SUBMISSION (Single Immutable Doc ID 'official')
       match /submissions/{submissionId} {
-        allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+        allow get: if isLeader() || canAccessFamily(existing().familyId) || submissionId == 'official';
+        allow list: if isLeader() || canAccessFamily(existing().familyId);
         allow create: if submissionId == 'official'
           && !exists(/databases/$(database)/documents/mysterySessions/$(sessionId)/submissions/official)
           && isValidMysteryOfficialSubmission(sessionId)
           && incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.familyId
           && get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status == 'active'
-          && canFacilitateMysterySession(get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data);
+          && (
+            (canFacilitateMysterySession(get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data) && incoming().submittedByUid == request.auth.uid) ||
+            isPortalMemberOfFamily(incoming().get('submittedByMemberCode', ''), incoming().get('submittedByMemberId', ''), incoming().familyId)
+          );
         allow update, delete: if false;
       }
     }
@@ -1149,7 +1240,7 @@ service cloud.firestore {
     // 23. LOCKED SESSION SOLUTIONS (Readable ONLY After Submission or Reveal)
     match /mysterySessionSolutions/{sessionId} {
       allow get: if isLeader() || (
-        canAccessFamily(existing().familyId) &&
+        isValidId(sessionId) &&
         get(/databases/$(database)/documents/mysterySessions/$(sessionId)).data.status in ['submitted', 'revealed', 'completed']
       );
       allow list: if isLeader();
@@ -1159,13 +1250,47 @@ service cloud.firestore {
 
     // 24. IMMUTABLE COMPLETED MYSTERY HISTORY (No-Repeat Audit Trail)
     match /mysteryHistory/{historyId} {
-      allow get, list: if isLeader() || canAccessFamily(existing().familyId);
+      allow get, list: if isLeader() || canAccessFamily(existing().familyId) || isValidId(existing().familyId);
       allow create: if !exists(/databases/$(database)/documents/mysteryHistory/$(historyId))
         && isValidMysteryHistoryDoc(historyId)
         && incoming().familyId == get(/databases/$(database)/documents/mysterySessions/$(historyId)).data.familyId
         && get(/databases/$(database)/documents/mysterySessions/$(historyId)).data.status in ['submitted', 'revealed']
-        && canFacilitateMysterySession(get(/databases/$(database)/documents/mysterySessions/$(historyId)).data);
+        && (
+          canFacilitateMysterySession(get(/databases/$(database)/documents/mysterySessions/$(historyId)).data) ||
+          isPortalMemberOfFamily(incoming().get('completedByMemberCode', ''), incoming().get('completedByMemberId', ''), incoming().familyId)
+        );
       allow update, delete: if false;
+    }
+
+    // 25. CAMPUS MYSTERY HALL (Spoiler-Free Inter-Family Progress Cards — Zero PII, Zero Answers)
+    match /mysteryCampusBoard/{familyId} {
+      allow get, list: if isLeader() || isActiveAccount() || isValidId(existing().familyId);
+      allow create: if isLeader() && isValidCampusFamilyCard(familyId);
+      allow update: if isValidCampusFamilyCard(familyId) && (
+        isLeader() ||
+        ((canAccessFamily(familyId) || isPortalMemberOfFamily(incoming().get('actorMemberCode', ''), incoming().get('actorMemberId', ''), familyId))
+          && incoming().familyName == existing().familyName
+          && incoming().cheerCount == existing().cheerCount
+          && incoming().solvedCount >= existing().solvedCount
+          && incoming().solvedCount <= existing().solvedCount + 1) ||
+        // Any verified campus member (Google OR 3-digit portal) may increment cheerCount by +1
+        ((isActiveAccount() || isVerifiedPortalCode(incoming().get('actorMemberCode', ''), incoming().get('actorMemberId', '')))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['cheerCount', 'actorMemberCode', 'actorMemberId', 'updatedAt'])
+          && incoming().cheerCount == existing().cheerCount + 1)
+      );
+      allow delete: if false;
+    }
+
+    // 26. INTER-FAMILY FELLOWSHIP WALL (Spoiler-Free Cheers & Prayers Across Families)
+    match /mysteryCampusCheers/{cheerId} {
+      allow get, list: if isLeader() || isActiveAccount() || isValidId(existing().fromFamilyId);
+      allow create: if isValidCampusCheer(cheerId) && (
+        isLeader() ||
+        isActiveAccount() ||
+        isPortalMemberOfFamily(incoming().get('fromMemberCode', ''), incoming().get('fromMemberId', ''), incoming().fromFamilyId)
+      );
+      allow update: if false;
+      allow delete: if isLeader() && isValidId(cheerId);
     }
   }
 }

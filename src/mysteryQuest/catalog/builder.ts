@@ -85,7 +85,7 @@ export function buildSeasonMystery(
       stage: 2,
       whyItMatters: seed.fallback.why,
       content: seed.fallback.text,
-      connectionHint: 'Cross-checks the primary clues when a family member joins late or is absent.',
+      connectionHint: 'ዘግይቶ የመጣ ወይም ያልተገኘ አባል ሲኖር ፍንጮቹን ለማረጋገጥ ይረዳል።',
     },
     investigationLeads: seed.leads.map((l, idx) => ({
       id: `${id}-lead-${idx + 1}`,
@@ -95,21 +95,21 @@ export function buildSeasonMystery(
     hints: [
       {
         level: 1,
-        label: 'Subtle Guidance',
+        label: 'ቀላል ጠቋሚ',
         text: seed.hints[0],
-        disclosureNote: 'Hints are recorded in your session summary; no competition points are deducted.',
+        disclosureNote: 'ትንሽ ፍንጭ ብቻ — ነጥብ አይቀንስም።',
       },
       {
         level: 2,
-        label: 'Focused Direction',
+        label: 'ጠንከር ያለ ፍንጭ',
         text: seed.hints[1],
-        disclosureNote: 'Level 2 narrows the key relationship between two clues.',
+        disclosureNote: 'ሁለት ዋና ፍንጮችን እንዴት እንደሚገናኙ ይጠቁማል።',
       },
       {
         level: 3,
-        label: 'Direct Breakthrough',
+        label: 'ቁልፍ መፍትሔ ፍንጭ',
         text: seed.hints[2],
-        disclosureNote: 'Level 3 highlights the decisive deduction so your family can finish together.',
+        disclosureNote: 'መጨረሻ ላይ ከተቸገራችሁ ወደ መልሱ ያቀርባችኋል።',
       },
     ],
     answer: {
@@ -121,7 +121,7 @@ export function buildSeasonMystery(
       correctAnswer: seed.correctAnswer,
       acceptedAlternatives: seed.acceptedAlternatives ?? [],
       explanationPlaceholder:
-        'Explain how your family combined different members’ clues to reach this answer.',
+        'ቤተሰባችሁ ፍንጮቹን እንዴት እንዳገናኛቸው በአጭሩ ጻፉ (አማራጭ)።',
     },
     solution: {
       correctAnswerDisplay: seed.correctAnswerDisplay ?? seed.correctAnswer,

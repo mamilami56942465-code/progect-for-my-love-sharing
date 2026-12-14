@@ -325,6 +325,10 @@ describe('Firestore Security Acceptance Matrix (Dirty Dozen + Role Isolation)', 
     expect(rulesSource).toContain('match /mysteryHistory/{historyId}')
     // Ensure Mystery Quest rules never weakened existing pointTransactions immutability
     expect(rulesSource).toContain('match /pointTransactions/{txId}')
+    // Ensure non-parent member portals can never carry non-empty childrenContacts
+    expect(rulesSource).toContain(
+      "(!('childrenContacts' in d) || d.childrenContacts.size() == 0 || ('isFamilyParent' in d && d.isFamilyParent == true))",
+    )
   })
 })
 

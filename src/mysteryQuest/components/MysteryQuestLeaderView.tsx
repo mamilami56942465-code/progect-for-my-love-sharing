@@ -7,16 +7,19 @@ import {
   Compass,
   Database,
   Eye,
+  Globe2,
+  HeartHandshake,
   Layers,
   Lightbulb,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  Rocket,
+  Send,
   ShieldCheck,
   Sparkles,
   UserPlus,
-  Users,
 } from 'lucide-react'
 import type { FamilyDoc, MemberDoc } from '../../firebase/types'
 import {
@@ -28,17 +31,20 @@ import {
   validateMysteryDefinition,
 } from '../engine'
 import {
-  INVESTIGATION_STAGE_LABELS,
   MYSTERY_CATEGORY_LABELS,
   MYSTERY_DIFFICULTY_LABELS,
   SUPPORT_ROLE_META,
   type InvestigationStage,
   type MysteryAnswerMode,
+  type MysteryCampusCheerDoc,
+  type MysteryCampusCheerKind,
+  type MysteryCampusFamilyCardDoc,
   type MysteryCategory,
   type MysteryClueAssignmentDoc,
   type MysteryContentStatus,
   type MysteryDefinition,
   type MysteryDifficulty,
+  type MysteryDistributionMode,
   type MysteryHistoryDoc,
   type MysterySeasonDoc,
   type MysterySessionDoc,
@@ -54,6 +60,8 @@ export type MysteryQuestLeaderViewProps = {
   sessions: MysterySessionDoc[]
   cluesBySessionId: Record<string, MysteryClueAssignmentDoc[]>
   history: MysteryHistoryDoc[]
+  campusBoard?: MysteryCampusFamilyCardDoc[]
+  campusCheers?: MysteryCampusCheerDoc[]
   onSeedSeason1Catalog: () => Promise<void>
   onCreateSeason: (payload: {
     seasonNumber: number
@@ -71,8 +79,16 @@ export type MysteryQuestLeaderViewProps = {
     weekNumber: number
     meetingDate: string
     startImmediately: boolean
-    participants: Array<{ memberId: string; fullName: string }>
+    participants: Array<{ memberId: string; fullName: string; memberCode?: string | null }>
   }) => Promise<void>
+  onLaunchAllFamilies?: (payload: {
+    season: MysterySeasonDoc
+    weekNumber: number
+    meetingDate: string
+    mode: MysteryDistributionMode
+    sameMysteryId?: string
+    startImmediately: boolean
+  }) => Promise<{ launchedCount: number; skippedFamilies: string[] }>
   onUpdateSessionStatus: (
     sessionId: string,
     status: MysterySessionDoc['status'],
@@ -87,15 +103,42 @@ export type MysteryQuestLeaderViewProps = {
   }) => Promise<void>
   onAddLateMember: (payload: {
     session: MysterySessionDoc
-    member: { memberId: string; fullName: string }
+    member: { memberId: string; fullName: string; memberCode?: string | null }
   }) => Promise<void>
   onAuthorizeReveal: (sessionId: string) => Promise<void>
   onCompleteSession: (sessionId: string) => Promise<void>
+  onSendCampusCheer?: (payload: {
+    toFamilyId: string
+    toFamilyName: string
+    kind: MysteryCampusCheerKind
+    message: string
+  }) => Promise<void>
 }
 
-type LeaderSubTab = 'sessions' | 'schedule' | 'library' | 'seasons'
+type LeaderSubTab = 'sessions' | 'schedule' | 'campus' | 'library' | 'seasons'
 
 const ALL_CATEGORIES = Object.keys(MYSTERY_CATEGORY_LABELS) as MysteryCategory[]
+
+const STATUS_LABELS: Record<MysterySessionDoc['status'], string> = {
+  scheduled: 'ተዘጋጅቷል',
+  active: 'በጨዋታ ላይ',
+  paused: 'ቆሟል',
+  submitted: 'መልስ ቀርቧል',
+  revealed: 'መልሱ ተገልጧል',
+  completed: 'ተጠናቋል',
+}
+
+const CONTENT_STATUS_LABELS: Record<MysteryContentStatus, string> = {
+  draft: 'ረቂቅ',
+  validated: 'የተረጋገጠ',
+  approved: 'የጸደቀ',
+  published: 'ለጨዋታ ዝግጁ',
+  archived: 'የተቀመጠ',
+}
+
+function hasAmharicText(value: string): boolean {
+  return /[\u1200-\u137F]/.test(value)
+}
 
 export function MysteryQuestLeaderView({
   families,
@@ -105,38 +148,51 @@ export function MysteryQuestLeaderView({
   sessions,
   cluesBySessionId,
   history,
+  campusBoard = [],
+  campusCheers = [],
   onSeedSeason1Catalog,
   onCreateSeason,
   onSaveMystery,
   onUpdateMysteryStatus,
   onScheduleSession,
+  onLaunchAllFamilies,
   onUpdateSessionStatus,
-  onAdvanceSessionStage,
   onUnlockSessionHint,
   onReleaseOrReassignClue,
   onAddLateMember,
   onAuthorizeReveal,
   onCompleteSession,
+  onSendCampusCheer,
 }: MysteryQuestLeaderViewProps) {
   const [subTab, setSubTab] = useState<LeaderSubTab>('sessions')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
 
-  // Schedule form state
-  const defaultSeasonId = seasons.find((s) => s.status === 'active')?.id ?? seasons[0]?.id ?? 'season-1'
-  const [scheduleSeasonId, setScheduleSeasonId] = useState(defaultSeasonId)
+  const scheduleSeasonId =
+    seasons.find((s) => s.status === 'active')?.id ?? seasons[0]?.id ?? 'season-1'
   const [scheduleFamilyId, setScheduleFamilyId] = useState(families[0]?.id ?? '')
   const [scheduleWeek, setScheduleWeek] = useState(1)
   const [scheduleDate, setScheduleDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [scheduleMysteryId, setScheduleMysteryId] = useState('')
   const [startImmediately, setStartImmediately] = useState(true)
 
+  // 1-Click All-Family Weekly Launcher state
+  const [batchMode, setBatchMode] = useState<MysteryDistributionMode>('same-for-all')
+  const [batchWeek, setBatchWeek] = useState(() => {
+    const maxWeek = sessions.reduce((acc, s) => Math.max(acc, s.weekNumber), 0)
+    return Math.min(52, maxWeek + 1)
+  })
+  const [batchDate, setBatchDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [batchMysteryId, setBatchMysteryId] = useState('')
+
+  // Leader Campus Hall cheer state
+  const [leaderCheerTarget, setLeaderCheerTarget] = useState('all')
+  const [leaderCheerMessage, setLeaderCheerMessage] = useState('')
+
   // Library filters & preview/editor
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string>('all')
-  const [statusFilter, setStatusFilter] = useState<string>('all')
   const [previewMystery, setPreviewMystery] = useState<MysteryDefinition | null>(null)
-  const [previewStage, setPreviewStage] = useState<InvestigationStage>(1)
   const [previewHintLevel, setPreviewHintLevel] = useState<0 | 1 | 2 | 3>(0)
   const [previewRevealed, setPreviewRevealed] = useState(false)
   const [previewShared, setPreviewShared] = useState(false)
@@ -148,13 +204,13 @@ export function MysteryQuestLeaderView({
   const [draftSeasonNumber, setDraftSeasonNumber] = useState(2)
   const [draftWeekSuggestion, setDraftWeekSuggestion] = useState(1)
   const [draftCategory, setDraftCategory] = useState<MysteryCategory>('logic-deduction')
-  const [draftDifficulty, setDraftDifficulty] = useState<MysteryDifficulty>('moderate')
+  const [draftDifficulty, setDraftDifficulty] = useState<MysteryDifficulty>('accessible')
   const [draftSetting, setDraftSetting] = useState('')
   const [draftBriefing, setDraftBriefing] = useState('')
   const [draftQuestion, setDraftQuestion] = useState('')
-  const [draftAnswerMode, setDraftAnswerMode] = useState<MysteryAnswerMode>('multiple-choice')
-  const [draftOptionsRaw, setDraftOptionsRaw] = useState('Option A\nOption B\nOption C\nOption D')
-  const [draftCorrectAnswer, setDraftCorrectAnswer] = useState('Option A')
+  const [draftAnswerMode] = useState<MysteryAnswerMode>('multiple-choice')
+  const [draftOptionsRaw, setDraftOptionsRaw] = useState('አማራጭ 1\nአማራጭ 2\nአማራጭ 3\nአማራጭ 4')
+  const [draftCorrectAnswer, setDraftCorrectAnswer] = useState('አማራጭ 1')
   const [draftClue1, setDraftClue1] = useState('')
   const [draftClue2, setDraftClue2] = useState('')
   const [draftClue3, setDraftClue3] = useState('')
@@ -170,7 +226,6 @@ export function MysteryQuestLeaderView({
   const [newSeasonWeeks, setNewSeasonWeeks] = useState(52)
   const [newSeasonStart, setNewSeasonStart] = useState('2027-01-03')
 
-  // Session confirmation action & late-member selector
   const [confirmAction, setConfirmAction] = useState<{
     sessionId: string
     label: string
@@ -178,13 +233,23 @@ export function MysteryQuestLeaderView({
   } | null>(null)
   const [lateMemberBySession, setLateMemberBySession] = useState<Record<string, string>>({})
 
+  const needsAmharicSync = useMemo(
+    () => library.length < 52 || library.some((m) => m.seasonNumber === 1 && !hasAmharicText(m.title)),
+    [library],
+  )
+
+  const activeFamiliesCount = useMemo(
+    () => families.filter((f) => f.status === 'active').length,
+    [families],
+  )
+
   const activeSeason = useMemo(
     () =>
       seasons.find((s) => s.id === scheduleSeasonId) ??
       seasons[0] ?? {
         id: 'season-1',
         seasonNumber: 1,
-        name: 'Season 1',
+        name: 'ምዕራፍ 1 — 52 ሳምንታት',
         description: '',
         status: 'active' as const,
         totalWeeks: 52,
@@ -204,9 +269,8 @@ export function MysteryQuestLeaderView({
     const map: Record<string, MemberDoc[]> = {}
     for (const m of members) {
       if (m.status !== 'active' || !m.familyId) continue
-      const key = m.familyId
-      if (!map[key]) map[key] = []
-      map[key].push(m)
+      if (!map[m.familyId]) map[m.familyId] = []
+      map[m.familyId].push(m)
     }
     return map
   }, [members])
@@ -230,13 +294,15 @@ export function MysteryQuestLeaderView({
         catalog: library,
         sessions,
         history,
-      }) ?? library[0] ?? null
+      }) ??
+      library[0] ??
+      null
     )
   }, [activeSeason, history, library, scheduleMysteryId, selectedFamily, sessions])
 
   const scheduleAllocationCheck = useMemo(() => {
     if (!selectedFamily || !selectedMystery) {
-      return { allowed: false, reason: 'Select a family and mystery first.' }
+      return { allowed: false, reason: 'መጀመሪያ ቤተሰብና ጨዋታ ምረጡ።' }
     }
     return canAssignMysteryToFamily({
       mysteryId: selectedMystery.id,
@@ -265,18 +331,17 @@ export function MysteryQuestLeaderView({
     return library
       .filter((m) => {
         if (categoryFilter !== 'all' && m.category !== categoryFilter) return false
-        if (statusFilter !== 'all' && m.status !== statusFilter) return false
         if (q) {
           return (
             m.title.toLowerCase().includes(q) ||
-            m.id.toLowerCase().includes(q) ||
-            m.subtitle.toLowerCase().includes(q)
+            m.subtitle.toLowerCase().includes(q) ||
+            String(m.weekSuggestion).includes(q)
           )
         }
         return true
       })
       .sort((a, b) => a.seasonNumber - b.seasonNumber || a.weekSuggestion - b.weekSuggestion)
-  }, [categoryFilter, library, searchQuery, statusFilter])
+  }, [categoryFilter, library, searchQuery])
 
   const runLeaderAction = async (fn: () => Promise<void>, successMessage: string) => {
     setBusy(true)
@@ -287,14 +352,14 @@ export function MysteryQuestLeaderView({
     } catch (err) {
       setNotice({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Action failed. Please check permissions and inputs.',
+        text: err instanceof Error ? err.message : 'ተግባሩ አልተሳካም — እባክዎ ዳግም ይሞክሩ።',
       })
     } finally {
       setBusy(false)
     }
   }
 
-  // Build synthetic preview session when leader clicks "Preview as Member"
+  // Synthetic preview session when leader taps "እንደ አባል እይ"
   const previewBundle = useMemo(() => {
     if (!previewMystery) return null
     const nowIso = previewMystery.updatedAt || '2026-04-19T18:00:00.000Z'
@@ -307,13 +372,13 @@ export function MysteryQuestLeaderView({
       mysteryId: previewMystery.id,
       contentVersion: previewMystery.version,
       familyId: 'preview-family',
-      familyName: 'Preview Family Circle',
+      familyName: 'የሙከራ ቤተሰብ',
       meetingDate: nowIso.slice(0, 10),
       status: previewRevealed ? 'revealed' : 'active',
-      currentStage: previewStage,
+      currentStage: 1,
       unlockedHintLevel: previewHintLevel,
       representativeMemberId: 'preview-member-1',
-      representativeName: 'Leader Preview',
+      representativeName: 'የመሪ ሙከራ',
       participantMemberIds: ['preview-member-1'],
       totalCluesCount: previewMystery.clues.length,
       sharedCluesCount: previewShared ? previewMystery.clues.length : 1,
@@ -322,7 +387,7 @@ export function MysteryQuestLeaderView({
       briefingSnapshot,
       submittedAt: previewRevealed ? nowIso : null,
       submittedByUid: previewRevealed ? 'preview' : null,
-      submittedByName: previewRevealed ? 'Leader Preview' : null,
+      submittedByName: previewRevealed ? 'የመሪ ሙከራ' : null,
       submittedAnswerDisplay: previewRevealed ? previewMystery.solution.correctAnswerDisplay : null,
       submittedExplanation: null,
       isCorrect: previewRevealed ? true : null,
@@ -343,12 +408,12 @@ export function MysteryQuestLeaderView({
       whyItMatters: c.whyItMatters,
       content: c.content,
       assignedMemberId: idx === 0 ? 'preview-member-1' : `preview-member-${idx + 1}`,
-      assignedMemberName: idx === 0 ? 'You (Preview Member)' : `Teammate ${idx + 1}`,
+      assignedMemberName: idx === 0 ? 'አንተ (የሙከራ አባል)' : `ጓደኛ ${idx + 1}`,
       assignedRole: idx === 0 ? 'lead-clue-holder' : 'evidence-investigator',
       isFallbackClue: false,
       isSharedWithFamily: previewShared || idx > 0,
       discussed: idx > 0,
-      sharedNote: idx > 0 ? 'Sample shared family observation.' : '',
+      sharedNote: '',
       updatedAt: nowIso,
     }))
     const solution: MysterySolutionDoc = {
@@ -360,35 +425,44 @@ export function MysteryQuestLeaderView({
       createdAt: nowIso,
     }
     return { session, clues, solution }
-  }, [previewHintLevel, previewMystery, previewRevealed, previewShared, previewStage])
+  }, [previewHintLevel, previewMystery, previewRevealed, previewShared])
 
   if (previewMystery && previewBundle) {
     return (
       <div className="mq-root" data-testid="mq-leader-member-preview">
-        <div className="mq-banner mq-banner-gold" style={{ marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+        <div
+          className="mq-banner mq-banner-gold"
+          style={{
+            marginBottom: 14,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 10,
+          }}
+        >
           <span>
-            <strong>Leader Preview Mode:</strong> Inspecting “{previewMystery.title}” exactly as
-            family members experience it.
+            <strong>የአባል እይታ ሙከራ፡</strong> “{previewMystery.title}” ለተማሪዎች እንዴት እንደሚታይ
+            እየፈተሹ ነው።
           </span>
           <button
             type="button"
             className="mq-btn mq-btn-navy mq-btn-sm"
             onClick={() => {
               setPreviewMystery(null)
-              setPreviewStage(1)
               setPreviewHintLevel(0)
               setPreviewRevealed(false)
               setPreviewShared(false)
             }}
           >
-            <span>Exit Preview</span>
+            <span>ከሙከራ ውጣ</span>
           </button>
         </div>
 
         <MysteryQuestMemberHub
-          familyName="Preview Family Circle"
+          familyName="የሙከራ ቤተሰብ"
           viewerMemberId="preview-member-1"
-          viewerName="Leader Preview"
+          viewerName="የመሪ ሙከራ"
           viewerIsFamilyParent
           viewerIsLeader
           isPreviewMode
@@ -398,18 +472,9 @@ export function MysteryQuestLeaderView({
           submission={null}
           solution={previewRevealed ? previewBundle.solution : null}
           history={[]}
-          onShareClue={async () => {
-            setPreviewShared(true)
-          }}
-          onAdvanceStage={async (next) => {
-            setPreviewStage(next)
-          }}
-          onUnlockHint={async (level) => {
-            setPreviewHintLevel(level)
-          }}
-          onSubmitOfficialAnswer={async () => {
-            setPreviewRevealed(true)
-          }}
+          onShareClue={async () => setPreviewShared(true)}
+          onUnlockHint={async (level) => setPreviewHintLevel(level)}
+          onSubmitOfficialAnswer={async () => setPreviewRevealed(true)}
         />
       </div>
     )
@@ -422,30 +487,42 @@ export function MysteryQuestLeaderView({
           <div className="mq-hero-top">
             <div className="mq-hero-kicker">
               <Compass size={16} aria-hidden="true" />
-              <span>Leader Console · Family Mystery Quest</span>
+              <span>የመሪዎች መቆጣጠሪያ · የቤተሰብ ሚስጥር ጨዋታ</span>
             </div>
-            {library.length < 52 && (
+            <div className="mq-actions-wrap">
+              {onLaunchAllFamilies && (
+                <button
+                  type="button"
+                  className="mq-btn mq-btn-gold mq-btn-sm"
+                  onClick={() => setSubTab('schedule')}
+                  data-testid="mq-open-all-family-launcher"
+                >
+                  <Rocket size={16} aria-hidden="true" />
+                  <span>ለሁሉም ቤተሰቦች ላክ</span>
+                </button>
+              )}
               <button
                 type="button"
-                className="mq-btn mq-btn-gold mq-btn-sm"
+                className="mq-btn mq-btn-ghost-dark mq-btn-sm"
                 disabled={busy}
                 data-testid="mq-seed-catalog-btn"
                 onClick={() =>
                   void runLeaderAction(
                     () => onSeedSeason1Catalog(),
-                    'Synced the 52-week Season 1 Mystery Catalog to Firestore.',
+                    'ሁሉም 52 የአማርኛ ጨዋታዎች በተሳካ ሁኔታ ተዘምነዋል!',
                   )
                 }
               >
                 <Database size={16} aria-hidden="true" />
-                <span>Sync 52-Week Season 1 Catalog</span>
+                <span>
+                  {needsAmharicSync ? '52 የአማርኛ ጨዋታዎችን አዘምን' : '52 ጨዋታዎችን አረጋግጥ'}
+                </span>
               </button>
-            )}
+            </div>
           </div>
-          <h2 className="mq-hero-title">Weekly Mystery Operations & 52-Week Library</h2>
+          <h2 className="mq-hero-title">የሳምንቱ ጨዋታዎችና የ52 ሳምንታት ዝግጅት</h2>
           <p className="mq-hero-subtitle">
-            Assign non-repeating cooperative mysteries using existing Love Sharing families, manage
-            live sessions, recover absent members’ clues, and prepare future seasons.
+            በአንድ ጠቅታ ለሁሉም ቤተሰቦች ሳምንታዊ ጨዋታ ይላኩ፣ ያልመጣ አባል ፍንጭ ይክፈቱ፣ ካምፓሱንም ያነቃቁ!
           </p>
         </header>
 
@@ -453,28 +530,28 @@ export function MysteryQuestLeaderView({
         <div className="mq-body" style={{ paddingBottom: 0 }}>
           <div className="mq-stat-row">
             <div className="mq-stat-box">
-              <div className="mq-stat-value">{seasons.length}</div>
-              <div className="mq-stat-label">Configured Seasons</div>
+              <div className="mq-stat-value">{activeFamiliesCount}</div>
+              <div className="mq-stat-label">ንቁ ቤተሰቦች</div>
             </div>
             <div className="mq-stat-box">
               <div className="mq-stat-value">{library.length}</div>
-              <div className="mq-stat-label">Unique Mysteries</div>
+              <div className="mq-stat-label">ዝግጁ ጨዋታዎች</div>
             </div>
             <div className="mq-stat-box">
               <div className="mq-stat-value">
                 {sessions.filter((s) => s.status === 'active' || s.status === 'scheduled').length}
               </div>
-              <div className="mq-stat-label">Active / Scheduled</div>
+              <div className="mq-stat-label">ቀጥታ ጨዋታዎች</div>
             </div>
             <div className="mq-stat-box">
               <div className="mq-stat-value">{history.length}</div>
-              <div className="mq-stat-label">Completed Sessions</div>
+              <div className="mq-stat-label">የተጠናቀቁ</div>
             </div>
           </div>
         </div>
 
         {/* Sub-Tabs */}
-        <nav className="mq-tabs" aria-label="Leader Mystery Quest tabs" style={{ marginTop: 14 }}>
+        <nav className="mq-tabs" aria-label="የመሪ ጨዋታ ክፍሎች" style={{ marginTop: 14 }}>
           <button
             type="button"
             className={`mq-tab ${subTab === 'sessions' ? 'mq-tab-active' : ''}`}
@@ -482,7 +559,7 @@ export function MysteryQuestLeaderView({
             data-testid="mq-leader-tab-sessions"
           >
             <Play size={16} aria-hidden="true" />
-            <span>Live Sessions ({sessions.length})</span>
+            <span>ቀጥታ ጨዋታዎች ({sessions.length})</span>
           </button>
           <button
             type="button"
@@ -491,7 +568,16 @@ export function MysteryQuestLeaderView({
             data-testid="mq-leader-tab-schedule"
           >
             <CalendarPlus size={16} aria-hidden="true" />
-            <span>Schedule & Assign</span>
+            <span>ለቤተሰቦች ላክ</span>
+          </button>
+          <button
+            type="button"
+            className={`mq-tab ${subTab === 'campus' ? 'mq-tab-active' : ''}`}
+            onClick={() => setSubTab('campus')}
+            data-testid="mq-leader-tab-campus"
+          >
+            <Globe2 size={16} aria-hidden="true" />
+            <span>ካምፓስ አዳራሽ ({campusBoard.length})</span>
           </button>
           <button
             type="button"
@@ -500,7 +586,7 @@ export function MysteryQuestLeaderView({
             data-testid="mq-leader-tab-library"
           >
             <BookOpen size={16} aria-hidden="true" />
-            <span>Library ({library.length})</span>
+            <span>52 ጨዋታዎች ({library.length})</span>
           </button>
           <button
             type="button"
@@ -509,7 +595,7 @@ export function MysteryQuestLeaderView({
             data-testid="mq-leader-tab-seasons"
           >
             <Layers size={16} aria-hidden="true" />
-            <span>Seasons & History</span>
+            <span>ምዕራፎች ({seasons.length})</span>
           </button>
         </nav>
 
@@ -526,8 +612,11 @@ export function MysteryQuestLeaderView({
           )}
 
           {confirmAction && (
-            <div className="mq-banner mq-banner-gold" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong>Confirm Leader Action:</strong> {confirmAction.label}
+            <div
+              className="mq-banner mq-banner-gold"
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <strong>እርግጠኛ ኖት?</strong> {confirmAction.label}
               <div className="mq-actions-wrap">
                 <button
                   type="button"
@@ -536,17 +625,17 @@ export function MysteryQuestLeaderView({
                   onClick={() => {
                     const action = confirmAction
                     setConfirmAction(null)
-                    void runLeaderAction(action.run, `Completed: ${action.label}`)
+                    void runLeaderAction(action.run, `ተፈጽሟል፡ ${action.label}`)
                   }}
                 >
-                  <span>Confirm</span>
+                  <span>አዎ፣ ቀጥል</span>
                 </button>
                 <button
                   type="button"
                   className="mq-btn mq-btn-outline mq-btn-sm"
                   onClick={() => setConfirmAction(null)}
                 >
-                  <span>Cancel</span>
+                  <span>ተው</span>
                 </button>
               </div>
             </div>
@@ -557,19 +646,18 @@ export function MysteryQuestLeaderView({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {sessions.length === 0 ? (
                 <div className="mq-card">
-                  <h3 className="mq-card-title">No Weekly Sessions Scheduled Yet</h3>
+                  <h3 className="mq-card-title">ገና የተለቀቀ ጨዋታ የለም</h3>
                   <p className="mq-prose">
-                    Use <strong>Schedule & Assign</strong> to release a unique cooperative mystery
-                    for any Love Sharing family.
+                    “ለቤተሰቦች ላክ” የሚለውን ተጭነው በአንድ ጠቅታ ለሁሉም ቤተሰቦች የሳምንቱን ጨዋታ ይላኩ!
                   </p>
                   <div>
                     <button
                       type="button"
-                      className="mq-btn mq-btn-navy"
+                      className="mq-btn mq-btn-gold"
                       onClick={() => setSubTab('schedule')}
                     >
-                      <CalendarPlus size={16} aria-hidden="true" />
-                      <span>Schedule First Family Mystery</span>
+                      <Rocket size={16} aria-hidden="true" />
+                      <span>የመጀመሪያውን ሳምንት ላክ</span>
                     </button>
                   </div>
                 </div>
@@ -587,25 +675,25 @@ export function MysteryQuestLeaderView({
                     lateMemberBySession[session.id] ?? unassignedFamilyMembers[0]?.id ?? ''
 
                   return (
-                    <article key={session.id} className="mq-card" data-testid={`mq-session-card-${session.id}`}>
+                    <article
+                      key={session.id}
+                      className="mq-card"
+                      data-testid={`mq-session-card-${session.id}`}
+                    >
                       <div className="mq-list-item-header">
                         <div>
                           <h3 className="mq-card-title">
-                            {session.familyName} · Week {session.weekNumber}:{' '}
+                            {session.familyName} · ሳምንት {session.weekNumber}፡{' '}
                             {session.briefingSnapshot.title}
                           </h3>
                           <p className="mq-card-sub">
-                            Season {session.seasonNumber} · v{session.contentVersion} · Meeting{' '}
-                            {session.meetingDate} · Status: <strong>{session.status}</strong> ·
-                            Stage {session.currentStage}/4 (
-                            {INVESTIGATION_STAGE_LABELS[session.currentStage]}) · Hints{' '}
-                            {session.unlockedHintLevel}/3 · Representative:{' '}
-                            {session.representativeName || 'Any family parent'}
+                            ሁኔታ፡ <strong>{STATUS_LABELS[session.status]}</strong> · የተጋሩ ፍንጮች፡{' '}
+                            {session.sharedCluesCount}/{session.totalCluesCount} · የተከፈቱ ጠቋሚዎች፡{' '}
+                            {session.unlockedHintLevel}/3 · ቀን {session.meetingDate}
                           </p>
                         </div>
                       </div>
 
-                      {/* Session Lifecycle Controls */}
                       <div className="mq-actions-wrap">
                         {(session.status === 'scheduled' || session.status === 'paused') && (
                           <button
@@ -615,12 +703,12 @@ export function MysteryQuestLeaderView({
                             onClick={() =>
                               void runLeaderAction(
                                 () => onUpdateSessionStatus(session.id, 'active'),
-                                `Activated ${session.familyName} Week ${session.weekNumber}.`,
+                                `የ${session.familyName} ሳምንት ${session.weekNumber} ተከፍቷል!`,
                               )
                             }
                           >
                             <Play size={15} aria-hidden="true" />
-                            <span>{session.status === 'paused' ? 'Resume' : 'Open Session'}</span>
+                            <span>{session.status === 'paused' ? 'ቀጥል' : 'ጨዋታውን ክፈት'}</span>
                           </button>
                         )}
                         {session.status === 'active' && (
@@ -632,32 +720,13 @@ export function MysteryQuestLeaderView({
                               onClick={() =>
                                 void runLeaderAction(
                                   () => onUpdateSessionStatus(session.id, 'paused'),
-                                  `Paused ${session.familyName} Week ${session.weekNumber}.`,
+                                  `የ${session.familyName} ጨዋታ ለጊዜው ቆሟል።`,
                                 )
                               }
                             >
                               <Pause size={15} aria-hidden="true" />
-                              <span>Pause</span>
+                              <span>ለጊዜው አቁም</span>
                             </button>
-                            {session.currentStage < 4 && (
-                              <button
-                                type="button"
-                                className="mq-btn mq-btn-navy mq-btn-sm"
-                                disabled={busy}
-                                onClick={() =>
-                                  void runLeaderAction(
-                                    () =>
-                                      onAdvanceSessionStage(
-                                        session.id,
-                                        (session.currentStage + 1) as InvestigationStage,
-                                      ),
-                                    `Advanced ${session.familyName} to Stage ${session.currentStage + 1}.`,
-                                  )
-                                }
-                              >
-                                <span>Advance to Stage {session.currentStage + 1}</span>
-                              </button>
-                            )}
                             {session.unlockedHintLevel < 3 && (
                               <button
                                 type="button"
@@ -670,12 +739,12 @@ export function MysteryQuestLeaderView({
                                         session.id,
                                         (session.unlockedHintLevel + 1) as 1 | 2 | 3,
                                       ),
-                                    `Unlocked Hint ${session.unlockedHintLevel + 1} for ${session.familyName}.`,
+                                    `ለ${session.familyName} ፍንጭ ${session.unlockedHintLevel + 1} ተከፍቷል።`,
                                   )
                                 }
                               >
                                 <Lightbulb size={15} aria-hidden="true" />
-                                <span>Unlock Hint {session.unlockedHintLevel + 1}</span>
+                                <span>ፍንጭ {session.unlockedHintLevel + 1} ክፈት</span>
                               </button>
                             )}
                             <button
@@ -685,13 +754,13 @@ export function MysteryQuestLeaderView({
                               onClick={() =>
                                 setConfirmAction({
                                   sessionId: session.id,
-                                  label: `Authorize immediate Solution Reveal for ${session.familyName} (Week ${session.weekNumber})`,
+                                  label: `ለ${session.familyName} (ሳምንት ${session.weekNumber}) መልሱን አሁን መግለጥ`,
                                   run: () => onAuthorizeReveal(session.id),
                                 })
                               }
                             >
                               <Sparkles size={15} aria-hidden="true" />
-                              <span>Authorize Reveal</span>
+                              <span>መልሱን ግለጥ</span>
                             </button>
                           </>
                         )}
@@ -703,24 +772,24 @@ export function MysteryQuestLeaderView({
                             onClick={() =>
                               setConfirmAction({
                                 sessionId: session.id,
-                                label: `Complete and archive ${session.familyName} Week ${session.weekNumber} into immutable Family History`,
+                                label: `የ${session.familyName} ሳምንት ${session.weekNumber}ን በታሪክ መመዝገብ`,
                                 run: () => onCompleteSession(session.id),
                               })
                             }
                           >
                             <CheckCircle2 size={15} aria-hidden="true" />
-                            <span>Complete & Archive</span>
+                            <span>ጨርስና መዝግብ</span>
                           </button>
                         )}
                       </div>
 
-                      {/* Absent-Member Clue Recovery & Late-Entry Onboarding */}
+                      {/* Absent-Member Clue Recovery */}
                       {sessionClues.length > 0 && session.status !== 'completed' && (
                         <>
                           <hr className="mq-divider" />
                           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                             <span className="mq-item-title">
-                              Assigned Clues & Absent-Member Recovery ({sessionClues.length})
+                              የተሰጡ ፍንጮችና ያልመጣ አባል መፍትሔ ({sessionClues.length})
                             </span>
                             <ul className="mq-list">
                               {sessionClues.map((clue) => (
@@ -731,7 +800,7 @@ export function MysteryQuestLeaderView({
                                     </span>
                                     <span className="mq-item-meta">
                                       {SUPPORT_ROLE_META[clue.assignedRole].label} ·{' '}
-                                      {clue.isSharedWithFamily ? 'Shared on board' : 'Private'}
+                                      {clue.isSharedWithFamily ? 'ተጋርቷል' : 'ገና አልተጋራም'}
                                     </span>
                                   </div>
                                   {!clue.isSharedWithFamily && (
@@ -749,12 +818,12 @@ export function MysteryQuestLeaderView({
                                                 targetMember: null,
                                                 releaseToFamilyBoard: true,
                                               }),
-                                            `Released "${clue.title}" to ${session.familyName}'s board so an absent member never blocks completion.`,
+                                            `“${clue.title}” ለ${session.familyName} ሰሌዳ ተከፍቷል!`,
                                           )
                                         }
                                       >
                                         <RefreshCw size={14} aria-hidden="true" />
-                                        <span>Release Absent Member’s Clue to Board</span>
+                                        <span>ያልመጣ አባል ፍንጭ ክፈት</span>
                                       </button>
                                     </div>
                                   )}
@@ -773,12 +842,12 @@ export function MysteryQuestLeaderView({
                               htmlFor={`late-member-${session.id}`}
                               style={{ marginBottom: 0 }}
                             >
-                              Late-Arriving Member:
+                              ዘግይቶ የመጣ አባል፡
                             </label>
                             <select
                               id={`late-member-${session.id}`}
                               className="mq-select"
-                              style={{ width: 'auto', minWidth: 200 }}
+                              style={{ width: 'auto', minWidth: 180 }}
                               value={selectedLateMemberId}
                               onChange={(e) =>
                                 setLateMemberBySession((prev) => ({
@@ -806,14 +875,18 @@ export function MysteryQuestLeaderView({
                                   () =>
                                     onAddLateMember({
                                       session,
-                                      member: { memberId: member.id, fullName: member.fullName },
+                                      member: {
+                                        memberId: member.id,
+                                        fullName: member.fullName,
+                                        memberCode: member.memberCode ?? null,
+                                      },
                                     }),
-                                  `Added ${member.fullName} to ${session.familyName} with a cross-check clue & supporting role.`,
+                                  `${member.fullName} ተጨማሪ ፍንጭ ይዞ ተቀላቅሏል!`,
                                 )
                               }}
                             >
                               <UserPlus size={15} aria-hidden="true" />
-                              <span>Add Late Member</span>
+                              <span>አባል ጨምር</span>
                             </button>
                           </div>
                         )}
@@ -824,167 +897,265 @@ export function MysteryQuestLeaderView({
             </div>
           )}
 
-          {/* ================= TAB 2: SCHEDULE & ASSIGN ================= */}
+          {/* ================= TAB 2: 1-CLICK ALL-FAMILY LAUNCHER & SINGLE ASSIGN ================= */}
           {subTab === 'schedule' && (
-            <div className="mq-grid-2">
-              <section className="mq-card">
-                <h3 className="mq-card-title">
-                  <CalendarPlus size={18} aria-hidden="true" />
-                  <span>Assign Weekly Mystery (No-Repeat Enforced)</span>
-                </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              {onLaunchAllFamilies && (
+                <section className="mq-card mq-card-gold" data-testid="mq-all-family-launcher">
+                  <div className="mq-list-item-header">
+                    <h3 className="mq-card-title">
+                      <Rocket size={18} aria-hidden="true" />
+                      <span>ለሁሉም ቤተሰቦች በአንድ ጠቅታ ላክ ({activeFamiliesCount} ቤተሰቦች)</span>
+                    </h3>
+                    <span className="mq-item-meta">በባለ 3 አሃዝ መታወቂያ ወዲያው ይከፈታል</span>
+                  </div>
+                  <p className="mq-card-sub">
+                    ሁሉም ቤተሰቦች <strong>ተመሳሳይ ጨዋታ</strong> እንዲጫወቱ ወይም እያንዳንዱ ቤተሰብ{' '}
+                    <strong>የራሱን የተለየ ጨዋታ</strong> ያለ ድግግሞሽ እንዲያገኝ ይምረጡ።
+                  </p>
 
-                <div className="mq-form-row">
-                  <div>
-                    <label className="mq-label" htmlFor="mq-sched-season">
-                      Season
-                    </label>
-                    <select
-                      id="mq-sched-season"
-                      className="mq-select"
-                      value={activeSeason.id}
-                      onChange={(e) => setScheduleSeasonId(e.target.value)}
+                  <div className="mq-mode-toggle" role="radiogroup" aria-label="የጨዋታ ስርጭት ዘዴ">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={batchMode === 'same-for-all'}
+                      className={`mq-mode-btn ${
+                        batchMode === 'same-for-all' ? 'mq-mode-btn-active' : ''
+                      }`}
+                      data-testid="mq-mode-same"
+                      onClick={() => setBatchMode('same-for-all')}
                     >
-                      {seasons.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          Season {s.seasonNumber}: {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-sched-family">
-                      Existing Love Sharing Family
-                    </label>
-                    <select
-                      id="mq-sched-family"
-                      className="mq-select"
-                      value={selectedFamily?.id ?? ''}
-                      onChange={(e) => setScheduleFamilyId(e.target.value)}
+                      <span className="mq-mode-btn-title">ለሁሉም ተመሳሳይ ጨዋታ</span>
+                      <span className="mq-mode-btn-sub">
+                        ሁሉም {activeFamiliesCount} ቤተሰቦች አንድ ዓይነት የሳምንቱን ጨዋታ በአንድ ላይ ይጫወታሉ።
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={batchMode === 'unique-per-family'}
+                      className={`mq-mode-btn ${
+                        batchMode === 'unique-per-family' ? 'mq-mode-btn-active' : ''
+                      }`}
+                      data-testid="mq-mode-unique"
+                      onClick={() => setBatchMode('unique-per-family')}
                     >
-                      {families.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name} ({(activeMembersByFamily[f.id] ?? []).length} members)
-                        </option>
-                      ))}
-                    </select>
+                      <span className="mq-mode-btn-title">ለእያንዳንዱ ቤተሰብ የተለየ ጨዋታ</span>
+                      <span className="mq-mode-btn-sub">
+                        እያንዳንዱ ቤተሰብ ከ52ቱ ውስጥ ያልተጫወተውን የተለየ ጨዋታ በራስ-ሰር ያገኛል።
+                      </span>
+                    </button>
                   </div>
-                </div>
 
-                <div className="mq-form-row">
-                  <div>
-                    <label className="mq-label" htmlFor="mq-sched-week">
-                      Week Number (1–{activeSeason.totalWeeks})
-                    </label>
-                    <input
-                      id="mq-sched-week"
-                      type="number"
-                      min={1}
-                      max={activeSeason.totalWeeks}
-                      className="mq-input"
-                      value={scheduleWeek}
-                      onChange={(e) => setScheduleWeek(Math.max(1, Number(e.target.value) || 1))}
-                    />
+                  <div className="mq-form-row">
+                    <div>
+                      <label className="mq-label" htmlFor="mq-batch-week">
+                        የሳምንት ቁጥር (1–{activeSeason.totalWeeks})
+                      </label>
+                      <input
+                        id="mq-batch-week"
+                        type="number"
+                        min={1}
+                        max={activeSeason.totalWeeks}
+                        className="mq-input"
+                        value={batchWeek}
+                        onChange={(e) => setBatchWeek(Math.max(1, Number(e.target.value) || 1))}
+                      />
+                    </div>
+                    <div>
+                      <label className="mq-label" htmlFor="mq-batch-date">
+                        የስብሰባ ቀን
+                      </label>
+                      <input
+                        id="mq-batch-date"
+                        type="date"
+                        className="mq-input"
+                        value={batchDate}
+                        onChange={(e) => setBatchDate(e.target.value)}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-sched-date">
-                      Weekly Meeting Date
-                    </label>
-                    <input
-                      id="mq-sched-date"
-                      type="date"
-                      className="mq-input"
-                      value={scheduleDate}
-                      onChange={(e) => setScheduleDate(e.target.value)}
-                    />
-                  </div>
-                </div>
 
-                <div>
-                  <div className="mq-list-item-header" style={{ marginBottom: 6 }}>
-                    <label className="mq-label" htmlFor="mq-sched-mystery" style={{ marginBottom: 0 }}>
-                      Select Mystery
-                    </label>
-                    {selectedFamily && (
-                      <button
-                        type="button"
-                        className="mq-btn mq-btn-outline mq-btn-sm"
-                        onClick={() => {
-                          const next = selectNextUnusedMysteryForFamily({
-                            familyId: selectedFamily.id,
-                            seasonId: activeSeason.id,
-                            seasonNumber: activeSeason.seasonNumber,
-                            catalog: library,
-                            sessions,
-                            history,
-                          })
-                          if (next) {
-                            setScheduleMysteryId(next.id)
-                            setScheduleWeek(next.weekSuggestion)
-                          }
-                        }}
+                  {batchMode === 'same-for-all' && (
+                    <div>
+                      <label className="mq-label" htmlFor="mq-batch-mystery">
+                        ለሁሉም ቤተሰቦች የሚላክ ጨዋታ
+                      </label>
+                      <select
+                        id="mq-batch-mystery"
+                        className="mq-select"
+                        value={
+                          batchMysteryId ||
+                          library.find((m) => m.weekSuggestion === batchWeek)?.id ||
+                          library[0]?.id ||
+                          ''
+                        }
+                        onChange={(e) => setBatchMysteryId(e.target.value)}
                       >
-                        <Sparkles size={14} aria-hidden="true" />
-                        <span>Auto-Pick Next Unused</span>
-                      </button>
-                    )}
+                        {library
+                          .filter(
+                            (m) =>
+                              m.seasonNumber === activeSeason.seasonNumber &&
+                              (m.status === 'approved' || m.status === 'published'),
+                          )
+                          .sort((a, b) => a.weekSuggestion - b.weekSuggestion)
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              ሳምንት {m.weekSuggestion}፡ {m.title} ({MYSTERY_CATEGORY_LABELS[m.category]})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="mq-actions-wrap">
+                    <button
+                      type="button"
+                      className="mq-btn mq-btn-gold"
+                      disabled={busy || activeFamiliesCount === 0}
+                      data-testid="mq-launch-all-families-btn"
+                      onClick={() => {
+                        void runLeaderAction(async () => {
+                          const res = await onLaunchAllFamilies({
+                            season: activeSeason,
+                            weekNumber: batchWeek,
+                            meetingDate: batchDate,
+                            mode: batchMode,
+                            sameMysteryId:
+                              batchMode === 'same-for-all'
+                                ? batchMysteryId ||
+                                  library.find((m) => m.weekSuggestion === batchWeek)?.id ||
+                                  library[0]?.id
+                                : undefined,
+                            startImmediately: true,
+                          })
+                          if (res.launchedCount === 0) {
+                            throw new Error(
+                              `ለሳምንት ${batchWeek} አዲስ ጨዋታ አልተላከም (ቤተሰቦቹ ቀድመው አግኝተዋል) — ሳምንት ${batchWeek + 1}ን ይሞክሩ።`,
+                            )
+                          }
+                          setBatchWeek((w) => Math.min(activeSeason.totalWeeks, w + 1))
+                          setSubTab('sessions')
+                        }, `ሳምንት ${batchWeek} ለሁሉም ቤተሰቦች ተልኳል!`)
+                      }}
+                    >
+                      <Rocket size={16} aria-hidden="true" />
+                      <span>
+                        ሳምንት {batchWeek}ን ({batchMode === 'same-for-all' ? 'ተመሳሳይ ጨዋታ' : 'የተለያዩ ጨዋታዎች'})
+                        ለሁሉም ላክ
+                      </span>
+                    </button>
                   </div>
-                  <select
-                    id="mq-sched-mystery"
-                    className="mq-select"
-                    value={selectedMystery?.id ?? ''}
-                    onChange={(e) => setScheduleMysteryId(e.target.value)}
-                  >
-                    {library
-                      .filter(
-                        (m) =>
-                          m.seasonNumber === activeSeason.seasonNumber &&
-                          (m.status === 'approved' || m.status === 'published'),
-                      )
-                      .sort((a, b) => a.weekSuggestion - b.weekSuggestion)
-                      .map((m) => {
-                        const used =
-                          selectedFamily &&
-                          getUsedMysteryIdsForFamilySeason({
-                            familyId: selectedFamily.id,
-                            seasonId: activeSeason.id,
-                            sessions,
-                            history,
-                          }).has(m.id)
-                        return (
-                          <option key={m.id} value={m.id}>
-                            Week {m.weekSuggestion}: {m.title} ({MYSTERY_CATEGORY_LABELS[m.category]}
-                            ){used ? ' [ALREADY USED]' : ''}
+                </section>
+              )}
+
+              {/* Single-Family Custom Override */}
+              <div className="mq-grid-2">
+                <section className="mq-card">
+                  <h3 className="mq-card-title">
+                    <CalendarPlus size={18} aria-hidden="true" />
+                    <span>ለአንድ ቤተሰብ ብቻ መድብ</span>
+                  </h3>
+
+                  <div className="mq-form-row">
+                    <div>
+                      <label className="mq-label" htmlFor="mq-sched-family">
+                        ቤተሰብ
+                      </label>
+                      <select
+                        id="mq-sched-family"
+                        className="mq-select"
+                        value={selectedFamily?.id ?? ''}
+                        onChange={(e) => setScheduleFamilyId(e.target.value)}
+                      >
+                        {families.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name} ({(activeMembersByFamily[f.id] ?? []).length} አባላት)
                           </option>
-                        )
-                      })}
-                  </select>
-                </div>
-
-                <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={startImmediately}
-                    onChange={(e) => setStartImmediately(e.target.checked)}
-                    style={{ width: 18, height: 18 }}
-                  />
-                  <span>Open session immediately so family members can view their clues right away</span>
-                </label>
-
-                {!scheduleAllocationCheck.allowed ? (
-                  <div className="mq-banner mq-banner-danger">{scheduleAllocationCheck.reason}</div>
-                ) : (
-                  <div className="mq-banner mq-banner-success">
-                    No-repeat check passed! This mystery has never been assigned to{' '}
-                    <strong>{selectedFamily?.name}</strong> in Season {activeSeason.seasonNumber}.
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mq-label" htmlFor="mq-sched-week">
+                        ሳምንት (1–{activeSeason.totalWeeks})
+                      </label>
+                      <input
+                        id="mq-sched-week"
+                        type="number"
+                        min={1}
+                        max={activeSeason.totalWeeks}
+                        className="mq-input"
+                        value={scheduleWeek}
+                        onChange={(e) => setScheduleWeek(Math.max(1, Number(e.target.value) || 1))}
+                      />
+                    </div>
                   </div>
-                )}
 
-                <div className="mq-actions-wrap">
+                  <div className="mq-form-row">
+                    <div>
+                      <label className="mq-label" htmlFor="mq-sched-date">
+                        ቀን
+                      </label>
+                      <input
+                        id="mq-sched-date"
+                        type="date"
+                        className="mq-input"
+                        value={scheduleDate}
+                        onChange={(e) => setScheduleDate(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="mq-label" htmlFor="mq-sched-mystery">
+                        ጨዋታ
+                      </label>
+                      <select
+                        id="mq-sched-mystery"
+                        className="mq-select"
+                        value={selectedMystery?.id ?? ''}
+                        onChange={(e) => setScheduleMysteryId(e.target.value)}
+                      >
+                        {library
+                          .filter((m) => m.status === 'approved' || m.status === 'published')
+                          .sort((a, b) => a.weekSuggestion - b.weekSuggestion)
+                          .map((m) => {
+                            const usedSet = selectedFamily
+                              ? getUsedMysteryIdsForFamilySeason({
+                                  familyId: selectedFamily.id,
+                                  seasonId: activeSeason.id,
+                                  sessions,
+                                  history,
+                                })
+                              : new Set<string>()
+                            return (
+                              <option key={m.id} value={m.id}>
+                                ሳምንት {m.weekSuggestion}፡ {m.title}
+                                {usedSet.has(m.id) ? ' (ተጫውተዋል)' : ''}
+                              </option>
+                            )
+                          })}
+                      </select>
+                    </div>
+                  </div>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.9rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={startImmediately}
+                      onChange={(e) => setStartImmediately(e.target.checked)}
+                    />
+                    <span>ወዲያውኑ ለተማሪዎች ክፈት</span>
+                  </label>
+
+                  {!scheduleAllocationCheck.allowed && (
+                    <div className="mq-banner mq-banner-danger">
+                      {scheduleAllocationCheck.reason}
+                    </div>
+                  )}
+
                   <button
                     type="button"
-                    className="mq-btn mq-btn-gold"
+                    className="mq-btn mq-btn-navy"
                     disabled={busy || !scheduleAllocationCheck.allowed || !selectedFamily || !selectedMystery}
-                    data-testid="mq-assign-mystery-btn"
                     onClick={() => {
                       if (!selectedFamily || !selectedMystery) return
                       void runLeaderAction(async () => {
@@ -998,628 +1169,387 @@ export function MysteryQuestLeaderView({
                           participants: selectedFamilyMembers.map((m) => ({
                             memberId: m.id,
                             fullName: m.fullName,
+                            memberCode: m.memberCode ?? null,
                           })),
                         })
                         setSubTab('sessions')
-                      }, `Assigned "${selectedMystery.title}" to ${selectedFamily.name} for Week ${scheduleWeek}.`)
+                      }, `ለ${selectedFamily.name} ሳምንት ${scheduleWeek} ተመድቧል!`)
                     }}
                   >
                     <CalendarPlus size={16} aria-hidden="true" />
-                    <span>{startImmediately ? 'Publish & Open Weekly Mystery' : 'Schedule Weekly Mystery'}</span>
+                    <span>ጨዋታውን መድብ</span>
                   </button>
-                </div>
-              </section>
+                </section>
 
-              {/* Dynamic Clue & Role Distribution Preview */}
-              <aside className="mq-card mq-card-navy">
-                <h3 className="mq-card-title">
-                  <Users size={18} aria-hidden="true" />
-                  <span>Automatic Fair Clue & Role Preview</span>
-                </h3>
-                <p className="mq-card-sub">
-                  Dynamically adapts to {selectedFamily?.name ?? 'this family'}’s current size (
-                  {selectedFamilyMembers.length} active members) and rotates roles automatically for
-                  Week {scheduleWeek}.
-                </p>
-
-                {distributionPreview && (
-                  <>
-                    <div className="mq-banner mq-banner-info">
-                      Weekly Official Representative:{' '}
-                      <strong>
-                        {distributionPreview.representativeName ?? 'Family Parent / Leader'}
-                      </strong>
-                    </div>
+                {/* Live Distribution Preview */}
+                <aside className="mq-card mq-card-navy">
+                  <h3 className="mq-card-title">
+                    <ShieldCheck size={18} aria-hidden="true" />
+                    <span>የፍንጭ ስርጭት ቅድመ እይታ</span>
+                  </h3>
+                  {distributionPreview ? (
                     <ul className="mq-list">
-                      {distributionPreview.assignments.map((item, idx) => (
-                        <li key={`${item.clue.id}-${idx}`} className="mq-list-item">
-                          <span className="mq-item-title">{item.clue.title}</span>
-                          <span className="mq-item-meta">
-                            Assigned to: <strong>{item.assignedMemberName}</strong> ·{' '}
-                            {SUPPORT_ROLE_META[item.assignedRole].label}
-                          </span>
-                        </li>
-                      ))}
-                      {distributionPreview.supportingAssignments.map((sup) => (
-                        <li key={sup.memberId} className="mq-list-item">
-                          <span className="mq-item-title">{sup.fullName}</span>
-                          <span className="mq-item-meta">
-                            Supporting Role: <strong>{SUPPORT_ROLE_META[sup.assignedRole].label}</strong>{' '}
-                            (focus: {sup.pairedClueTitle})
+                      {distributionPreview.assignments.map((a) => (
+                        <li key={`${a.clue.id}-${a.assignedMemberId}`} className="mq-list-item">
+                          <span className="mq-item-title">{a.assignedMemberName}</span>
+                          <span className="mq-card-sub">
+                            {a.clue.title} · {SUPPORT_ROLE_META[a.assignedRole].label}
                           </span>
                         </li>
                       ))}
                     </ul>
-                  </>
-                )}
-              </aside>
+                  ) : (
+                    <p className="mq-card-sub">ቤተሰብና ጨዋታ ሲመርጡ ስርጭቱ እዚህ ይታያል።</p>
+                  )}
+                </aside>
+              </div>
             </div>
           )}
 
-          {/* ================= TAB 3: 52-WEEK CONTENT LIBRARY ================= */}
+          {/* ================= TAB 3: CAMPUS HALL ================= */}
+          {subTab === 'campus' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <section className="mq-card mq-card-gold">
+                <h3 className="mq-card-title">
+                  <HeartHandshake size={18} aria-hidden="true" />
+                  <span>ለቤተሰቦች የመሪ ማበረታቻ ላክ</span>
+                </h3>
+                {onSendCampusCheer && (
+                  <form
+                    style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (!leaderCheerMessage.trim()) return
+                      const targetName =
+                        leaderCheerTarget === 'all'
+                          ? 'ለሁሉም የፍቅር ማካፈል ቤተሰቦች'
+                          : campusBoard.find((c) => c.familyId === leaderCheerTarget)?.familyName ??
+                            'ቤተሰብ'
+                      void runLeaderAction(async () => {
+                        await onSendCampusCheer({
+                          toFamilyId: leaderCheerTarget,
+                          toFamilyName: targetName,
+                          kind: 'cheer',
+                          message: leaderCheerMessage.trim(),
+                        })
+                        setLeaderCheerMessage('')
+                      }, 'የማበረታቻ መልእክቱ በካምፓስ አዳራሽ ተለጥፏል!')
+                    }}
+                  >
+                    <select
+                      className="mq-select"
+                      style={{ width: 'auto', minWidth: 180 }}
+                      value={leaderCheerTarget}
+                      onChange={(e) => setLeaderCheerTarget(e.target.value)}
+                    >
+                      <option value="all">ለሁሉም ቤተሰቦች</option>
+                      {campusBoard.map((c) => (
+                        <option key={c.familyId} value={c.familyId}>
+                          ለ{c.familyName}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      className="mq-input"
+                      style={{ flex: '1 1 200px' }}
+                      placeholder="ለቤተሰቦች የሚያበረታታ መልእክት ይጻፉ..."
+                      value={leaderCheerMessage}
+                      onChange={(e) => setLeaderCheerMessage(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="mq-btn mq-btn-navy"
+                      disabled={busy || !leaderCheerMessage.trim()}
+                    >
+                      <Send size={15} aria-hidden="true" />
+                      <span>ላክ</span>
+                    </button>
+                  </form>
+                )}
+              </section>
+
+              <div className="mq-campus-grid">
+                {campusBoard.map((card) => (
+                  <article key={card.id} className="mq-campus-card">
+                    <div className="mq-list-item-header">
+                      <span className="mq-item-title">{card.familyName}</span>
+                      <span className="mq-item-meta">
+                        {card.sharedCluesCount}/{card.totalCluesCount} ፍንጭ
+                      </span>
+                    </div>
+                    <p className="mq-card-sub">
+                      {card.activeMysteryTitle
+                        ? `ሳምንት ${card.activeWeekNumber ?? 1}፡ ${card.activeMysteryTitle}`
+                        : 'ገና ጨዋታ አልጀመሩም'}
+                    </p>
+                  </article>
+                ))}
+              </div>
+
+              {campusCheers.length > 0 && (
+                <section className="mq-card">
+                  <h3 className="mq-card-title">የቅርብ ጊዜ የካምፓስ መልእክቶች</h3>
+                  <ul className="mq-list">
+                    {campusCheers.slice(0, 10).map((c) => (
+                      <li key={c.id} className="mq-cheer-item">
+                        <span className="mq-item-title">
+                          {c.fromMemberName} ({c.fromFamilyName}) → {c.toFamilyName}
+                        </span>
+                        <span className="mq-prose">{c.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
+          )}
+
+          {/* ================= TAB 4: 52-WEEK AMHARIC LIBRARY ================= */}
           {subTab === 'library' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div className="mq-card">
-                <div className="mq-list-item-header">
-                  <h3 className="mq-card-title">
-                    <BookOpen size={18} aria-hidden="true" />
-                    <span>Mystery Content Library ({filteredLibrary.length} shown)</span>
-                  </h3>
+                <div className="mq-actions-wrap" style={{ justifyContent: 'space-between' }}>
+                  <div className="mq-actions-wrap" style={{ flex: '1 1 300px' }}>
+                    <input
+                      type="search"
+                      className="mq-input"
+                      style={{ flex: '1 1 200px' }}
+                      placeholder="ጨዋታ ፈልግ (በርዕስ ወይም በሳምንት ቁጥር)..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                    />
+                    <select
+                      className="mq-select"
+                      style={{ width: 'auto', minWidth: 180 }}
+                      value={categoryFilter}
+                      onChange={(e) => setCategoryFilter(e.target.value)}
+                    >
+                      <option value="all">ሁሉም ዓይነቶች</option>
+                      {ALL_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {MYSTERY_CATEGORY_LABELS[cat]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <button
                     type="button"
                     className="mq-btn mq-btn-navy mq-btn-sm"
-                    onClick={() => setDraftOpen((v) => !v)}
-                    data-testid="mq-toggle-draft-btn"
+                    onClick={() => setDraftOpen((prev) => !prev)}
                   >
-                    <Plus size={16} aria-hidden="true" />
-                    <span>{draftOpen ? 'Close Draft Composer' : 'Create New Mystery Draft'}</span>
+                    <Plus size={15} aria-hidden="true" />
+                    <span>{draftOpen ? 'ዝጋ' : 'አዲስ ጨዋታ ፍጠር'}</span>
                   </button>
                 </div>
 
-                <div className="mq-form-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
-                  <input
-                    type="search"
-                    className="mq-input"
-                    placeholder="Search title or ID..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                  <select
-                    className="mq-select"
-                    aria-label="Filter by category"
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                  >
-                    <option value="all">All 12 Categories</option>
-                    {ALL_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {MYSTERY_CATEGORY_LABELS[cat]}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="mq-select"
-                    aria-label="Filter by lifecycle status"
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                  >
-                    <option value="all">All Statuses</option>
-                    <option value="draft">Draft</option>
-                    <option value="validated">Validated</option>
-                    <option value="approved">Approved</option>
-                    <option value="published">Published</option>
-                    <option value="archived">Archived</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Draft Composer (for Season 2+ or custom Season 1 mysteries) */}
-              {draftOpen && (
-                <form
-                  className="mq-card mq-card-gold"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    const id = `mq-s${draftSeasonNumber}-w${String(draftWeekSuggestion).padStart(2, '0')}-${Date.now().toString(36).slice(-4)}`
-                    const optionsList = draftOptionsRaw
-                      .split('\n')
-                      .map((s) => s.trim())
-                      .filter(Boolean)
-                    const newMystery: MysteryDefinition = {
-                      id,
-                      seasonNumber: draftSeasonNumber,
-                      weekSuggestion: draftWeekSuggestion,
-                      version: 1,
-                      status: 'draft',
-                      title: draftTitle.trim(),
-                      subtitle: draftSubtitle.trim() || 'Original cooperative weekly mystery',
-                      category: draftCategory,
-                      difficulty: draftDifficulty,
-                      estimatedMinutes: 18,
-                      setting: draftSetting.trim() || 'Campus fellowship gathering',
-                      briefing: draftBriefing.trim(),
-                      centralQuestion: draftQuestion.trim(),
-                      clues: [
-                        {
-                          id: `${id}-c1`,
-                          title: 'Primary Clue 1',
-                          evidenceType: 'document',
-                          stage: 1,
-                          whyItMatters: 'Provides the opening anchor fact.',
-                          content: draftClue1.trim(),
-                          connectionHint: 'Links with Clue 2 and Clue 3.',
-                        },
-                        {
-                          id: `${id}-c2`,
-                          title: 'Primary Clue 2',
-                          evidenceType: 'testimony',
-                          stage: 1,
-                          whyItMatters: 'Narrows down the key relationship.',
-                          content: draftClue2.trim(),
-                          connectionHint: 'Combines with Clue 1 to eliminate false theories.',
-                        },
-                        {
-                          id: `${id}-c3`,
-                          title: 'Primary Clue 3',
+                {draftOpen && (
+                  <form
+                    style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 }}
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const options = draftOptionsRaw
+                        .split('\n')
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                      const id = `mq-s${draftSeasonNumber}-w${String(draftWeekSuggestion).padStart(2, '0')}-${Date.now().toString(36)}`
+                      const candidate: MysteryDefinition = {
+                        id,
+                        seasonNumber: draftSeasonNumber,
+                        weekSuggestion: draftWeekSuggestion,
+                        version: 1,
+                        status: 'published',
+                        title: draftTitle.trim(),
+                        subtitle: draftSubtitle.trim() || draftTitle.trim(),
+                        category: draftCategory,
+                        difficulty: draftDifficulty,
+                        estimatedMinutes: 15,
+                        setting: draftSetting.trim() || 'የጊቢ ቤተሰብ',
+                        briefing: draftBriefing.trim(),
+                        centralQuestion: draftQuestion.trim(),
+                        clues: [
+                          {
+                            id: `${id}-c1`,
+                            title: 'ፍንጭ 1',
+                            evidenceType: 'testimony',
+                            stage: 1,
+                            whyItMatters: 'ለቤተሰቡ ውይይት ቁልፍ ፍንጭ ነው።',
+                            content: draftClue1.trim(),
+                            connectionHint: 'ከሌሎቹ ፍንጮች ጋር ይገናኛል።',
+                          },
+                          {
+                            id: `${id}-c2`,
+                            title: 'ፍንጭ 2',
+                            evidenceType: 'document',
+                            stage: 1,
+                            whyItMatters: 'ተጠርጣሪዎችን ለመለየት ይረዳል።',
+                            content: draftClue2.trim(),
+                            connectionHint: 'ከፍንጭ 1 ጋር ይገናኛል።',
+                          },
+                          {
+                            id: `${id}-c3`,
+                            title: 'ፍንጭ 3',
+                            evidenceType: 'observation',
+                            stage: 2,
+                            whyItMatters: 'ትክክለኛውን መልስ ያረጋግጣል።',
+                            content: draftClue3.trim(),
+                            connectionHint: 'መጨረሻ ላይ መልሱን ይቆርጣል።',
+                          },
+                        ],
+                        fallbackClue: {
+                          id: `${id}-fallback`,
+                          title: 'ተጨማሪ ፍንጭ',
                           evidenceType: 'observation',
                           stage: 2,
-                          whyItMatters: 'Supplies the decisive confirmation.',
-                          content: draftClue3.trim(),
-                          connectionHint: 'Completes the logical deduction.',
+                          whyItMatters: 'ዘግይቶ የመጣ አባልን ይረዳል።',
+                          content: draftClue3.trim() || draftClue1.trim(),
+                          connectionHint: 'ዋና ፍንጮችን ያረጋግጣል።',
                         },
-                      ],
-                      fallbackClue: {
-                        id: `${id}-fallback`,
-                        title: 'Cross-Check Summary Clue',
-                        evidenceType: 'document',
-                        stage: 2,
-                        whyItMatters: 'Helps late-arriving members verify every primary clue.',
-                        content:
-                          'Review all three primary clues together and confirm each constraint fits without contradiction.',
-                        connectionHint: 'Cross-checks the team deduction.',
-                      },
-                      investigationLeads: [
-                        {
-                          id: `${id}-lead-1`,
-                          kind: 'event',
-                          name: 'Core Evidence Review',
-                          summary: 'Compare every teammate’s clue before deciding.',
-                          stage: 1,
-                        },
-                      ],
-                      stageNotes: [
-                        'Share every member’s opening clue clearly.',
-                        'Compare clues to rule out assumptions.',
-                        'Cross-check your leading theory against every fact.',
-                        'Agree on one collective answer together.',
-                      ],
-                      hints: [
-                        {
-                          level: 1,
-                          label: 'Subtle Guidance',
-                          text: 'Write down each teammate’s clue side by side.',
-                          disclosureNote: 'No competition points are affected.',
-                        },
-                        {
-                          level: 2,
-                          label: 'Focused Direction',
-                          text: 'Look closely at how Clue 2 narrows Clue 1.',
-                          disclosureNote: 'Narrows the key link.',
-                        },
-                        {
-                          level: 3,
-                          label: 'Direct Breakthrough',
-                          text: 'Combine Clue 3 with Clues 1 and 2 to lock in the final answer.',
-                          disclosureNote: 'Highlights the decisive deduction.',
-                        },
-                      ],
-                      answer: {
-                        mode: draftAnswerMode,
-                        prompt: draftQuestion.trim(),
-                        options: draftAnswerMode === 'multiple-choice' ? optionsList : undefined,
-                        orderingItems: draftAnswerMode === 'ordering' ? optionsList : undefined,
-                        correctAnswer: draftCorrectAnswer.trim(),
-                        acceptedAlternatives: [],
-                      },
-                      solution: {
-                        correctAnswerDisplay: draftCorrectAnswer.trim(),
-                        fullReasoning: draftReasoning.trim(),
-                        clueConnections: [
-                          {
-                            clueId: `${id}-c1`,
-                            clueTitle: 'Primary Clue 1',
-                            howItConnects: 'Establishes the foundation fact.',
-                          },
-                          {
-                            clueId: `${id}-c2`,
-                            clueTitle: 'Primary Clue 2',
-                            howItConnects: 'Connects with Clue 1 and Clue 3 to confirm the answer.',
-                          },
+                        investigationLeads: [
+                          { id: `${id}-l1`, kind: 'event', name: 'ዋና ፍንጭ', summary: draftSubtitle.trim() || 'የጨዋታው ዋና ነጥብ', stage: 1 },
                         ],
-                        scriptureReferences: [],
-                        keyLessons: ['Careful teamwork reveals what no individual clue shows alone.'],
-                        discussionPrompts: [
-                          draftPrompt.trim() ||
-                            'What helped your family listen closely to each other during this mystery?',
+                        stageNotes: ['ፍንጮችን ክፈቱ', 'ተወያዩ', 'አገናዝቡ', 'መልስ ላኩ'],
+                        hints: [
+                          { level: 1, label: 'ቀላል ጠቋሚ', text: 'ፍንጮቹን አነጻጽሩ።', disclosureNote: 'ነጥብ አይቀንስም።' },
+                          { level: 2, label: 'ጠንከር ያለ ፍንጭ', text: 'ፍንጭ 1 እና 2ን አገናኙ።', disclosureNote: 'ነጥብ አይቀንስም።' },
+                          { level: 3, label: 'ቁልፍ ፍንጭ', text: `መልሱ ${draftCorrectAnswer.trim()} አካባቢ ነው።`, disclosureNote: 'ነጥብ አይቀንስም።' },
                         ],
-                      },
-                    }
-                    const validation = validateMysteryDefinition(newMystery, {
-                      existingMysteries: library,
-                    })
-                    if (!validation.valid) {
-                      setNotice({
-                        kind: 'error',
-                        text: `Validation blocked draft: ${validation.issues
-                          .filter((i) => i.severity === 'error')
-                          .map((i) => i.message)
-                          .join(' ')}`,
-                      })
-                      return
-                    }
-                    void runLeaderAction(async () => {
-                      await onSaveMystery(newMystery)
-                      setDraftOpen(false)
-                      setDraftTitle('')
-                      setDraftBriefing('')
-                      setDraftQuestion('')
-                      setDraftClue1('')
-                      setDraftClue2('')
-                      setDraftClue3('')
-                      setDraftReasoning('')
-                    }, `Saved draft mystery "${newMystery.title}" (Season ${newMystery.seasonNumber}).`)
-                  }}
-                >
-                  <h3 className="mq-card-title">Create New Mystery Draft (Supports Season 2+)</h3>
-                  <div className="mq-form-row">
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-title">
-                        Mystery Title
-                      </label>
-                      <input
-                        id="mq-d-title"
-                        className="mq-input"
-                        required
-                        value={draftTitle}
-                        onChange={(e) => setDraftTitle(e.target.value)}
-                      />
+                        answer: {
+                          mode: draftAnswerMode,
+                          prompt: draftQuestion.trim(),
+                          options,
+                          correctAnswer: draftCorrectAnswer.trim(),
+                          acceptedAlternatives: [],
+                        },
+                        solution: {
+                          correctAnswerDisplay: draftCorrectAnswer.trim(),
+                          fullReasoning: draftReasoning.trim(),
+                          clueConnections: [
+                            { clueId: `${id}-c1`, clueTitle: 'ፍንጭ 1', howItConnects: 'ዋናውን ፍንጭ ይሰጣል።' },
+                            { clueId: `${id}-c2`, clueTitle: 'ፍንጭ 2', howItConnects: 'መልሱን ያረጋግጣል።' },
+                          ],
+                          scriptureReferences: [],
+                          keyLessons: ['በአንድነት መወያየት መልካም ነው።'],
+                          discussionPrompts: [draftPrompt.trim() || 'ከዛሬው ጨዋታ ምን ተማርን?'],
+                        },
+                      }
+                      const validation = validateMysteryDefinition(candidate, { existingMysteries: library })
+                      if (!validation.valid) {
+                        setNotice({
+                          kind: 'error',
+                          text: validation.issues.map((i) => i.message).join(' '),
+                        })
+                        return
+                      }
+                      void runLeaderAction(async () => {
+                        await onSaveMystery(candidate)
+                        setDraftOpen(false)
+                        setDraftTitle('')
+                        setDraftBriefing('')
+                        setDraftQuestion('')
+                      }, 'አዲሱ ጨዋታ ተመዝግቧል!')
+                    }}
+                  >
+                    <hr className="mq-divider" />
+                    <div className="mq-form-row">
+                      <input className="mq-input" placeholder="የጨዋታው ርዕስ" value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} required />
+                      <input className="mq-input" placeholder="አጭር ንዑስ ርዕስ" value={draftSubtitle} onChange={(e) => setDraftSubtitle(e.target.value)} />
                     </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-sub">
-                        Subtitle
-                      </label>
-                      <input
-                        id="mq-d-sub"
-                        className="mq-input"
-                        value={draftSubtitle}
-                        onChange={(e) => setDraftSubtitle(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <div className="mq-form-row" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-season">
-                        Season #
-                      </label>
-                      <input
-                        id="mq-d-season"
-                        type="number"
-                        min={1}
-                        className="mq-input"
-                        value={draftSeasonNumber}
-                        onChange={(e) => setDraftSeasonNumber(Math.max(1, Number(e.target.value) || 1))}
-                      />
-                    </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-week">
-                        Suggested Week
-                      </label>
-                      <input
-                        id="mq-d-week"
-                        type="number"
-                        min={1}
-                        max={52}
-                        className="mq-input"
-                        value={draftWeekSuggestion}
-                        onChange={(e) => setDraftWeekSuggestion(Math.max(1, Number(e.target.value) || 1))}
-                      />
-                    </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-cat">
-                        Category
-                      </label>
-                      <select
-                        id="mq-d-cat"
-                        className="mq-select"
-                        value={draftCategory}
-                        onChange={(e) => setDraftCategory(e.target.value as MysteryCategory)}
-                      >
-                        {ALL_CATEGORIES.map((c) => (
-                          <option key={c} value={c}>
-                            {MYSTERY_CATEGORY_LABELS[c]}
-                          </option>
-                        ))}
+                    <div className="mq-form-row">
+                      <select className="mq-select" value={draftCategory} onChange={(e) => setDraftCategory(e.target.value as MysteryCategory)}>
+                        {ALL_CATEGORIES.map((c) => <option key={c} value={c}>{MYSTERY_CATEGORY_LABELS[c]}</option>)}
+                      </select>
+                      <select className="mq-select" value={draftDifficulty} onChange={(e) => setDraftDifficulty(e.target.value as MysteryDifficulty)}>
+                        <option value="accessible">ቀላል</option>
+                        <option value="moderate">መካከለኛ</option>
+                        <option value="challenging">ፈታኝ</option>
                       </select>
                     </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-diff">
-                        Difficulty
-                      </label>
-                      <select
-                        id="mq-d-diff"
-                        className="mq-select"
-                        value={draftDifficulty}
-                        onChange={(e) => setDraftDifficulty(e.target.value as MysteryDifficulty)}
-                      >
-                        <option value="accessible">Accessible</option>
-                        <option value="moderate">Moderate</option>
-                        <option value="challenging">Challenging</option>
-                      </select>
+                    <div className="mq-form-row">
+                      <input type="number" className="mq-input" value={draftSeasonNumber} onChange={(e) => setDraftSeasonNumber(Number(e.target.value) || 2)} placeholder="ምዕራፍ" />
+                      <input type="number" className="mq-input" value={draftWeekSuggestion} onChange={(e) => setDraftWeekSuggestion(Number(e.target.value) || 1)} placeholder="ሳምንት" />
                     </div>
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-d-setting">
-                      Setting
-                    </label>
-                    <input
-                      id="mq-d-setting"
-                      className="mq-input"
-                      value={draftSetting}
-                      onChange={(e) => setDraftSetting(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-d-briefing">
-                      Narrative Briefing (min 40 chars)
-                    </label>
-                    <textarea
-                      id="mq-d-briefing"
-                      className="mq-textarea"
-                      required
-                      value={draftBriefing}
-                      onChange={(e) => setDraftBriefing(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-d-question">
-                      Central Mystery Question
-                    </label>
-                    <input
-                      id="mq-d-question"
-                      className="mq-input"
-                      required
-                      value={draftQuestion}
-                      onChange={(e) => setDraftQuestion(e.target.value)}
-                    />
-                  </div>
-                  <div className="mq-form-row">
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-c1">
-                        Private Clue 1 (min 20 chars)
-                      </label>
-                      <textarea
-                        id="mq-d-c1"
-                        className="mq-textarea"
-                        required
-                        value={draftClue1}
-                        onChange={(e) => setDraftClue1(e.target.value)}
-                      />
-                    </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-c2">
-                        Private Clue 2 (min 20 chars)
-                      </label>
-                      <textarea
-                        id="mq-d-c2"
-                        className="mq-textarea"
-                        required
-                        value={draftClue2}
-                        onChange={(e) => setDraftClue2(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-d-c3">
-                      Private Clue 3 (min 20 chars)
-                    </label>
-                    <textarea
-                      id="mq-d-c3"
-                      className="mq-textarea"
-                      required
-                      value={draftClue3}
-                      onChange={(e) => setDraftClue3(e.target.value)}
-                    />
-                  </div>
-                  <div className="mq-form-row">
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-mode">
-                        Answer Mode
-                      </label>
-                      <select
-                        id="mq-d-mode"
-                        className="mq-select"
-                        value={draftAnswerMode}
-                        onChange={(e) => setDraftAnswerMode(e.target.value as MysteryAnswerMode)}
-                      >
-                        <option value="multiple-choice">Multiple Choice</option>
-                        <option value="short-text">Short Text</option>
-                        <option value="ordering">Ordering</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-ans">
-                        Canonical Correct Answer
-                      </label>
-                      <input
-                        id="mq-d-ans"
-                        className="mq-input"
-                        required
-                        value={draftCorrectAnswer}
-                        onChange={(e) => setDraftCorrectAnswer(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  {(draftAnswerMode === 'multiple-choice' || draftAnswerMode === 'ordering') && (
-                    <div>
-                      <label className="mq-label" htmlFor="mq-d-opts">
-                        Options / Ordering Items (one per line)
-                      </label>
-                      <textarea
-                        id="mq-d-opts"
-                        className="mq-textarea"
-                        value={draftOptionsRaw}
-                        onChange={(e) => setDraftOptionsRaw(e.target.value)}
-                      />
-                    </div>
-                  )}
-                  <div>
-                    <label className="mq-label" htmlFor="mq-d-reason">
-                      Full Solution Reasoning (min 40 chars)
-                    </label>
-                    <textarea
-                      id="mq-d-reason"
-                      className="mq-textarea"
-                      required
-                      value={draftReasoning}
-                      onChange={(e) => setDraftReasoning(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-d-prompt">
-                      Fellowship Discussion Prompt
-                    </label>
-                    <input
-                      id="mq-d-prompt"
-                      className="mq-input"
-                      value={draftPrompt}
-                      onChange={(e) => setDraftPrompt(e.target.value)}
-                    />
-                  </div>
-                  <div className="mq-actions-wrap">
+                    <input className="mq-input" placeholder="ቦታ (ለምሳሌ፡ የጊቢ ካፌ)" value={draftSetting} onChange={(e) => setDraftSetting(e.target.value)} />
+                    <textarea className="mq-textarea" placeholder="አጭር ታሪክ (ቢያንስ 40 ፊደላት)" value={draftBriefing} onChange={(e) => setDraftBriefing(e.target.value)} required />
+                    <input className="mq-input" placeholder="ዋናው ጥያቄ" value={draftQuestion} onChange={(e) => setDraftQuestion(e.target.value)} required />
+                    <input className="mq-input" placeholder="ፍንጭ 1 (ቢያንስ 20 ፊደላት)" value={draftClue1} onChange={(e) => setDraftClue1(e.target.value)} required />
+                    <input className="mq-input" placeholder="ፍንጭ 2 (ቢያንስ 20 ፊደላት)" value={draftClue2} onChange={(e) => setDraftClue2(e.target.value)} required />
+                    <input className="mq-input" placeholder="ፍንጭ 3 (ቢያንስ 20 ፊደላት)" value={draftClue3} onChange={(e) => setDraftClue3(e.target.value)} required />
+                    <textarea className="mq-textarea" placeholder="አማራጮች (በየመስመሩ አንድ)" value={draftOptionsRaw} onChange={(e) => setDraftOptionsRaw(e.target.value)} />
+                    <input className="mq-input" placeholder="ትክክለኛው መልስ (ከአማራጮቹ አንዱ)" value={draftCorrectAnswer} onChange={(e) => setDraftCorrectAnswer(e.target.value)} required />
+                    <textarea className="mq-textarea" placeholder="የመልሱ አጭር ማብራሪያ (ቢያንስ 40 ፊደላት)" value={draftReasoning} onChange={(e) => setDraftReasoning(e.target.value)} required />
+                    <input className="mq-input" placeholder="የውይይት ጥያቄ" value={draftPrompt} onChange={(e) => setDraftPrompt(e.target.value)} />
                     <button type="submit" className="mq-btn mq-btn-gold" disabled={busy}>
-                      <span>Validate & Save Draft</span>
+                      <span>ጨዋታውን አስቀምጥ</span>
                     </button>
-                  </div>
-                </form>
-              )}
+                  </form>
+                )}
+              </div>
 
-              {/* Library Cards */}
               <div className="mq-leader-grid">
-                {filteredLibrary.map((mystery) => {
-                  const check = validateMysteryDefinition(mystery, { existingMysteries: library })
-                  return (
-                    <article key={mystery.id} className="mq-card">
-                      <div className="mq-list-item-header">
-                        <h4 className="mq-card-title" style={{ fontSize: '0.98rem' }}>
-                          S{mystery.seasonNumber} · W{mystery.weekSuggestion}: {mystery.title}
-                        </h4>
-                        <span className="mq-item-meta">
-                          v{mystery.version} · {mystery.status.toUpperCase()}
-                        </span>
-                      </div>
-                      <p className="mq-card-sub">
-                        {MYSTERY_CATEGORY_LABELS[mystery.category]} ·{' '}
-                        {MYSTERY_DIFFICULTY_LABELS[mystery.difficulty]} · {mystery.estimatedMinutes}{' '}
-                        min · {mystery.clues.length} clues · {mystery.answer.mode}
-                      </p>
-                      <p className="mq-prose">{mystery.subtitle}</p>
-                      <p className="mq-item-meta">
-                        <ShieldCheck
-                          size={14}
-                          style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }}
-                        />
-                        {check.valid
-                          ? 'Validation passed (0 errors)'
-                          : `${check.issues.length} validation issue(s)`}
-                      </p>
-                      <div className="mq-actions-wrap">
+                {filteredLibrary.map((m) => (
+                  <article key={m.id} className="mq-card">
+                    <div className="mq-list-item-header">
+                      <span className="mq-item-title">
+                        ሳምንት {m.weekSuggestion} · {m.title}
+                      </span>
+                      <span className="mq-item-meta">{CONTENT_STATUS_LABELS[m.status]}</span>
+                    </div>
+                    <p className="mq-card-sub">
+                      {MYSTERY_CATEGORY_LABELS[m.category]} · {MYSTERY_DIFFICULTY_LABELS[m.difficulty]} ·{' '}
+                      {m.estimatedMinutes} ደቂቃ
+                    </p>
+                    <p className="mq-prose">{m.subtitle}</p>
+                    <div className="mq-actions-wrap">
+                      <button
+                        type="button"
+                        className="mq-btn mq-btn-outline mq-btn-sm"
+                        onClick={() => setPreviewMystery(m)}
+                        data-testid={`mq-preview-${m.id}`}
+                      >
+                        <Eye size={14} aria-hidden="true" />
+                        <span>እንደ አባል እይ</span>
+                      </button>
+                      {m.status !== 'archived' && (
                         <button
                           type="button"
                           className="mq-btn mq-btn-outline mq-btn-sm"
-                          onClick={() => setPreviewMystery(mystery)}
-                          data-testid={`mq-preview-${mystery.id}`}
+                          disabled={busy}
+                          onClick={() =>
+                            void runLeaderAction(
+                              () => onUpdateMysteryStatus(m.id, 'archived'),
+                              `“${m.title}” በማህደር ተቀምጧል።`,
+                            )
+                          }
                         >
-                          <Eye size={15} aria-hidden="true" />
-                          <span>Preview as Member</span>
+                          <Archive size={14} aria-hidden="true" />
+                          <span>አስቀምጥ</span>
                         </button>
-                        {mystery.status === 'draft' && (
-                          <button
-                            type="button"
-                            className="mq-btn mq-btn-navy mq-btn-sm"
-                            disabled={busy || !check.valid}
-                            onClick={() =>
-                              void runLeaderAction(
-                                () => onUpdateMysteryStatus(mystery.id, 'approved'),
-                                `Approved "${mystery.title}".`,
-                              )
-                            }
-                          >
-                            <span>Approve</span>
-                          </button>
-                        )}
-                        {(mystery.status === 'approved' || mystery.status === 'validated') && (
-                          <button
-                            type="button"
-                            className="mq-btn mq-btn-sage mq-btn-sm"
-                            disabled={busy || !check.valid}
-                            onClick={() =>
-                              void runLeaderAction(
-                                () => onUpdateMysteryStatus(mystery.id, 'published'),
-                                `Published "${mystery.title}".`,
-                              )
-                            }
-                          >
-                            <span>Publish</span>
-                          </button>
-                        )}
-                        {mystery.status === 'published' && (
-                          <button
-                            type="button"
-                            className="mq-btn mq-btn-outline mq-btn-sm"
-                            disabled={busy}
-                            onClick={() =>
-                              void runLeaderAction(
-                                () => onUpdateMysteryStatus(mystery.id, 'archived'),
-                                `Archived "${mystery.title}".`,
-                              )
-                            }
-                          >
-                            <Archive size={15} aria-hidden="true" />
-                            <span>Archive</span>
-                          </button>
-                        )}
-                      </div>
-                    </article>
-                  )
-                })}
+                      )}
+                    </div>
+                  </article>
+                ))}
               </div>
             </div>
           )}
 
-          {/* ================= TAB 4: SEASONS & FAMILY COMPLETION OVERVIEW ================= */}
+          {/* ================= TAB 5: SEASONS & HISTORY ================= */}
           {subTab === 'seasons' && (
             <div className="mq-grid-2">
               <section className="mq-card">
                 <h3 className="mq-card-title">
                   <Layers size={18} aria-hidden="true" />
-                  <span>Configured Seasons ({seasons.length})</span>
+                  <span>ምዕራፎች ({seasons.length})</span>
                 </h3>
                 <ul className="mq-list">
-                  {seasons.map((s) => {
-                    const count = library.filter((m) => m.seasonNumber === s.seasonNumber).length
-                    return (
-                      <li key={s.id} className="mq-list-item">
-                        <div className="mq-list-item-header">
-                          <span className="mq-item-title">
-                            Season {s.seasonNumber}: {s.name}
-                          </span>
-                          <span className="mq-item-meta">
-                            {s.status.toUpperCase()} · {count}/{s.totalWeeks} mysteries
-                          </span>
-                        </div>
-                        <p className="mq-card-sub">{s.description}</p>
-                      </li>
-                    )
-                  })}
+                  {seasons.map((s) => (
+                    <li key={s.id} className="mq-list-item">
+                      <span className="mq-item-title">{s.name}</span>
+                      <span className="mq-card-sub">
+                        {s.totalWeeks} ሳምንታት · ጅማሬ {s.startDate}
+                      </span>
+                    </li>
+                  ))}
                 </ul>
 
                 <hr className="mq-divider" />
@@ -1633,122 +1563,68 @@ export function MysteryQuestLeaderView({
                       await onCreateSeason({
                         seasonNumber: newSeasonNumber,
                         name: newSeasonName.trim(),
-                        description:
-                          newSeasonDesc.trim() ||
-                          `Season ${newSeasonNumber} weekly cooperative mysteries.`,
+                        description: newSeasonDesc.trim(),
                         totalWeeks: newSeasonWeeks,
                         startDate: newSeasonStart,
                       })
                       setNewSeasonName('')
                       setNewSeasonDesc('')
                       setNewSeasonNumber((n) => n + 1)
-                    }, `Created Season ${newSeasonNumber}.`)
+                    }, 'አዲሱ ምዕራፍ ተፈጥሯል!')
                   }}
                 >
-                  <h4 className="mq-card-title" style={{ fontSize: '0.96rem' }}>
-                    Create Future Season (e.g., Season 2)
-                  </h4>
+                  <span className="mq-item-title">አዲስ ምዕራፍ ፍጠር</span>
+                  <input
+                    className="mq-input"
+                    placeholder="የምዕራፉ ስም (ለምሳሌ፡ ምዕራፍ 2 — 2019 ዓ.ም.)"
+                    value={newSeasonName}
+                    onChange={(e) => setNewSeasonName(e.target.value)}
+                    required
+                  />
                   <div className="mq-form-row">
-                    <div>
-                      <label className="mq-label" htmlFor="mq-ns-num">
-                        Season Number
-                      </label>
-                      <input
-                        id="mq-ns-num"
-                        type="number"
-                        min={2}
-                        className="mq-input"
-                        value={newSeasonNumber}
-                        onChange={(e) => setNewSeasonNumber(Math.max(2, Number(e.target.value) || 2))}
-                      />
-                    </div>
-                    <div>
-                      <label className="mq-label" htmlFor="mq-ns-weeks">
-                        Total Weeks
-                      </label>
-                      <input
-                        id="mq-ns-weeks"
-                        type="number"
-                        min={1}
-                        max={52}
-                        className="mq-input"
-                        value={newSeasonWeeks}
-                        onChange={(e) => setNewSeasonWeeks(Math.max(1, Number(e.target.value) || 52))}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-ns-name">
-                      Season Title
-                    </label>
                     <input
-                      id="mq-ns-name"
+                      type="number"
                       className="mq-input"
-                      placeholder="Season 2: Paths of Wisdom"
-                      value={newSeasonName}
-                      onChange={(e) => setNewSeasonName(e.target.value)}
+                      value={newSeasonWeeks}
+                      onChange={(e) => setNewSeasonWeeks(Number(e.target.value) || 52)}
+                      placeholder="ሳምንታት"
                     />
-                  </div>
-                  <div>
-                    <label className="mq-label" htmlFor="mq-ns-start">
-                      Target Start Date
-                    </label>
                     <input
-                      id="mq-ns-start"
                       type="date"
                       className="mq-input"
                       value={newSeasonStart}
                       onChange={(e) => setNewSeasonStart(e.target.value)}
                     />
                   </div>
-                  <div>
-                    <button
-                      type="submit"
-                      className="mq-btn mq-btn-navy"
-                      disabled={busy || !newSeasonName.trim()}
-                    >
-                      <Plus size={16} aria-hidden="true" />
-                      <span>Create Season {newSeasonNumber}</span>
-                    </button>
-                  </div>
+                  <button type="submit" className="mq-btn mq-btn-navy" disabled={busy}>
+                    <Plus size={15} aria-hidden="true" />
+                    <span>ምዕራፍ ፍጠር</span>
+                  </button>
                 </form>
               </section>
 
-              <aside className="mq-card mq-card-navy">
+              <section className="mq-card">
                 <h3 className="mq-card-title">
-                  <Users size={18} aria-hidden="true" />
-                  <span>Family Completion & Unused Content ({activeSeason.name})</span>
+                  <CheckCircle2 size={18} aria-hidden="true" />
+                  <span>የተጠናቀቁ ጨዋታዎች ታሪክ ({history.length})</span>
                 </h3>
-                <ul className="mq-list">
-                  {families.map((fam) => {
-                    const used = getUsedMysteryIdsForFamilySeason({
-                      familyId: fam.id,
-                      seasonId: activeSeason.id,
-                      sessions,
-                      history,
-                    })
-                    const completedCount = history.filter(
-                      (h) => h.familyId === fam.id && h.seasonId === activeSeason.id,
-                    ).length
-                    const seasonTotal = library.filter(
-                      (m) =>
-                        m.seasonNumber === activeSeason.seasonNumber &&
-                        (m.status === 'approved' || m.status === 'published'),
-                    ).length
-                    const unused = Math.max(0, seasonTotal - used.size)
-                    return (
-                      <li key={fam.id} className="mq-list-item">
-                        <div className="mq-list-item-header">
-                          <span className="mq-item-title">{fam.name}</span>
-                          <span className="mq-item-meta">
-                            {completedCount} completed · {unused} unused remaining
-                          </span>
-                        </div>
+                {history.length === 0 ? (
+                  <p className="mq-card-sub">ገና የተመዘገበ ታሪክ የለም።</p>
+                ) : (
+                  <ul className="mq-list">
+                    {history.map((h) => (
+                      <li key={h.id} className="mq-list-item">
+                        <span className="mq-item-title">
+                          {h.familyName} · ሳምንት {h.weekNumber} · {h.mysteryTitle}
+                        </span>
+                        <span className="mq-card-sub">
+                          {h.isCorrect ? '✓ በትክክል ተፈታ' : 'ተጠናቋል'} · {h.hintsUsed} ፍንጭ
+                        </span>
                       </li>
-                    )
-                  })}
-                </ul>
-              </aside>
+                    ))}
+                  </ul>
+                )}
+              </section>
             </div>
           )}
         </div>

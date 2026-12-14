@@ -23,11 +23,14 @@ import {
   distributeCluesAndRoles,
   normalizeMysteryAnswer,
   reassignAbsentMemberClue,
+  selectNextUnusedMysteryForFamily,
 } from '../mysteryQuest/engine'
 import { MysteryQuestEntryCard } from '../mysteryQuest/components/MysteryQuestEntryCard'
 import { MysteryQuestLeaderView } from '../mysteryQuest/components/MysteryQuestLeaderView'
-import { MysteryQuestMemberHub } from '../mysteryQuest/components/MysteryQuestMemberHub'
+import { MysteryQuestMemberHub, type HubTab } from '../mysteryQuest/components/MysteryQuestMemberHub'
 import type {
+  MysteryCampusCheerDoc,
+  MysteryCampusFamilyCardDoc,
   MysteryClueAssignmentDoc,
   MysteryContributionDoc,
   MysteryDefinition,
@@ -218,6 +221,7 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
   const [feedback, setFeedback] = useState('')
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null)
   const [memberQuestOpen, setMemberQuestOpen] = useState(false)
+  const [memberQuestInitialTab, setMemberQuestInitialTab] = useState<HubTab | undefined>(undefined)
 
   // Deterministic preview state for Family Mystery Quest (all 52 Season 1 mysteries)
   const [mqSeasons, setMqSeasons] = useState<MysterySeasonDoc[]>([DEFAULT_SEASON_1_SEED])
@@ -267,25 +271,29 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       createdBy: 'preview-leader',
       updatedAt: nowIso,
     }
-    const clues: MysteryClueAssignmentDoc[] = plan.assignments.map((item, idx) => ({
-      id: `clue_${idx + 1}`,
-      sessionId: session.id,
-      familyId: fam.id,
-      clueId: item.clue.id,
-      title: item.clue.title,
-      evidenceType: item.clue.evidenceType,
-      stage: item.clue.stage,
-      whyItMatters: item.clue.whyItMatters,
-      content: item.clue.content,
-      assignedMemberId: idx === 0 ? viewerMember.id : item.assignedMemberId,
-      assignedMemberName: idx === 0 ? viewerMember.fullName : item.assignedMemberName,
-      assignedRole: item.assignedRole,
-      isFallbackClue: false,
-      isSharedWithFamily: idx === 1,
-      discussed: idx === 1,
-      sharedNote: idx === 1 ? 'Check how the seal detail rules out two suspects.' : '',
-      updatedAt: nowIso,
-    }))
+    const otherMembers = famMembers.filter((m) => m.id !== viewerMember.id)
+    const clues: MysteryClueAssignmentDoc[] = plan.assignments.map((item, idx) => {
+      const assigned = idx === 0 ? viewerMember : (otherMembers[idx - 1] ?? viewerMember)
+      return {
+        id: `clue_${idx + 1}`,
+        sessionId: session.id,
+        familyId: fam.id,
+        clueId: item.clue.id,
+        title: item.clue.title,
+        evidenceType: item.clue.evidenceType,
+        stage: item.clue.stage,
+        whyItMatters: item.clue.whyItMatters,
+        content: item.clue.content,
+        assignedMemberId: assigned.id,
+        assignedMemberName: assigned.fullName,
+        assignedRole: item.assignedRole,
+        isFallbackClue: false,
+        isSharedWithFamily: idx === 1,
+        discussed: idx === 1,
+        sharedNote: idx === 1 ? 'ይህን ፍንጭ በቡና ጠረጴዛ ላይ አጋርቻለሁ!' : '',
+        updatedAt: nowIso,
+      }
+    })
     const solution: MysterySolutionDoc = {
       sessionId: session.id,
       familyId: fam.id,
@@ -302,7 +310,7 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
         seasonNumber: 0,
         weekNumber: 1,
         mysteryId: 'pilot-welcome',
-        mysteryTitle: 'Pilot Gathering: The Shared Lamp',
+        mysteryTitle: 'የሙከራ ጨዋታ፡ የተጋራው ፋኖስ',
         category: 'everyday-christian-values',
         contentVersion: 1,
         familyId: fam.id,
@@ -312,12 +320,68 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
         hintsUsed: 1,
         participantCount: famMembers.length,
         cluesSharedCount: 4,
-        submittedAnswerDisplay: 'Shared hospitality across all three dorm tables',
-        correctAnswerDisplay: 'Shared hospitality across all three dorm tables',
+        submittedAnswerDisplay: 'በሦስቱም የዶርም ጠረጴዛዎች ላይ የተጋራ እንግዳ ተቀባይነት',
+        correctAnswerDisplay: 'በሦስቱም የዶርም ጠረጴዛዎች ላይ የተጋራ እንግዳ ተቀባይነት',
         completedAt: '2026-10-05T18:30:00.000Z',
       },
     ]
-    return { session, clues, solution, priorHistory, canonicalAnswer: week1.answer.correctAnswer }
+    const campusBoard: MysteryCampusFamilyCardDoc[] = initialData.families.map((f, idx) => {
+      const mForFam = SEASON_1_MYSTERIES[idx % 3] ?? week1
+      const isGroup1 = idx === 0
+      const isSolvedDemo = idx === 1
+      return {
+        id: f.id,
+        familyId: f.id,
+        familyName: f.name,
+        activeSessionId: isGroup1 ? session.id : `mqs_preview_f${idx + 1}`,
+        activeWeekNumber: 1,
+        activeMysteryTitle: isGroup1 ? week1.title : mForFam.title,
+        activeCategory: isGroup1 ? week1.category : mForFam.category,
+        status: isSolvedDemo ? 'completed' : 'active',
+        currentStage: isSolvedDemo ? 4 : isGroup1 ? 1 : ((idx % 3) + 1 as 1 | 2 | 3),
+        sharedCluesCount: isSolvedDemo ? 4 : isGroup1 ? 1 : Math.min(4, idx + 1),
+        totalCluesCount: 4,
+        solvedCount: isSolvedDemo ? 2 : isGroup1 ? 1 : idx % 2,
+        lastSolvedTitle: isSolvedDemo ? mForFam.title : isGroup1 ? 'የሙከራ ጨዋታ፡ የተጋራው ፋኖስ' : null,
+        cheerCount: 3 + (idx % 4),
+        updatedAt: nowIso,
+      }
+    })
+    const campusCheers: MysteryCampusCheerDoc[] = [
+      {
+        id: 'cheer_preview_1',
+        fromFamilyId: initialData.families[1]?.id ?? 'group-2',
+        fromFamilyName: initialData.families[1]?.name ?? 'Group 2',
+        fromMemberId: null,
+        fromMemberName: 'የቡድን 2 ቤተሰብ',
+        toFamilyId: 'all',
+        toFamilyName: 'ለሁሉም የፍቅር ማካፈል ቤተሰቦች',
+        kind: 'celebration',
+        message: 'ቡድን 2 የሳምንት 1 ሚስጥርን ከእራት በኋላ አብረን ፈታነው (መልሱን ሳንናገር 😉)! ለሁሉም ቤተሰቦች መልካም ጨዋታ!',
+        createdAt: '2026-10-12T17:15:00.000Z',
+      },
+      {
+        id: 'cheer_preview_2',
+        fromFamilyId: 'department',
+        fromFamilyName: 'ፍቅር ማካፈል ዲፓርትመንት',
+        fromMemberId: null,
+        fromMemberName: 'የዲፓርትመንት መሪ',
+        toFamilyId: 'all',
+        toFamilyName: 'ለሁሉም የፍቅር ማካፈል ቤተሰቦች',
+        kind: 'prayer',
+        message: 'እግዚአብሔር የሳምንቱን የቤተሰብ ሕብረታችንን በሳቅ፣ በመደማመጥ እና በጥልቅ ፍቅር ይባርክ!',
+        createdAt: '2026-10-12T15:00:00.000Z',
+      },
+    ]
+    return {
+      session,
+      clues,
+      solution,
+      priorHistory,
+      campusBoard,
+      campusCheers,
+      canonicalAnswer: week1.answer.correctAnswer,
+    }
   }, [initialData])
 
   const [mqSessions, setMqSessions] = useState<MysterySessionDoc[]>([initialMqBundle.session])
@@ -330,6 +394,12 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
     [initialMqBundle.session.id]: initialMqBundle.solution,
   })
   const [mqHistory, setMqHistory] = useState<MysteryHistoryDoc[]>(initialMqBundle.priorHistory)
+  const [mqCampusBoard, setMqCampusBoard] = useState<MysteryCampusFamilyCardDoc[]>(
+    initialMqBundle.campusBoard,
+  )
+  const [mqCampusCheers, setMqCampusCheers] = useState<MysteryCampusCheerDoc[]>(
+    initialMqBundle.campusCheers,
+  )
 
   if (role === 'pending') {
     return (
@@ -344,14 +414,18 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
   }
 
   if (role !== 'leader') {
-    const member = workspace.members[1]
+    const isParentPreview = role === 'parent' || role === 'member-parent'
+    const member = isParentPreview
+      ? workspace.members.find((m) => m.id === 'ls2019-mem-p1-1') ?? workspace.members[0]
+      : workspace.members[1]
     const portalSnapshot: MemberCodePortalDoc = computeMemberPortalSnapshot({
       member,
-      code: member.memberCode ?? '102',
+      code: member.memberCode ?? (isParentPreview ? '180' : '102'),
       existingPhotoDataUrl: previewPhoto,
       families: workspace.families,
       members: workspace.members,
       parentAssignments: workspace.parentAssignments,
+      memberPrivateMap: workspace.memberPrivateMap,
       activities: workspace.activities,
       participationRecords: workspace.participationRecords,
       pointTransactions: workspace.pointTransactions,
@@ -378,23 +452,38 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
             familyName={portalSnapshot.familyName ?? 'Group 1'}
             activeSession={activeSession}
             completedCount={mqHistory.length}
-            onOpenQuest={() => setMemberQuestOpen(true)}
+            campusBoard={mqCampusBoard}
+            campusCheers={mqCampusCheers}
+            onOpenQuest={() => {
+              setMemberQuestInitialTab(undefined)
+              setMemberQuestOpen(true)
+            }}
+            onOpenCampusHall={() => {
+              setMemberQuestInitialTab('campus')
+              setMemberQuestOpen(true)
+            }}
           />
         }
         mysteryFullView={
           memberQuestOpen ? (
             <MysteryQuestMemberHub
+              familyId={portalSnapshot.familyId ?? 'group-1'}
               familyName={portalSnapshot.familyName ?? 'Group 1'}
               viewerMemberId={member.id}
+              viewerMemberCode={portalSnapshot.code}
               viewerName={member.fullName}
-              viewerIsFamilyParent={role === 'parent' || role === 'member-parent'}
+              viewerIsFamilyParent={portalSnapshot.isFamilyParent === true}
               viewerIsLeader={false}
+              familyMembers={portalSnapshot.familyMembers}
+              initialTab={memberQuestInitialTab}
               session={activeSession}
               clues={activeClues}
               contributions={mqContributions}
               submission={mqSubmission}
               solution={activeSolution}
               history={mqHistory}
+              campusBoard={mqCampusBoard}
+              campusCheers={mqCampusCheers}
               onBack={() => setMemberQuestOpen(false)}
               onShareClue={async (clueId, sharedNote, discussed) => {
                 if (!activeSession) return
@@ -531,6 +620,32 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
                       : s,
                   ),
                 )
+              }}
+              onSendCampusCheer={async ({ toFamilyId, toFamilyName, kind, message }) => {
+                const nowIso = new Date().toISOString()
+                setMqCampusCheers((prev) => [
+                  {
+                    id: `cheer_${Date.now()}`,
+                    fromFamilyId: portalSnapshot.familyId ?? 'group-1',
+                    fromFamilyName: portalSnapshot.familyName ?? 'Group 1',
+                    fromMemberId: member.id,
+                    fromMemberCode: portalSnapshot.code,
+                    fromMemberName: member.fullName,
+                    toFamilyId,
+                    toFamilyName,
+                    kind,
+                    message,
+                    createdAt: nowIso,
+                  },
+                  ...prev,
+                ])
+                if (toFamilyId !== 'all') {
+                  setMqCampusBoard((prev) =>
+                    prev.map((c) =>
+                      c.familyId === toFamilyId ? { ...c, cheerCount: c.cheerCount + 1 } : c,
+                    ),
+                  )
+                }
               }}
             />
           ) : null
@@ -860,6 +975,8 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
           sessions={mqSessions}
           cluesBySessionId={mqCluesBySession}
           history={mqHistory}
+          campusBoard={mqCampusBoard}
+          campusCheers={mqCampusCheers}
           onSeedSeason1Catalog={async () => {
             setMqLibrary([...SEASON_1_MYSTERIES])
             setFeedback('Season 1 52-week catalog ready.')
@@ -1036,6 +1153,121 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
                   : s,
               ),
             )
+          }}
+          onLaunchAllFamilies={async ({
+            season,
+            weekNumber,
+            meetingDate,
+            mode,
+            sameMysteryId,
+            startImmediately,
+          }) => {
+            const activeFams = workspace.families.filter((f) => f.status === 'active')
+            const pool = mqLibrary
+              .filter((m) => m.seasonNumber === season.seasonNumber && m.status === 'published')
+              .sort((a, b) => a.weekSuggestion - b.weekSuggestion)
+            const sameM = sameMysteryId
+              ? pool.find((m) => m.id === sameMysteryId) ?? pool[0]
+              : pool.find((m) => m.weekSuggestion === weekNumber) ?? pool[0]
+            const picked = new Set<string>()
+            const created: MysterySessionDoc[] = []
+            const nowIso = new Date().toISOString()
+
+            for (const fam of activeFams) {
+              const chosen =
+                mode === 'same-for-all'
+                  ? sameM
+                  : selectNextUnusedMysteryForFamily({
+                      familyId: fam.id,
+                      seasonId: season.id,
+                      seasonNumber: season.seasonNumber,
+                      catalog: pool.filter((m) => !picked.has(m.id)),
+                      sessions: [...mqSessions, ...created],
+                      history: mqHistory,
+                    }) ?? pool[0]
+              if (!chosen) continue
+              picked.add(chosen.id)
+              const famMembers = workspace.members.filter(
+                (m) => m.status === 'active' && m.familyId === fam.id,
+              )
+              const plan = distributeCluesAndRoles({
+                clues: chosen.clues,
+                participants: famMembers.map((m) => ({ memberId: m.id, fullName: m.fullName })),
+                weekNumber,
+              })
+              const sid = `mqs_batch_w${weekNumber}_${fam.id}`
+              created.push({
+                id: sid,
+                seasonId: season.id,
+                seasonNumber: season.seasonNumber,
+                weekNumber,
+                mysteryId: chosen.id,
+                contentVersion: chosen.version,
+                familyId: fam.id,
+                familyName: fam.name,
+                meetingDate,
+                status: startImmediately ? 'active' : 'scheduled',
+                currentStage: 1,
+                unlockedHintLevel: 0,
+                representativeMemberId: plan.representativeMemberId,
+                representativeName: plan.representativeName,
+                participantMemberIds: famMembers.map((m) => m.id),
+                totalCluesCount: plan.assignments.length,
+                sharedCluesCount: 0,
+                answerSalt: 'preview',
+                acceptedAnswerHashes: [],
+                briefingSnapshot: buildFrozenBriefingSnapshot(chosen),
+                submittedAt: null,
+                submittedByUid: null,
+                submittedByName: null,
+                submittedAnswerDisplay: null,
+                submittedExplanation: null,
+                isCorrect: null,
+                revealedAt: null,
+                completedAt: null,
+                createdAt: nowIso,
+                createdBy: 'preview-leader',
+                updatedAt: nowIso,
+              })
+            }
+            setMqSessions((prev) => [...created, ...prev])
+            setMqCampusBoard((prev) =>
+              prev.map((card) => {
+                const match = created.find((s) => s.familyId === card.familyId)
+                return match
+                  ? {
+                      ...card,
+                      activeSessionId: match.id,
+                      activeWeekNumber: match.weekNumber,
+                      activeMysteryTitle: match.briefingSnapshot.title,
+                      activeCategory: match.briefingSnapshot.category,
+                      status: match.status,
+                      currentStage: 1,
+                      sharedCluesCount: 0,
+                      totalCluesCount: match.totalCluesCount,
+                    }
+                  : card
+              }),
+            )
+            setFeedback(`Launched Week ${weekNumber} for ${created.length} families!`)
+            return { launchedCount: created.length, skippedFamilies: [] }
+          }}
+          onSendCampusCheer={async ({ toFamilyId, toFamilyName, kind, message }) => {
+            setMqCampusCheers((prev) => [
+              {
+                id: `cheer_leader_${Date.now()}`,
+                fromFamilyId: 'department',
+                fromFamilyName: 'Love Sharing Department',
+                fromMemberId: null,
+                fromMemberName: 'Department Admin',
+                toFamilyId,
+                toFamilyName,
+                kind,
+                message,
+                createdAt: new Date().toISOString(),
+              },
+              ...prev,
+            ])
           }}
           onCompleteSession={async (sessionId) => {
             const target = mqSessions.find((s) => s.id === sessionId)

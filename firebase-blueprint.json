@@ -284,7 +284,7 @@
     },
     "MemberCodePortal": {
       "title": "MemberCodePortal",
-      "description": "Single-member code-scoped profile projection keyed by unique 3-digit code. Contains strictly non-private own-family summary, points, evaluation, activities, and member photo.",
+      "description": "Single-member code-scoped profile projection keyed by unique 3-digit code. Regular member portals contain strictly non-private own-family summaries; verified family parent portals additionally include their guided family children's contact numbers for direct pastoral outreach.",
       "type": "object",
       "properties": {
         "code": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[0-9]{3}$" },
@@ -294,8 +294,11 @@
         "photoDataUrl": { "type": "string", "maxLength": 160000 },
         "familyId": { "type": "string", "maxLength": 128 },
         "familyName": { "type": "string", "maxLength": 160 },
+        "isFamilyParent": { "type": "boolean" },
+        "parentRole": { "type": "string", "enum": ["mother", "father"] },
         "parents": { "type": "array" },
         "familyMembers": { "type": "array" },
+        "childrenContacts": { "type": "array", "description": "Populated strictly when isFamilyParent is true; always empty for non-parent members." },
         "individualPoints": { "type": "integer" },
         "familyPoints": { "type": "integer" },
         "evaluationLabel": { "type": "string", "maxLength": 40 },
@@ -418,7 +421,7 @@
     },
     "MysteryContribution": {
       "title": "MysteryContribution",
-      "description": "Append-only family board note, contradiction, decision, or optional voluntary reflection.",
+      "description": "Append-only family board note, lead vote, encouragement, contradiction, decision, or optional voluntary reflection.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -426,8 +429,9 @@
         "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorMemberId": { "type": "string", "maxLength": 128 },
+        "authorMemberCode": { "type": "string", "minLength": 3, "maxLength": 3 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 160 },
-        "kind": { "type": "string", "enum": ["interpretation", "contradiction", "lead-note", "team-decision", "reflection"] },
+        "kind": { "type": "string", "enum": ["interpretation", "contradiction", "lead-note", "lead-vote", "team-decision", "reflection", "encouragement"] },
         "targetRef": { "type": "string", "maxLength": 160 },
         "text": { "type": "string", "minLength": 1, "maxLength": 500 },
         "isVoluntary": { "type": "boolean" },
@@ -448,6 +452,7 @@
         "contentVersion": { "type": "integer" },
         "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "submittedByMemberId": { "type": "string", "maxLength": 128 },
+        "submittedByMemberCode": { "type": "string", "minLength": 3, "maxLength": 3 },
         "submittedByName": { "type": "string", "minLength": 1, "maxLength": 160 },
         "answerNormalized": { "type": "string", "minLength": 1, "maxLength": 300 },
         "answerDisplay": { "type": "string", "minLength": 1, "maxLength": 300 },
@@ -495,9 +500,55 @@
         "cluesSharedCount": { "type": "integer" },
         "submittedAnswerDisplay": { "type": "string", "maxLength": 300 },
         "correctAnswerDisplay": { "type": "string", "maxLength": 300 },
+        "completedByMemberCode": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "completedByMemberId": { "type": "string", "maxLength": 128 },
         "completedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "sessionId", "seasonId", "seasonNumber", "weekNumber", "mysteryId", "mysteryTitle", "category", "contentVersion", "familyId", "familyName", "meetingDate", "isCorrect", "hintsUsed", "participantCount", "cluesSharedCount", "submittedAnswerDisplay", "correctAnswerDisplay", "completedAt"]
+    },
+    "MysteryCampusFamilyCard": {
+      "title": "MysteryCampusFamilyCard",
+      "description": "Spoiler-free campus fellowship card showing each family's weekly mystery progress, solved count, and cheers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "familyName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "activeSessionId": { "type": "string", "maxLength": 128 },
+        "activeWeekNumber": { "type": "integer" },
+        "activeMysteryTitle": { "type": "string", "maxLength": 180 },
+        "activeCategory": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["waiting", "scheduled", "active", "paused", "submitted", "revealed", "completed"] },
+        "currentStage": { "type": "integer" },
+        "sharedCluesCount": { "type": "integer" },
+        "totalCluesCount": { "type": "integer" },
+        "solvedCount": { "type": "integer" },
+        "lastSolvedTitle": { "type": "string", "maxLength": 180 },
+        "cheerCount": { "type": "integer" },
+        "actorMemberCode": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "actorMemberId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "familyId", "familyName", "status", "currentStage", "sharedCluesCount", "totalCluesCount", "solvedCount", "cheerCount", "updatedAt"]
+    },
+    "MysteryCampusCheer": {
+      "title": "MysteryCampusCheer",
+      "description": "Spoiler-free inter-family Christian fellowship encouragement, prayer note, or celebration on the Campus Mystery Hall.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromFamilyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromFamilyName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "fromMemberId": { "type": "string", "maxLength": 128 },
+        "fromMemberCode": { "type": "string", "minLength": 3, "maxLength": 3 },
+        "fromMemberName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "toFamilyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "toFamilyName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "kind": { "type": "string", "enum": ["prayer", "cheer", "celebration", "challenge"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromFamilyId", "fromFamilyName", "fromMemberName", "toFamilyId", "toFamilyName", "kind", "message", "createdAt"]
     }
   },
   "firestore": {
@@ -587,7 +638,7 @@
     },
     "/mysterySessions/{sessionId}/contributions/{contribId}": {
       "schema": { "$ref": "#/entities/MysteryContribution" },
-      "description": "Family investigation board notes and voluntary reflections."
+      "description": "Family investigation board notes, lead votes, and voluntary reflections."
     },
     "/mysterySessions/{sessionId}/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/MysteryOfficialSubmission" },
@@ -600,6 +651,14 @@
     "/mysteryHistory/{historyId}": {
       "schema": { "$ref": "#/entities/MysteryHistory" },
       "description": "Immutable completed weekly mystery records per family and season."
+    },
+    "/mysteryCampusBoard/{familyId}": {
+      "schema": { "$ref": "#/entities/MysteryCampusFamilyCard" },
+      "description": "Spoiler-free Campus Mystery Hall progress card per family."
+    },
+    "/mysteryCampusCheers/{cheerId}": {
+      "schema": { "$ref": "#/entities/MysteryCampusCheer" },
+      "description": "Inter-family Christian fellowship encouragement and prayer wall."
     }
   }
 }

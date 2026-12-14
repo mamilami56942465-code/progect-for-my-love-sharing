@@ -3,7 +3,9 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -14,7 +16,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase/config'
 import type { ActorInfo } from '../firebase/repository'
-import type { FamilyDoc } from '../firebase/types'
+import type { FamilyDoc, MemberDoc } from '../firebase/types'
 import { DEFAULT_SEASON_1_SEED, SEASON_1_MYSTERIES } from './catalog'
 import {
   buildAcceptedAnswerHashes,
@@ -24,15 +26,20 @@ import {
   distributeCluesAndRoles,
   evaluateSubmittedAnswer,
   reassignAbsentMemberClue,
+  selectNextUnusedMysteryForFamily,
   validateMysteryDefinition,
 } from './engine'
 import type {
   InvestigationStage,
+  MysteryCampusCheerDoc,
+  MysteryCampusCheerKind,
+  MysteryCampusFamilyCardDoc,
   MysteryClueAssignmentDoc,
   MysteryContentStatus,
   MysteryContributionDoc,
   MysteryContributionKind,
   MysteryDefinition,
+  MysteryDistributionMode,
   MysteryHistoryDoc,
   MysteryOfficialSubmissionDoc,
   MysterySeasonDoc,
@@ -130,16 +137,129 @@ function mapHistoryDoc(id: string, d: DocumentData): MysteryHistoryDoc {
   }
 }
 
+function mapCampusCardDoc(id: string, d: DocumentData): MysteryCampusFamilyCardDoc {
+  return {
+    id,
+    familyId: String(d.familyId ?? id),
+    familyName: String(d.familyName ?? ''),
+    activeSessionId: typeof d.activeSessionId === 'string' ? d.activeSessionId : null,
+    activeWeekNumber: typeof d.activeWeekNumber === 'number' ? d.activeWeekNumber : null,
+    activeMysteryTitle: typeof d.activeMysteryTitle === 'string' ? d.activeMysteryTitle : null,
+    activeCategory: (d.activeCategory as MysteryCampusFamilyCardDoc['activeCategory']) ?? null,
+    status: (d.status as MysteryCampusFamilyCardDoc['status']) ?? 'waiting',
+    currentStage: (Number(d.currentStage ?? 1) as InvestigationStage) || 1,
+    sharedCluesCount: Number(d.sharedCluesCount ?? 0),
+    totalCluesCount: Number(d.totalCluesCount ?? 0),
+    solvedCount: Number(d.solvedCount ?? 0),
+    lastSolvedTitle: typeof d.lastSolvedTitle === 'string' ? d.lastSolvedTitle : null,
+    cheerCount: Number(d.cheerCount ?? 0),
+    updatedAt: tsToIso(d.updatedAt),
+  }
+}
+
+function mapCampusCheerDoc(id: string, d: DocumentData): MysteryCampusCheerDoc {
+  return {
+    id,
+    fromFamilyId: String(d.fromFamilyId ?? ''),
+    fromFamilyName: String(d.fromFamilyName ?? ''),
+    fromMemberId: typeof d.fromMemberId === 'string' ? d.fromMemberId : null,
+    fromMemberCode: typeof d.fromMemberCode === 'string' ? d.fromMemberCode : null,
+    fromMemberName: String(d.fromMemberName ?? ''),
+    toFamilyId: String(d.toFamilyId ?? 'all'),
+    toFamilyName: String(d.toFamilyName ?? 'All Families'),
+    kind: (d.kind as MysteryCampusCheerKind) ?? 'cheer',
+    message: String(d.message ?? ''),
+    createdAt: tsToIso(d.createdAt),
+  }
+}
+
+export type PortalActorProof = {
+  memberCode?: string | null
+  memberId?: string | null
+}
+
 export type LeaderMysteryWorkspaceData = {
   seasons: MysterySeasonDoc[]
   library: MysteryDefinition[]
   sessions: MysterySessionDoc[]
   cluesBySessionId: Record<string, MysteryClueAssignmentDoc[]>
   history: MysteryHistoryDoc[]
+  campusBoard: MysteryCampusFamilyCardDoc[]
+  campusCheers: MysteryCampusCheerDoc[]
+}
+
+export type CampusMysteryHallData = {
+  campusBoard: MysteryCampusFamilyCardDoc[]
+  campusCheers: MysteryCampusCheerDoc[]
 }
 
 /**
- * Leader real-time subscription to Mystery Quest seasons, catalog, sessions, clues, and history.
+ * Real-time subscription to the spoiler-free Campus Mystery Hall (all families' progress + cheers).
+ * Works for Leaders, Google-Auth Members, AND 3-Digit Member Portal players.
+ */
+export function subscribeCampusMysteryHall(
+  onData: (data: CampusMysteryHallData) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  const state: CampusMysteryHallData = {
+    campusBoard: [],
+    campusCheers: [],
+  }
+  const emit = () =>
+    onData({
+      campusBoard: [...state.campusBoard],
+      campusCheers: [...state.campusCheers],
+    })
+
+  const unsubBoard = onSnapshot(
+    collection(db, 'mysteryCampusBoard'),
+    (snap) => {
+      state.campusBoard = snap.docs
+        .map((d) => mapCampusCardDoc(d.id, d.data()))
+        .sort((a, b) => a.familyName.localeCompare(b.familyName))
+      emit()
+    },
+    onError,
+  )
+
+  let unsubCheersFallback: (() => void) | null = null
+  let disposed = false
+
+  const unsubCheers = onSnapshot(
+    query(collection(db, 'mysteryCampusCheers'), orderBy('createdAt', 'desc'), limit(40)),
+    (snap) => {
+      state.campusCheers = snap.docs.map((d) => mapCampusCheerDoc(d.id, d.data()))
+      emit()
+    },
+    () => {
+      if (disposed || unsubCheersFallback) return
+      // Fallback without orderBy index if newly deployed
+      unsubCheersFallback = onSnapshot(
+        query(collection(db, 'mysteryCampusCheers'), limit(40)),
+        (snap) => {
+          state.campusCheers = snap.docs
+            .map((d) => mapCampusCheerDoc(d.id, d.data()))
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+          emit()
+        },
+        onError,
+      )
+    },
+  )
+
+  return () => {
+    disposed = true
+    unsubBoard()
+    unsubCheers()
+    if (unsubCheersFallback) {
+      unsubCheersFallback()
+      unsubCheersFallback = null
+    }
+  }
+}
+
+/**
+ * Leader real-time subscription to Mystery Quest seasons, catalog, sessions, clues, history, and Campus Hall.
  */
 export function subscribeLeaderMysteryWorkspace(
   onData: (data: LeaderMysteryWorkspaceData) => void,
@@ -151,6 +271,8 @@ export function subscribeLeaderMysteryWorkspace(
     sessions: [],
     cluesBySessionId: {},
     history: [],
+    campusBoard: [],
+    campusCheers: [],
   }
 
   const clueUnsubs = new Map<string, () => void>()
@@ -161,6 +283,8 @@ export function subscribeLeaderMysteryWorkspace(
       sessions: [...state.sessions],
       cluesBySessionId: { ...state.cluesBySessionId },
       history: [...state.history],
+      campusBoard: [...state.campusBoard],
+      campusCheers: [...state.campusCheers],
     })
 
   const unsubSeasons = onSnapshot(
@@ -192,15 +316,20 @@ export function subscribeLeaderMysteryWorkspace(
         .map((docSnap) => mapSessionDoc(docSnap.id, docSnap.data()))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 
-      const activeIds = new Set(state.sessions.map((s) => s.id))
+      // Keep live clue listeners strictly on non-completed sessions so 52 weeks x 9 families
+      // never accumulate hundreds of idle subcollection listeners.
+      const liveClueSessionIds = new Set(
+        state.sessions.filter((s) => s.status !== 'completed').map((s) => s.id),
+      )
       for (const [sid, unsub] of clueUnsubs.entries()) {
-        if (!activeIds.has(sid)) {
+        if (!liveClueSessionIds.has(sid)) {
           unsub()
           clueUnsubs.delete(sid)
           delete state.cluesBySessionId[sid]
         }
       }
       for (const session of state.sessions) {
+        if (session.status === 'completed') continue
         if (!clueUnsubs.has(session.id)) {
           const u = onSnapshot(
             collection(db, 'mysterySessions', session.id, 'clues'),
@@ -221,7 +350,7 @@ export function subscribeLeaderMysteryWorkspace(
   )
 
   const unsubHistory = onSnapshot(
-    collection(db, 'mysteryHistory'),
+    query(collection(db, 'mysteryHistory'), limit(250)),
     (snap) => {
       state.history = snap.docs
         .map((docSnap) => mapHistoryDoc(docSnap.id, docSnap.data()))
@@ -231,11 +360,21 @@ export function subscribeLeaderMysteryWorkspace(
     onError,
   )
 
+  const unsubCampus = subscribeCampusMysteryHall(
+    (hall) => {
+      state.campusBoard = hall.campusBoard
+      state.campusCheers = hall.campusCheers
+      emit()
+    },
+    () => {},
+  )
+
   return () => {
     unsubSeasons()
     unsubLibrary()
     unsubSessions()
     unsubHistory()
+    unsubCampus()
     for (const u of clueUnsubs.values()) u()
     clueUnsubs.clear()
   }
@@ -248,10 +387,13 @@ export type MemberMysteryPortalData = {
   submission: MysteryOfficialSubmissionDoc | null
   solution: MysterySolutionDoc | null
   history: MysteryHistoryDoc[]
+  campusBoard: MysteryCampusFamilyCardDoc[]
+  campusCheers: MysteryCampusCheerDoc[]
+  loaded: boolean
 }
 
 /**
- * Strictly family-scoped & private-clue-safe subscription for verified members & family parents.
+ * Strictly family-scoped & private-clue-safe subscription for verified Google members & family parents.
  */
 export function subscribeMemberMysteryPortal(
   params: {
@@ -268,6 +410,9 @@ export function subscribeMemberMysteryPortal(
     submission: null,
     solution: null,
     history: [],
+    campusBoard: [],
+    campusCheers: [],
+    loaded: false,
   }
 
   let sharedClueMap = new Map<string, MysteryClueAssignmentDoc>()
@@ -292,6 +437,9 @@ export function subscribeMemberMysteryPortal(
       submission: state.submission,
       solution: state.solution,
       history: [...state.history],
+      campusBoard: [...state.campusBoard],
+      campusCheers: [...state.campusCheers],
+      loaded: state.loaded,
     })
   }
 
@@ -317,6 +465,7 @@ export function subscribeMemberMysteryPortal(
   const unsubSessions = onSnapshot(
     query(collection(db, 'mysterySessions'), where('familyId', '==', params.familyId)),
     (snap) => {
+      state.loaded = true
       const sessions = snap.docs
         .map((d) => mapSessionDoc(d.id, d.data()))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -341,7 +490,6 @@ export function subscribeMemberMysteryPortal(
         clearSessionChildren()
         watchedSessionId = prioritized.id
 
-        // Query A: Clues already shared to family board
         const unsubShared = onSnapshot(
           query(
             collection(db, 'mysterySessions', prioritized.id, 'clues'),
@@ -356,7 +504,6 @@ export function subscribeMemberMysteryPortal(
         )
         sessionChildUnsubs.push(unsubShared)
 
-        // Query B: Member's own private clue(s)
         if (params.memberId) {
           const unsubMine = onSnapshot(
             query(
@@ -373,7 +520,6 @@ export function subscribeMemberMysteryPortal(
           sessionChildUnsubs.push(unsubMine)
         }
 
-        // Contributions
         const unsubContrib = onSnapshot(
           query(
             collection(db, 'mysterySessions', prioritized.id, 'contributions'),
@@ -389,7 +535,6 @@ export function subscribeMemberMysteryPortal(
         )
         sessionChildUnsubs.push(unsubContrib)
 
-        // Official submission (fixed doc ID 'official')
         const unsubSub = onSnapshot(
           doc(db, 'mysterySessions', prioritized.id, 'submissions', 'official'),
           (subSnap) => {
@@ -401,7 +546,6 @@ export function subscribeMemberMysteryPortal(
         sessionChildUnsubs.push(unsubSub)
       }
 
-      // Solution document is ONLY subscribed once session is submitted/revealed/completed
       const canReadSolution =
         prioritized.status === 'submitted' ||
         prioritized.status === 'revealed' ||
@@ -438,33 +582,274 @@ export function subscribeMemberMysteryPortal(
     onError,
   )
 
+  const unsubCampus = subscribeCampusMysteryHall(
+    (hall) => {
+      state.campusBoard = hall.campusBoard
+      state.campusCheers = hall.campusCheers
+      emit()
+    },
+    () => {},
+  )
+
   return () => {
     unsubSessions()
     unsubHistory()
+    unsubCampus()
     clearSessionChildren()
     clearSolutionSub()
   }
 }
 
 /**
- * Seeds Season 1 and all 52 unique weekly mysteries into Firestore without overwriting existing edits.
+ * Real-time subscription for 3-digit Member Code portal players (ZERO Google login required!).
+ * Reads activeSessionId from mysteryCampusBoard/{familyId}, fetches ONLY shared clues + the member's
+ * own code-keyed private clue docs (`mc_{code}_0`, `mc_{code}_1`, `mc_{code}_2`).
  */
-export async function seedSeason1CatalogToFirestore(actor: ActorInfo): Promise<void> {
+export function subscribeCodeMemberMysteryPortal(
+  params: {
+    familyId: string
+    memberId: string
+    memberCode: string
+  },
+  onData: (data: MemberMysteryPortalData) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  const state: MemberMysteryPortalData = {
+    activeSession: null,
+    clues: [],
+    contributions: [],
+    submission: null,
+    solution: null,
+    history: [],
+    campusBoard: [],
+    campusCheers: [],
+    loaded: false,
+  }
+
+  let sharedClueMap = new Map<string, MysteryClueAssignmentDoc>()
+  let privateClueMap = new Map<string, MysteryClueAssignmentDoc>()
+
+  let sessionDocUnsub: (() => void) | null = null
+  let sessionChildUnsubs: Array<() => void> = []
+  let solutionUnsub: (() => void) | null = null
+  let watchedSessionId: string | null = null
+  let watchedRevealedSessionId: string | null = null
+
+  const emit = () => {
+    const merged = new Map<string, MysteryClueAssignmentDoc>()
+    for (const [k, v] of sharedClueMap.entries()) merged.set(k, v)
+    for (const [k, v] of privateClueMap.entries()) merged.set(k, v)
+    state.clues = Array.from(merged.values()).sort(
+      (a, b) => a.stage - b.stage || a.title.localeCompare(b.title),
+    )
+    onData({
+      activeSession: state.activeSession,
+      clues: [...state.clues],
+      contributions: [...state.contributions],
+      submission: state.submission,
+      solution: state.solution,
+      history: [...state.history],
+      campusBoard: [...state.campusBoard],
+      campusCheers: [...state.campusCheers],
+      loaded: state.loaded,
+    })
+  }
+
+  const clearSessionWatchers = () => {
+    if (sessionDocUnsub) {
+      sessionDocUnsub()
+      sessionDocUnsub = null
+    }
+    for (const u of sessionChildUnsubs) u()
+    sessionChildUnsubs = []
+    if (solutionUnsub) {
+      solutionUnsub()
+      solutionUnsub = null
+    }
+    sharedClueMap = new Map()
+    privateClueMap = new Map()
+    state.activeSession = null
+    state.contributions = []
+    state.submission = null
+    state.solution = null
+    watchedSessionId = null
+    watchedRevealedSessionId = null
+  }
+
+  const watchSession = (sessionId: string) => {
+    if (watchedSessionId === sessionId) return
+    clearSessionWatchers()
+    watchedSessionId = sessionId
+
+    sessionDocUnsub = onSnapshot(
+      doc(db, 'mysterySessions', sessionId),
+      (snap) => {
+        if (!snap.exists()) {
+          state.activeSession = null
+          emit()
+          return
+        }
+        const sess = mapSessionDoc(snap.id, snap.data())
+        state.activeSession = sess
+
+        const canReadSolution =
+          sess.status === 'submitted' || sess.status === 'revealed' || sess.status === 'completed'
+        if (canReadSolution && watchedRevealedSessionId !== sess.id) {
+          if (solutionUnsub) solutionUnsub()
+          watchedRevealedSessionId = sess.id
+          solutionUnsub = onSnapshot(
+            doc(db, 'mysterySessionSolutions', sess.id),
+            (solSnap) => {
+              state.solution = solSnap.exists() ? mapSolutionDoc(solSnap.id, solSnap.data()) : null
+              emit()
+            },
+            () => {},
+          )
+        }
+        emit()
+      },
+      () => {},
+    )
+
+    // Shared clues on family board
+    const unsubShared = onSnapshot(
+      query(
+        collection(db, 'mysterySessions', sessionId, 'clues'),
+        where('isSharedWithFamily', '==', true),
+      ),
+      (clueSnap) => {
+        sharedClueMap = new Map(clueSnap.docs.map((d) => [d.id, mapClueDoc(d.id, d.data())]))
+        emit()
+      },
+      () => {},
+    )
+    sessionChildUnsubs.push(unsubShared)
+
+    // Member's own code-keyed private clues (mc_{code}_0 .. mc_{code}_4)
+    for (const slotIdx of [0, 1, 2, 3, 4]) {
+      const clueDocId = `mc_${params.memberCode}_${slotIdx}`
+      const unsubSlot = onSnapshot(
+        doc(db, 'mysterySessions', sessionId, 'clues', clueDocId),
+        (clueSnap) => {
+          if (clueSnap.exists()) {
+            privateClueMap.set(clueDocId, mapClueDoc(clueSnap.id, clueSnap.data()))
+          } else {
+            privateClueMap.delete(clueDocId)
+          }
+          emit()
+        },
+        () => {},
+      )
+      sessionChildUnsubs.push(unsubSlot)
+    }
+
+    // Family board contributions (bounded to keep mobile reads lightweight)
+    const unsubContrib = onSnapshot(
+      query(collection(db, 'mysterySessions', sessionId, 'contributions'), limit(150)),
+      (contribSnap) => {
+        state.contributions = contribSnap.docs
+          .map((d) => mapContributionDoc(d.id, d.data()))
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+        emit()
+      },
+      () => {},
+    )
+    sessionChildUnsubs.push(unsubContrib)
+
+    // Official submission
+    const unsubSub = onSnapshot(
+      doc(db, 'mysterySessions', sessionId, 'submissions', 'official'),
+      (subSnap) => {
+        state.submission = subSnap.exists() ? mapSubmissionDoc(subSnap.data()) : null
+        emit()
+      },
+      () => {},
+    )
+    sessionChildUnsubs.push(unsubSub)
+  }
+
+  const unsubCampus = subscribeCampusMysteryHall(
+    (hall) => {
+      state.loaded = true
+      state.campusBoard = hall.campusBoard
+      state.campusCheers = hall.campusCheers
+      const ownCard = hall.campusBoard.find((c) => c.familyId === params.familyId)
+      if (ownCard?.activeSessionId) {
+        watchSession(ownCard.activeSessionId)
+      } else {
+        clearSessionWatchers()
+      }
+      emit()
+    },
+    (err) => {
+      state.loaded = true
+      emit()
+      onError(err)
+    },
+  )
+
+  const unsubHistory = onSnapshot(
+    query(collection(db, 'mysteryHistory'), where('familyId', '==', params.familyId), limit(60)),
+    (snap) => {
+      state.history = snap.docs
+        .map((d) => mapHistoryDoc(d.id, d.data()))
+        .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+      emit()
+    },
+    () => {},
+  )
+
+  return () => {
+    unsubCampus()
+    unsubHistory()
+    clearSessionWatchers()
+  }
+}
+
+const ETHIOPIC_SCRIPT_RE = /[\u1200-\u137F]/
+
+/**
+ * Seeds Season 1 and all 52 unique weekly mysteries into Firestore.
+ * Also upgrades any legacy non-Amharic Season 1 entries to the authentic Amharic catalog
+ * while preserving custom Amharic edits.
+ */
+export async function seedSeason1CatalogToFirestore(actor: ActorInfo): Promise<number> {
   const existingSeason = await getDoc(doc(db, 'mysterySeasons', DEFAULT_SEASON_1_SEED.id))
   const existingLibrarySnap = await getDocs(collection(db, 'mysteryLibrary'))
-  const existingIds = new Set(existingLibrarySnap.docs.map((d) => d.id))
+  const existingById = new Map(existingLibrarySnap.docs.map((d) => [d.id, d.data()]))
 
-  const toWrite = SEASON_1_MYSTERIES.filter((m) => !existingIds.has(m.id))
+  const needsSeasonSync =
+    !existingSeason.exists() ||
+    !ETHIOPIC_SCRIPT_RE.test(String(existingSeason.data()?.name ?? ''))
 
-  // Write season 1 + first chunk
+  const toWrite = SEASON_1_MYSTERIES.filter((m) => {
+    const existing = existingById.get(m.id)
+    if (!existing) return true
+    return !ETHIOPIC_SCRIPT_RE.test(String(existing.title ?? ''))
+  })
+
+  if (!needsSeasonSync && toWrite.length === 0) {
+    return 0
+  }
+
   const chunkSize = 35
   for (let i = 0; i < Math.max(1, toWrite.length); i += chunkSize) {
     const batch = writeBatch(db)
-    if (i === 0 && !existingSeason.exists()) {
+    if (i === 0 && needsSeasonSync) {
       batch.set(doc(db, 'mysterySeasons', DEFAULT_SEASON_1_SEED.id), {
-        ...DEFAULT_SEASON_1_SEED,
-        createdBy: actor.uid,
-        createdAt: serverTimestamp(),
+        id: DEFAULT_SEASON_1_SEED.id,
+        seasonNumber: DEFAULT_SEASON_1_SEED.seasonNumber,
+        name: DEFAULT_SEASON_1_SEED.name,
+        description: DEFAULT_SEASON_1_SEED.description,
+        status: DEFAULT_SEASON_1_SEED.status,
+        totalWeeks: DEFAULT_SEASON_1_SEED.totalWeeks,
+        startDate: DEFAULT_SEASON_1_SEED.startDate,
+        createdBy: existingSeason.exists()
+          ? String(existingSeason.data()?.createdBy ?? actor.uid)
+          : actor.uid,
+        createdAt: existingSeason.exists()
+          ? existingSeason.data()?.createdAt ?? serverTimestamp()
+          : serverTimestamp(),
       })
     }
     const chunk = toWrite.slice(i, i + chunkSize)
@@ -484,12 +869,197 @@ export async function seedSeason1CatalogToFirestore(actor: ActorInfo): Promise<v
         action: 'mystery.catalog_seeded',
         targetCollection: 'mysteryLibrary',
         targetId: DEFAULT_SEASON_1_SEED.id,
-        summary: `Synced ${toWrite.length} Season 1 Family Mystery Quest entries.`,
+        summary: `Synced ${toWrite.length} Amharic Season 1 Family Mystery Quest entries.`,
         createdAt: serverTimestamp(),
       })
     }
     await batch.commit()
   }
+  return toWrite.length
+}
+
+/**
+ * Automatic day-one setup for leaders:
+ * 1. Seeds/upgrades Season 1 + 52 Amharic mysteries in Firestore.
+ * 2. If zero sessions exist and active families exist, launches Week 1 for ALL active families
+ *    and populates the Campus Mystery Hall + welcoming Amharic kickoff message.
+ * 3. Safely upgrades any active, unplayed legacy English Season 1 sessions to Amharic without
+ *    touching submitted, revealed, or archived sessions.
+ */
+export async function ensureSeason1MysteryQuestReady(
+  actor: ActorInfo,
+  families: FamilyDoc[],
+  members: MemberDoc[],
+): Promise<{ seededCount: number; launchedCount: number }> {
+  const activeFamilies = families.filter((f) => f.status === 'active')
+  if (activeFamilies.length === 0) {
+    return { seededCount: 0, launchedCount: 0 }
+  }
+
+  const seededCount = await seedSeason1CatalogToFirestore(actor)
+  const existingSessionsSnap = await getDocs(collection(db, 'mysterySessions'))
+  const existingHistorySnap = await getDocs(collection(db, 'mysteryHistory'))
+  const existingSessions = existingSessionsSnap.docs.map((d) => mapSessionDoc(d.id, d.data()))
+  const existingHistory = existingHistorySnap.docs.map((d) => mapHistoryDoc(d.id, d.data()))
+
+  let launchedCount = 0
+  if (existingSessions.length === 0) {
+    const season: MysterySeasonDoc = {
+      ...DEFAULT_SEASON_1_SEED,
+      createdAt: new Date().toISOString(),
+      createdBy: actor.uid,
+    }
+    const todayIso = new Date().toISOString().slice(0, 10)
+    const res = await launchWeeklyMysteryForAllFamilies(actor, {
+      season,
+      families: activeFamilies,
+      members,
+      library: SEASON_1_MYSTERIES,
+      existingSessions,
+      existingHistory,
+      weekNumber: 1,
+      meetingDate: todayIso,
+      mode: 'same-for-all',
+      sameMysteryId: SEASON_1_MYSTERIES[0].id,
+      startImmediately: true,
+    })
+    launchedCount = res.launchedCount
+  } else {
+    // Safely localize clues & Campus Board titles for any unplayed legacy English sessions
+    // without touching immutable session identity fields (briefingSnapshot, acceptedAnswerHashes)
+    // or immutable mysterySessionSolutions documents.
+    const catalogById = new Map(SEASON_1_MYSTERIES.map((m) => [m.id, m]))
+    const unplayedEnglishSessions = existingSessions.filter(
+      (s) =>
+        (s.status === 'active' || s.status === 'scheduled') &&
+        !s.submittedAt &&
+        !ETHIOPIC_SCRIPT_RE.test(s.briefingSnapshot.title) &&
+        catalogById.has(s.mysteryId),
+    )
+
+    for (const sess of unplayedEnglishSessions) {
+      const freshMystery = catalogById.get(sess.mysteryId)
+      if (!freshMystery) continue
+      try {
+        const clueSnap = await getDocs(collection(db, 'mysterySessions', sess.id, 'clues'))
+        const clueById = new Map(freshMystery.clues.map((c) => [c.id, c]))
+        const boardSnap = await getDoc(doc(db, 'mysteryCampusBoard', sess.familyId))
+
+        const batch = writeBatch(db)
+        let hasWrites = false
+
+        if (boardSnap.exists() && !ETHIOPIC_SCRIPT_RE.test(String(boardSnap.data()?.activeMysteryTitle ?? ''))) {
+          batch.update(doc(db, 'mysteryCampusBoard', sess.familyId), {
+            activeMysteryTitle: freshMystery.title,
+            activeCategory: freshMystery.category,
+            updatedAt: serverTimestamp(),
+          })
+          hasWrites = true
+        }
+
+        for (const cDoc of clueSnap.docs) {
+          const cData = cDoc.data()
+          if (ETHIOPIC_SCRIPT_RE.test(String(cData.title ?? ''))) continue
+          const clueKey = String(cData.clueId ?? '')
+          const matchedClue = clueById.get(clueKey)
+          if (matchedClue) {
+            batch.update(doc(db, 'mysterySessions', sess.id, 'clues', cDoc.id), {
+              title: matchedClue.title,
+              evidenceType: matchedClue.evidenceType,
+              whyItMatters: matchedClue.whyItMatters,
+              content: matchedClue.content,
+              updatedAt: serverTimestamp(),
+            })
+            hasWrites = true
+          } else if (cData.isFallbackClue) {
+            batch.update(doc(db, 'mysterySessions', sess.id, 'clues', cDoc.id), {
+              title: freshMystery.fallbackClue.title,
+              whyItMatters: freshMystery.fallbackClue.connectionHint,
+              content: freshMystery.fallbackClue.content,
+              updatedAt: serverTimestamp(),
+            })
+            hasWrites = true
+          }
+        }
+        if (hasWrites) {
+          await batch.commit()
+        }
+      } catch {
+        // Non-blocking legacy localization check
+      }
+    }
+
+    // Ensure every active family has a mysteryCampusBoard card synced
+    const boardSnap = await getDocs(collection(db, 'mysteryCampusBoard'))
+    const existingBoardIds = new Set(boardSnap.docs.map((d) => d.id))
+    const missing = activeFamilies.filter((f) => !existingBoardIds.has(f.id))
+    if (missing.length > 0) {
+      const batch = writeBatch(db)
+      for (const fam of missing) {
+        const famSessions = existingSessions.filter((s) => s.familyId === fam.id)
+        const latest =
+          famSessions.find((s) => s.status === 'active') ??
+          famSessions.find((s) => s.status === 'revealed' || s.status === 'submitted') ??
+          famSessions[0] ??
+          null
+        const solvedHist = existingHistory.filter((h) => h.familyId === fam.id && h.isCorrect)
+        const refreshedTitle =
+          latest && catalogById.has(latest.mysteryId) && !ETHIOPIC_SCRIPT_RE.test(latest.briefingSnapshot.title)
+            ? catalogById.get(latest.mysteryId)!.title
+            : latest?.briefingSnapshot.title ?? null
+        batch.set(doc(db, 'mysteryCampusBoard', fam.id), {
+          id: fam.id,
+          familyId: fam.id,
+          familyName: fam.name,
+          activeSessionId: latest?.id ?? null,
+          activeWeekNumber: latest?.weekNumber ?? null,
+          activeMysteryTitle: refreshedTitle,
+          activeCategory: latest?.briefingSnapshot.category ?? null,
+          status: latest?.status ?? 'waiting',
+          currentStage: latest?.currentStage ?? 1,
+          sharedCluesCount: latest?.sharedCluesCount ?? 0,
+          totalCluesCount: latest?.totalCluesCount ?? 0,
+          solvedCount: solvedHist.length,
+          lastSolvedTitle: solvedHist[0]?.mysteryTitle ?? null,
+          cheerCount: 0,
+          updatedAt: serverTimestamp(),
+        })
+      }
+      await batch.commit()
+    }
+  }
+
+  // Ensure the welcome message on the Campus Fellowship Wall is present and in authentic Amharic
+  const cheerId = 'cheer_season1_welcome'
+  const existingCheer = await getDoc(doc(db, 'mysteryCampusCheers', cheerId))
+  if (
+    !existingCheer.exists() ||
+    !ETHIOPIC_SCRIPT_RE.test(String(existingCheer.data()?.message ?? ''))
+  ) {
+    const batch = writeBatch(db)
+    batch.set(
+      doc(db, 'mysteryCampusCheers', cheerId),
+      {
+        id: cheerId,
+        fromFamilyId: 'department',
+        fromFamilyName: 'ፍቅር ማካፈል ዲፓርትመንት',
+        fromMemberId: null,
+        fromMemberName: actor.displayName || 'የዲፓርትመንት መሪ',
+        toFamilyId: 'all',
+        toFamilyName: 'ለሁሉም የፍቅር ማካፈል ቤተሰቦች',
+        kind: 'prayer',
+        message:
+          'የምዕራፍ 1 የቤተሰብ ሚስጥር ጨዋታ ተጀምሯል! ፍንጫችሁን አጋርታችሁ አብራችሁ ፍቱት — ሌሎች ቤተሰቦችንም አበረታቱ!',
+        createdAt: existingCheer.exists()
+          ? existingCheer.data()?.createdAt ?? serverTimestamp()
+          : serverTimestamp(),
+      },
+      { merge: true },
+    )
+    await batch.commit()
+  }
+
+  return { seededCount, launchedCount }
 }
 
 export async function createMysterySeasonRecord(
@@ -593,7 +1163,8 @@ export async function updateMysteryStatusRecord(
 
 /**
  * Schedules/publishes a non-repeating weekly mystery session for an existing Love Sharing family.
- * Atomically creates the frozen session, private clue docs, and locked solution document.
+ * Atomically creates the frozen session, code-keyed private clue docs, locked solution document,
+ * and updates the family's Campus Mystery Hall card.
  */
 export async function scheduleMysterySessionRecord(
   actor: ActorInfo,
@@ -604,7 +1175,7 @@ export async function scheduleMysterySessionRecord(
     weekNumber: number
     meetingDate: string
     startImmediately: boolean
-    participants: Array<{ memberId: string; fullName: string }>
+    participants: Array<{ memberId: string; fullName: string; memberCode?: string | null }>
     existingSessions: MysterySessionDoc[]
     existingHistory: MysteryHistoryDoc[]
   },
@@ -627,9 +1198,22 @@ export async function scheduleMysterySessionRecord(
   const briefingSnapshot = buildFrozenBriefingSnapshot(payload.mystery)
   const plan = distributeCluesAndRoles({
     clues: payload.mystery.clues,
-    participants: payload.participants,
+    participants: payload.participants.map((p) => ({ memberId: p.memberId, fullName: p.fullName })),
     weekNumber: payload.weekNumber,
   })
+
+  const codeByMemberId = new Map<string, string>()
+  for (const p of payload.participants) {
+    if (p.memberCode && /^[0-9]{3}$/.test(p.memberCode)) {
+      codeByMemberId.set(p.memberId, p.memberCode)
+    }
+  }
+
+  const existingBoardSnap = await getDoc(doc(db, 'mysteryCampusBoard', payload.family.id))
+  const existingBoard = existingBoardSnap.exists() ? existingBoardSnap.data() : null
+  const solvedCount = payload.existingHistory.filter(
+    (h) => h.familyId === payload.family.id && h.isCorrect,
+  ).length
 
   const batch = writeBatch(db)
   batch.set(doc(db, 'mysterySessions', sessionId), {
@@ -676,9 +1260,16 @@ export async function scheduleMysterySessionRecord(
     createdAt: serverTimestamp(),
   })
 
-  // Private clue assignment documents
+  // Private clue assignment documents keyed by `mc_{3DigitCode}_{slotIdx}` when memberCode exists
+  const slotCounterByCode = new Map<string, number>()
   plan.assignments.forEach((item, idx) => {
-    const clueDocId = `clue_${idx + 1}`
+    const memberCode = item.assignedMemberId ? codeByMemberId.get(item.assignedMemberId) ?? null : null
+    let clueDocId = `clue_${idx + 1}`
+    if (memberCode) {
+      const slot = slotCounterByCode.get(memberCode) ?? 0
+      slotCounterByCode.set(memberCode, slot + 1)
+      clueDocId = `mc_${memberCode}_${slot}`
+    }
     batch.set(doc(db, 'mysterySessions', sessionId, 'clues', clueDocId), {
       id: clueDocId,
       sessionId,
@@ -690,6 +1281,7 @@ export async function scheduleMysterySessionRecord(
       whyItMatters: item.clue.whyItMatters,
       content: item.clue.content,
       assignedMemberId: item.assignedMemberId,
+      assignedMemberCode: memberCode,
       assignedMemberName: item.assignedMemberName,
       assignedRole: item.assignedRole,
       isFallbackClue: item.isFallbackClue,
@@ -698,6 +1290,25 @@ export async function scheduleMysterySessionRecord(
       sharedNote: '',
       updatedAt: serverTimestamp(),
     })
+  })
+
+  // Update spoiler-free Campus Mystery Hall card for this family
+  batch.set(doc(db, 'mysteryCampusBoard', payload.family.id), {
+    id: payload.family.id,
+    familyId: payload.family.id,
+    familyName: payload.family.name,
+    activeSessionId: sessionId,
+    activeWeekNumber: payload.weekNumber,
+    activeMysteryTitle: payload.mystery.title,
+    activeCategory: payload.mystery.category,
+    status: payload.startImmediately ? 'active' : 'scheduled',
+    currentStage: 1,
+    sharedCluesCount: 0,
+    totalCluesCount: plan.assignments.length,
+    solvedCount: Math.max(Number(existingBoard?.solvedCount ?? 0), solvedCount),
+    lastSolvedTitle: existingBoard?.lastSolvedTitle ?? null,
+    cheerCount: Number(existingBoard?.cheerCount ?? 0),
+    updatedAt: serverTimestamp(),
   })
 
   const logId = makeId('log')
@@ -716,9 +1327,186 @@ export async function scheduleMysterySessionRecord(
   return sessionId
 }
 
+/**
+ * 1-Click All-Family Weekly Launcher:
+ * Supports BOTH "Same Mystery for All Families" AND "Different Unique Mystery per Family".
+ */
+export async function launchWeeklyMysteryForAllFamilies(
+  actor: ActorInfo,
+  payload: {
+    season: MysterySeasonDoc
+    families: FamilyDoc[]
+    members: MemberDoc[]
+    library: MysteryDefinition[]
+    existingSessions: MysterySessionDoc[]
+    existingHistory: MysteryHistoryDoc[]
+    weekNumber: number
+    meetingDate: string
+    mode: MysteryDistributionMode
+    sameMysteryId?: string
+    startImmediately: boolean
+  },
+): Promise<{ launchedCount: number; skippedFamilies: string[] }> {
+  const activeFamilies = payload.families.filter((f) => f.status === 'active')
+  const publishedPool = payload.library
+    .filter((m) => m.seasonNumber === payload.season.seasonNumber && m.status === 'published')
+    .sort((a, b) => a.weekSuggestion - b.weekSuggestion)
+
+  const sameMystery = payload.sameMysteryId
+    ? publishedPool.find((m) => m.id === payload.sameMysteryId) ?? publishedPool[0]
+    : publishedPool.find((m) => m.weekSuggestion === payload.weekNumber) ?? publishedPool[0]
+
+  const pickedInThisBatch = new Set<string>()
+  let launchedCount = 0
+  const skippedFamilies: string[] = []
+  const workingSessions = [...payload.existingSessions]
+
+  for (const family of activeFamilies) {
+    let chosen: MysteryDefinition | null = null
+    if (payload.mode === 'same-for-all') {
+      chosen = sameMystery ?? null
+    } else {
+      // Pick an unplayed mystery for this family that hasn't been picked for another family in this batch
+      const nonBatchPool = publishedPool.filter((m) => !pickedInThisBatch.has(m.id))
+      chosen =
+        selectNextUnusedMysteryForFamily({
+          familyId: family.id,
+          seasonId: payload.season.id,
+          seasonNumber: payload.season.seasonNumber,
+          catalog: nonBatchPool.length > 0 ? nonBatchPool : publishedPool,
+          sessions: workingSessions,
+          history: payload.existingHistory,
+        }) ??
+        selectNextUnusedMysteryForFamily({
+          familyId: family.id,
+          seasonId: payload.season.id,
+          seasonNumber: payload.season.seasonNumber,
+          catalog: publishedPool,
+          sessions: workingSessions,
+          history: payload.existingHistory,
+        })
+    }
+
+    if (!chosen) {
+      skippedFamilies.push(family.name)
+      continue
+    }
+
+    const check = canAssignMysteryToFamily({
+      mysteryId: chosen.id,
+      familyId: family.id,
+      seasonId: payload.season.id,
+      sessions: workingSessions,
+      history: payload.existingHistory,
+      weekNumber: payload.weekNumber,
+    })
+    if (!check.allowed) {
+      skippedFamilies.push(family.name)
+      continue
+    }
+
+    const familyParticipants = payload.members
+      .filter((m) => m.status === 'active' && m.familyId === family.id)
+      .map((m) => ({
+        memberId: m.id,
+        fullName: m.fullName,
+        memberCode: m.memberCode ?? null,
+      }))
+
+    const createdId = await scheduleMysterySessionRecord(actor, {
+      season: payload.season,
+      family,
+      mystery: chosen,
+      weekNumber: payload.weekNumber,
+      meetingDate: payload.meetingDate,
+      startImmediately: payload.startImmediately,
+      participants: familyParticipants,
+      existingSessions: workingSessions,
+      existingHistory: payload.existingHistory,
+    })
+
+    pickedInThisBatch.add(chosen.id)
+    launchedCount += 1
+    workingSessions.push({
+      id: createdId,
+      seasonId: payload.season.id,
+      seasonNumber: payload.season.seasonNumber,
+      weekNumber: payload.weekNumber,
+      mysteryId: chosen.id,
+      contentVersion: chosen.version,
+      familyId: family.id,
+      familyName: family.name,
+      meetingDate: payload.meetingDate,
+      status: payload.startImmediately ? 'active' : 'scheduled',
+      currentStage: 1,
+      unlockedHintLevel: 0,
+      representativeMemberId: null,
+      representativeName: null,
+      participantMemberIds: familyParticipants.map((p) => p.memberId),
+      totalCluesCount: chosen.clues.length,
+      sharedCluesCount: 0,
+      answerSalt: '',
+      acceptedAnswerHashes: [],
+      briefingSnapshot: buildFrozenBriefingSnapshot(chosen),
+      submittedAt: null,
+      submittedByUid: null,
+      submittedByName: null,
+      submittedAnswerDisplay: null,
+      submittedExplanation: null,
+      isCorrect: null,
+      revealedAt: null,
+      completedAt: null,
+      createdAt: new Date().toISOString(),
+      createdBy: actor.uid,
+      updatedAt: new Date().toISOString(),
+    })
+  }
+
+  return { launchedCount, skippedFamilies }
+}
+
+async function syncCampusBoardProgress(
+  familyId: string,
+  patch: Partial<{
+    status: MysteryCampusFamilyCardDoc['status']
+    currentStage: InvestigationStage
+    sharedCluesCount: number
+    totalCluesCount: number
+    solvedIncrement: boolean
+    lastSolvedTitle: string
+  }>,
+  actorProof?: PortalActorProof,
+): Promise<void> {
+  try {
+    const boardRef = doc(db, 'mysteryCampusBoard', familyId)
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(boardRef)
+      if (!snap.exists()) return
+      const cur = snap.data()
+      const nextSolved = patch.solvedIncrement
+        ? Number(cur.solvedCount ?? 0) + 1
+        : Number(cur.solvedCount ?? 0)
+      tx.update(boardRef, {
+        status: patch.status ?? cur.status,
+        currentStage: patch.currentStage ?? cur.currentStage,
+        sharedCluesCount: patch.sharedCluesCount ?? cur.sharedCluesCount,
+        ...(patch.totalCluesCount !== undefined ? { totalCluesCount: patch.totalCluesCount } : {}),
+        solvedCount: nextSolved,
+        lastSolvedTitle: patch.lastSolvedTitle ?? cur.lastSolvedTitle ?? null,
+        ...(actorProof?.memberCode ? { actorMemberCode: actorProof.memberCode } : {}),
+        ...(actorProof?.memberId ? { actorMemberId: actorProof.memberId } : {}),
+        updatedAt: serverTimestamp(),
+      })
+    })
+  } catch {
+    // Non-blocking Campus Hall mirror sync
+  }
+}
+
 export async function updateMysterySessionStatusRecord(
   sessionId: string,
   status: MysterySessionDoc['status'],
+  familyId?: string,
 ): Promise<void> {
   const batch = writeBatch(db)
   batch.update(doc(db, 'mysterySessions', sessionId), {
@@ -726,38 +1514,83 @@ export async function updateMysterySessionStatusRecord(
     updatedAt: serverTimestamp(),
   })
   await batch.commit()
+  if (familyId) {
+    await syncCampusBoardProgress(familyId, { status })
+  }
 }
 
 export async function advanceMysterySessionStageRecord(
   sessionId: string,
   nextStage: InvestigationStage,
+  familyId?: string,
+  actorProof?: PortalActorProof,
 ): Promise<void> {
-  const batch = writeBatch(db)
-  batch.update(doc(db, 'mysterySessions', sessionId), {
-    currentStage: nextStage,
-    updatedAt: serverTimestamp(),
+  let updatedStage: InvestigationStage | null = null
+  let resolvedFamilyId = familyId ?? ''
+
+  await runTransaction(db, async (tx) => {
+    const sessionRef = doc(db, 'mysterySessions', sessionId)
+    const snap = await tx.get(sessionRef)
+    if (!snap.exists()) return
+    const data = snap.data()
+    resolvedFamilyId = String(data.familyId ?? resolvedFamilyId)
+    if (data.status !== 'active') return
+    const currentStage = Number(data.currentStage ?? 1)
+    if (currentStage >= nextStage || currentStage >= 4) {
+      // Already unlocked/advanced by another teammate at the same table — treat as idempotent success.
+      return
+    }
+    const targetStage = Math.min(4, currentStage + 1) as InvestigationStage
+    updatedStage = targetStage
+    tx.update(sessionRef, {
+      currentStage: targetStage,
+      ...(actorProof?.memberCode ? { lastActorMemberCode: actorProof.memberCode } : {}),
+      ...(actorProof?.memberId ? { lastActorMemberId: actorProof.memberId } : {}),
+      updatedAt: serverTimestamp(),
+    })
   })
-  await batch.commit()
+
+  if (resolvedFamilyId && updatedStage !== null) {
+    await syncCampusBoardProgress(resolvedFamilyId, { currentStage: updatedStage }, actorProof)
+  }
 }
 
 export async function unlockMysterySessionHintRecord(
   sessionId: string,
   nextLevel: 1 | 2 | 3,
+  actorProof?: PortalActorProof,
 ): Promise<void> {
-  const batch = writeBatch(db)
-  batch.update(doc(db, 'mysterySessions', sessionId), {
-    unlockedHintLevel: nextLevel,
-    updatedAt: serverTimestamp(),
+  await runTransaction(db, async (tx) => {
+    const sessionRef = doc(db, 'mysterySessions', sessionId)
+    const snap = await tx.get(sessionRef)
+    if (!snap.exists()) return
+    const data = snap.data()
+    if (data.status !== 'active') return
+    const currentLevel = Number(data.unlockedHintLevel ?? 0)
+    if (currentLevel >= nextLevel || currentLevel >= 3) {
+      // Already unlocked by another teammate — idempotent no-op avoids PERMISSION_DENIED race.
+      return
+    }
+    const targetLevel = Math.min(3, currentLevel + 1) as 1 | 2 | 3
+    tx.update(sessionRef, {
+      unlockedHintLevel: targetLevel,
+      ...(actorProof?.memberCode ? { lastActorMemberCode: actorProof.memberCode } : {}),
+      ...(actorProof?.memberId ? { lastActorMemberId: actorProof.memberId } : {}),
+      updatedAt: serverTimestamp(),
+    })
   })
-  await batch.commit()
 }
 
 export async function shareOwnClueRecord(params: {
   sessionId: string
+  familyId?: string
   clueId: string
   sharedNote: string
   discussed: boolean
+  actorProof?: PortalActorProof
 }): Promise<void> {
+  let nextSharedCount: number | null = null
+  let resolvedFamilyId = params.familyId ?? ''
   await runTransaction(db, async (tx) => {
     const clueRef = doc(db, 'mysterySessions', params.sessionId, 'clues', params.clueId)
     const sessionRef = doc(db, 'mysterySessions', params.sessionId)
@@ -765,21 +1598,36 @@ export async function shareOwnClueRecord(params: {
     if (!clueSnap.exists() || !sessionSnap.exists()) {
       throw new Error('Mystery clue or session no longer exists.')
     }
+    resolvedFamilyId = String(sessionSnap.data().familyId ?? resolvedFamilyId)
     const wasShared = Boolean(clueSnap.data().isSharedWithFamily)
     tx.update(clueRef, {
       isSharedWithFamily: true,
       discussed: params.discussed,
       sharedNote: params.sharedNote.slice(0, 400),
+      ...(params.actorProof?.memberCode ? { actorMemberCode: params.actorProof.memberCode } : {}),
       updatedAt: serverTimestamp(),
     })
     if (!wasShared) {
       const prevCount = Number(sessionSnap.data().sharedCluesCount ?? 0)
+      nextSharedCount = prevCount + 1
       tx.update(sessionRef, {
-        sharedCluesCount: prevCount + 1,
+        sharedCluesCount: nextSharedCount,
+        ...(params.actorProof?.memberCode
+          ? { lastActorMemberCode: params.actorProof.memberCode }
+          : {}),
+        ...(params.actorProof?.memberId ? { lastActorMemberId: params.actorProof.memberId } : {}),
         updatedAt: serverTimestamp(),
       })
     }
   })
+
+  if (resolvedFamilyId && nextSharedCount !== null) {
+    await syncCampusBoardProgress(
+      resolvedFamilyId,
+      { sharedCluesCount: nextSharedCount },
+      params.actorProof,
+    )
+  }
 }
 
 export async function addMysteryContributionRecord(params: {
@@ -787,6 +1635,7 @@ export async function addMysteryContributionRecord(params: {
   familyId: string
   authorUid: string
   authorMemberId: string | null
+  authorMemberCode?: string | null
   authorName: string
   kind: MysteryContributionKind
   targetRef: string | null
@@ -801,6 +1650,7 @@ export async function addMysteryContributionRecord(params: {
     familyId: params.familyId,
     authorUid: params.authorUid,
     authorMemberId: params.authorMemberId,
+    ...(params.authorMemberCode ? { authorMemberCode: params.authorMemberCode } : {}),
     authorName: params.authorName,
     kind: params.kind,
     targetRef: params.targetRef,
@@ -812,13 +1662,64 @@ export async function addMysteryContributionRecord(params: {
 }
 
 /**
+ * Sends a spoiler-free Christian encouragement, prayer note, or celebration to the Campus Mystery Hall.
+ */
+export async function sendCampusCheerRecord(params: {
+  fromFamilyId: string
+  fromFamilyName: string
+  fromMemberId: string | null
+  fromMemberCode?: string | null
+  fromMemberName: string
+  toFamilyId: string
+  toFamilyName: string
+  kind: MysteryCampusCheerKind
+  message: string
+}): Promise<void> {
+  const cheerId = makeId('cheer')
+  const batch = writeBatch(db)
+  batch.set(doc(db, 'mysteryCampusCheers', cheerId), {
+    id: cheerId,
+    fromFamilyId: params.fromFamilyId,
+    fromFamilyName: params.fromFamilyName,
+    fromMemberId: params.fromMemberId,
+    ...(params.fromMemberCode ? { fromMemberCode: params.fromMemberCode } : {}),
+    fromMemberName: params.fromMemberName,
+    toFamilyId: params.toFamilyId,
+    toFamilyName: params.toFamilyName,
+    kind: params.kind,
+    message: params.message.trim().slice(0, 240),
+    createdAt: serverTimestamp(),
+  })
+  await batch.commit()
+
+  if (params.toFamilyId !== 'all') {
+    try {
+      const boardRef = doc(db, 'mysteryCampusBoard', params.toFamilyId)
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(boardRef)
+        if (!snap.exists()) return
+        tx.update(boardRef, {
+          cheerCount: Number(snap.data().cheerCount ?? 0) + 1,
+          ...(params.fromMemberCode ? { actorMemberCode: params.fromMemberCode } : {}),
+          ...(params.fromMemberId ? { actorMemberId: params.fromMemberId } : {}),
+          updatedAt: serverTimestamp(),
+        })
+      })
+    } catch {
+      // Non-blocking cheer counter increment
+    }
+  }
+}
+
+/**
  * Atomic, duplicate-proof collective answer submission.
- * Writes fixed doc ID `submissions/official` and transitions session to `revealed`.
+ * Works for Google-auth representatives/parents AND verified 3-digit Member Portal players.
  */
 export async function submitOfficialMysteryAnswerRecord(params: {
   session: MysterySessionDoc
   actorUid: string
   actorMemberId: string | null
+  actorMemberCode?: string | null
   actorName: string
   rawAnswer: string
   displayAnswer: string
@@ -851,6 +1752,7 @@ export async function submitOfficialMysteryAnswerRecord(params: {
       contentVersion: params.session.contentVersion,
       submittedByUid: params.actorUid,
       submittedByMemberId: params.actorMemberId,
+      ...(params.actorMemberCode ? { submittedByMemberCode: params.actorMemberCode } : {}),
       submittedByName: params.actorName,
       answerNormalized: evaluation.normalized,
       answerDisplay: params.displayAnswer.trim().slice(0, 300),
@@ -869,14 +1771,29 @@ export async function submitOfficialMysteryAnswerRecord(params: {
       submittedExplanation: params.reasoningNote.trim().slice(0, 600),
       isCorrect: evaluation.isCorrect,
       revealedAt: serverTimestamp(),
+      ...(params.actorMemberCode ? { lastActorMemberCode: params.actorMemberCode } : {}),
+      ...(params.actorMemberId ? { lastActorMemberId: params.actorMemberId } : {}),
       updatedAt: serverTimestamp(),
     })
   })
 
+  await syncCampusBoardProgress(
+    params.session.familyId,
+    {
+      status: 'revealed',
+      solvedIncrement: evaluation.isCorrect,
+      lastSolvedTitle: evaluation.isCorrect ? params.session.briefingSnapshot.title : undefined,
+    },
+    { memberCode: params.actorMemberCode, memberId: params.actorMemberId },
+  )
+
   return { isCorrect: evaluation.isCorrect }
 }
 
-export async function authorizeMysteryRevealRecord(sessionId: string): Promise<void> {
+export async function authorizeMysteryRevealRecord(
+  sessionId: string,
+  familyId?: string,
+): Promise<void> {
   const batch = writeBatch(db)
   batch.update(doc(db, 'mysterySessions', sessionId), {
     status: 'revealed',
@@ -884,13 +1801,20 @@ export async function authorizeMysteryRevealRecord(sessionId: string): Promise<v
     updatedAt: serverTimestamp(),
   })
   await batch.commit()
+  if (familyId) {
+    await syncCampusBoardProgress(familyId, { status: 'revealed' })
+  }
 }
 
 /**
  * Completes a revealed session and writes an immutable `mysteryHistory/{sessionId}` record.
  * Strictly NEVER writes to `pointTransactions`.
  */
-export async function completeMysterySessionRecord(sessionId: string): Promise<void> {
+export async function completeMysterySessionRecord(
+  sessionId: string,
+  actorProof?: PortalActorProof,
+): Promise<void> {
+  let resolvedFamilyId = ''
   await runTransaction(db, async (tx) => {
     const sessionRef = doc(db, 'mysterySessions', sessionId)
     const solRef = doc(db, 'mysterySessionSolutions', sessionId)
@@ -906,6 +1830,7 @@ export async function completeMysterySessionRecord(sessionId: string): Promise<v
       throw new Error('This mystery session has already been completed and archived.')
     }
     const s = sessionSnap.data()
+    resolvedFamilyId = String(s.familyId ?? '')
     if (s.status !== 'submitted' && s.status !== 'revealed') {
       throw new Error('Reveal or submit the mystery before archiving it to history.')
     }
@@ -923,7 +1848,7 @@ export async function completeMysterySessionRecord(sessionId: string): Promise<v
       mysteryTitle: String(s.briefingSnapshot?.title ?? 'Weekly Mystery'),
       category: String(s.briefingSnapshot?.category ?? 'logic-deduction'),
       contentVersion: Number(s.contentVersion ?? 1),
-      familyId: String(s.familyId),
+      familyId: resolvedFamilyId,
       familyName: String(s.familyName ?? ''),
       meetingDate: String(s.meetingDate ?? ''),
       isCorrect: Boolean(s.isCorrect),
@@ -932,15 +1857,23 @@ export async function completeMysterySessionRecord(sessionId: string): Promise<v
       cluesSharedCount: Number(s.sharedCluesCount ?? 0),
       submittedAnswerDisplay: String(s.submittedAnswerDisplay ?? 'Leader reveal'),
       correctAnswerDisplay: correctDisplay,
+      ...(actorProof?.memberCode ? { completedByMemberCode: actorProof.memberCode } : {}),
+      ...(actorProof?.memberId ? { completedByMemberId: actorProof.memberId } : {}),
       completedAt: serverTimestamp(),
     })
 
     tx.update(sessionRef, {
       status: 'completed',
       completedAt: serverTimestamp(),
+      ...(actorProof?.memberCode ? { lastActorMemberCode: actorProof.memberCode } : {}),
+      ...(actorProof?.memberId ? { lastActorMemberId: actorProof.memberId } : {}),
       updatedAt: serverTimestamp(),
     })
   })
+
+  if (resolvedFamilyId) {
+    await syncCampusBoardProgress(resolvedFamilyId, { status: 'completed' }, actorProof)
+  }
 }
 
 export async function releaseOrReassignClueRecord(params: {
@@ -956,11 +1889,14 @@ export async function releaseOrReassignClueRecord(params: {
     releaseToFamilyBoard: params.releaseToFamilyBoard,
     nowIso: new Date().toISOString(),
   })
+  let familyId = params.existingClue.familyId
+  let nextSharedCount: number | null = null
   await runTransaction(db, async (tx) => {
     const clueRef = doc(db, 'mysterySessions', params.sessionId, 'clues', params.clueId)
     const sessionRef = doc(db, 'mysterySessions', params.sessionId)
     const [clueSnap, sessionSnap] = await Promise.all([tx.get(clueRef), tx.get(sessionRef)])
     if (!clueSnap.exists() || !sessionSnap.exists()) return
+    familyId = String(sessionSnap.data().familyId ?? familyId)
     const wasShared = Boolean(clueSnap.data().isSharedWithFamily)
 
     tx.update(clueRef, {
@@ -970,43 +1906,67 @@ export async function releaseOrReassignClueRecord(params: {
       updatedAt: serverTimestamp(),
     })
     if (!wasShared && updated.isSharedWithFamily) {
+      nextSharedCount = Number(sessionSnap.data().sharedCluesCount ?? 0) + 1
       tx.update(sessionRef, {
-        sharedCluesCount: Number(sessionSnap.data().sharedCluesCount ?? 0) + 1,
+        sharedCluesCount: nextSharedCount,
         updatedAt: serverTimestamp(),
       })
     }
   })
+  if (nextSharedCount !== null) {
+    await syncCampusBoardProgress(familyId, { sharedCluesCount: nextSharedCount })
+  }
 }
 
 export async function addLateMemberToSessionRecord(params: {
   session: MysterySessionDoc
   existingClues: MysteryClueAssignmentDoc[]
-  member: { memberId: string; fullName: string }
+  member: { memberId: string; fullName: string; memberCode?: string | null }
 }): Promise<void> {
   const lateDoc = buildLateEntryClueAssignment({
     sessionId: params.session.id,
     familyId: params.session.familyId,
-    member: params.member,
+    member: { memberId: params.member.memberId, fullName: params.member.fullName },
     existingAssignments: params.existingClues,
     fallbackClue: params.session.briefingSnapshot.fallbackClue,
     weekNumber: params.session.weekNumber,
     nowIso: new Date().toISOString(),
   })
-  const nextParticipants = Array.from(
-    new Set([...params.session.participantMemberIds, params.member.memberId]),
-  )
-  const isNewClueDoc = !params.existingClues.some((c) => c.id === lateDoc.id)
-  const batch = writeBatch(db)
-  batch.set(doc(db, 'mysterySessions', params.session.id, 'clues', lateDoc.id), {
-    ...lateDoc,
-    updatedAt: serverTimestamp(),
+  const clueDocId =
+    params.member.memberCode && /^[0-9]{3}$/.test(params.member.memberCode)
+      ? `mc_${params.member.memberCode}_0`
+      : lateDoc.id
+
+  let nextTotalClues: number | null = null
+  await runTransaction(db, async (tx) => {
+    const sessionRef = doc(db, 'mysterySessions', params.session.id)
+    const clueRef = doc(db, 'mysterySessions', params.session.id, 'clues', clueDocId)
+    const [sessionSnap, clueSnap] = await Promise.all([tx.get(sessionRef), tx.get(clueRef)])
+    if (!sessionSnap.exists()) {
+      throw new Error('Mystery session no longer exists.')
+    }
+    const sessionData = sessionSnap.data()
+    const liveParticipants = Array.isArray(sessionData.participantMemberIds)
+      ? sessionData.participantMemberIds.map(String)
+      : []
+    const nextParticipants = Array.from(new Set([...liveParticipants, params.member.memberId]))
+    const currentTotal = Number(sessionData.totalCluesCount ?? params.session.totalCluesCount)
+    nextTotalClues = clueSnap.exists() ? currentTotal : Math.min(30, currentTotal + 1)
+
+    tx.set(clueRef, {
+      ...lateDoc,
+      id: clueDocId,
+      assignedMemberCode: params.member.memberCode ?? null,
+      updatedAt: serverTimestamp(),
+    })
+    tx.update(sessionRef, {
+      participantMemberIds: nextParticipants,
+      totalCluesCount: nextTotalClues,
+      updatedAt: serverTimestamp(),
+    })
   })
-  batch.update(doc(db, 'mysterySessions', params.session.id), {
-    participantMemberIds: nextParticipants,
-    totalCluesCount: isNewClueDoc
-      ? params.session.totalCluesCount + 1
-      : params.session.totalCluesCount,
-    updatedAt: serverTimestamp(),
-  })
-  await batch.commit()
+
+  if (nextTotalClues !== null) {
+    await syncCampusBoardProgress(params.session.familyId, { totalCluesCount: nextTotalClues })
+  }
 }

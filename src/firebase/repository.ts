@@ -1,10 +1,11 @@
 import {
   collection,
-  deleteDoc,
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -51,10 +52,16 @@ import {
 } from '../data/competitionPolicy'
 import { sha256StringHex, type DepartmentBackupPayload } from '../data/backupCrypto'
 import { isValidCalendarDate, todayAddisIsoDate } from '../data/dateUtils'
-import { LOVE_SHARE_2019_GROUPS } from '../data/loveShare2019Directory'
+import {
+  isLegacyFamilyName,
+  isLegacyMemberName,
+  isLegacyParentName,
+  LOVE_SHARE_2019_GROUPS,
+} from '../data/loveShare2019Directory'
 import {
   allocateNextMemberCode,
   computeMemberPortalSnapshot,
+  hasPortalSnapshotChanged,
   isValidMemberCode,
   LOVE_SHARE_2019_CODE_MAP,
   normalizeMemberCode,
@@ -130,8 +137,28 @@ function normalizeMemberPortal(data: DocumentData): MemberCodePortalDoc {
     photoDataUrl: typeof data.photoDataUrl === 'string' ? data.photoDataUrl : null,
     familyId: typeof data.familyId === 'string' ? data.familyId : null,
     familyName: typeof data.familyName === 'string' ? data.familyName : null,
+    isFamilyParent: data.isFamilyParent === true,
+    parentRole:
+      data.parentRole === 'mother' || data.parentRole === 'father' ? data.parentRole : null,
     parents: Array.isArray(data.parents) ? data.parents : [],
     familyMembers: Array.isArray(data.familyMembers) ? data.familyMembers : [],
+    childrenContacts:
+      data.isFamilyParent === true && Array.isArray(data.childrenContacts)
+        ? data.childrenContacts.map((item) => {
+            const rec = (item ?? {}) as Record<string, unknown>
+            return {
+              memberId: String(rec.memberId ?? ''),
+              fullName: String(rec.fullName ?? ''),
+              memberCode: typeof rec.memberCode === 'string' ? rec.memberCode : null,
+              phoneNumber: typeof rec.phoneNumber === 'string' ? rec.phoneNumber : '',
+              isCoParent: rec.isCoParent === true,
+              parentRole:
+                rec.parentRole === 'mother' || rec.parentRole === 'father'
+                  ? rec.parentRole
+                  : null,
+            }
+          })
+        : [],
     individualPoints:
       typeof data.individualPoints === 'number'
         ? data.individualPoints
@@ -410,7 +437,7 @@ export function subscribeLeaderWorkspace(
       (err) => onError(err),
     ),
     onSnapshot(
-      collection(db, 'memberAssignmentHistory'),
+      query(collection(db, 'memberAssignmentHistory'), orderBy('changedAt', 'desc'), limit(250)),
       (snap) => {
         state.memberAssignmentHistory = snap.docs
           .map((d) => {
@@ -433,7 +460,7 @@ export function subscribeLeaderWorkspace(
       (err) => onError(err),
     ),
     onSnapshot(
-      collection(db, 'parentAssignmentHistory'),
+      query(collection(db, 'parentAssignmentHistory'), orderBy('changedAt', 'desc'), limit(200)),
       (snap) => {
         state.parentAssignmentHistory = snap.docs
           .map((d) => {
@@ -526,7 +553,7 @@ export function subscribeLeaderWorkspace(
       (err) => onError(err),
     ),
     onSnapshot(
-      collection(db, 'auditLogs'),
+      query(collection(db, 'auditLogs'), orderBy('createdAt', 'desc'), limit(200)),
       (snap) => {
         state.auditLogs = snap.docs
           .map((d) => normalizeAuditLog(d.data()))
@@ -863,13 +890,20 @@ export async function updateMemberPortalPhoto(
   }
 }
 
-export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<{
+export async function syncMemberPortalsFromFirestore(
+  actor: ActorInfo,
+  options?: {
+    onlyFamilyIds?: Iterable<string | null | undefined>
+    onlyMemberIds?: Iterable<string | null | undefined>
+  },
+): Promise<{
   codesBackfilled: number
   portalsSynced: number
 }> {
   try {
     const [
       membersSnap,
+      memberPrivateSnap,
       familiesSnap,
       parentsSnap,
       activitiesSnap,
@@ -880,6 +914,7 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
       existingPortalsSnap,
     ] = await Promise.all([
       getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'memberPrivate')),
       getDocs(collection(db, 'families')),
       getDocs(collection(db, 'familyParentAssignments')),
       getDocs(collection(db, 'activities')),
@@ -890,9 +925,20 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
       getDocs(collection(db, 'memberPortals')),
     ])
 
+    const memberPrivateMap: Record<string, string> = {}
+    for (const privDoc of memberPrivateSnap.docs) {
+      const phone = privDoc.data().phoneNumber
+      if (typeof phone === 'string' && phone.trim()) {
+        memberPrivateMap[privDoc.id] = phone.trim()
+      }
+    }
+
+    const existingPortalsByCode = new Map<string, Record<string, unknown>>()
     const existingPhotosByCode = new Map<string, string | null>()
     for (const portalDoc of existingPortalsSnap.docs) {
-      const photo = portalDoc.data().photoDataUrl
+      const rawData = portalDoc.data()
+      existingPortalsByCode.set(portalDoc.id, rawData)
+      const photo = rawData.photoDataUrl
       existingPhotosByCode.set(portalDoc.id, typeof photo === 'string' ? photo : null)
     }
 
@@ -922,8 +968,21 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
       if (isValidMemberCode(code)) usedCodes.add(code)
     }
 
+    const familyScope = options?.onlyFamilyIds
+      ? new Set(
+          Array.from(options.onlyFamilyIds).filter((id): id is string => typeof id === 'string' && id.length > 0),
+        )
+      : null
+    const memberScope = options?.onlyMemberIds
+      ? new Set(
+          Array.from(options.onlyMemberIds).filter((id): id is string => typeof id === 'string' && id.length > 0),
+        )
+      : null
+    const hasScope = Boolean((familyScope && familyScope.size > 0) || (memberScope && memberScope.size > 0))
+
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
     let codesBackfilled = 0
+    let portalsSynced = 0
     const allNormalizedMembers = rawMembers.map((r) => r.normalized)
 
     for (const item of rawMembers) {
@@ -950,6 +1009,15 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
         )
       }
 
+      if (hasScope) {
+        const inMemberScope = memberScope?.has(member.id) ?? false
+        const inFamilyScope = Boolean(member.familyId && familyScope?.has(member.familyId))
+        const portalMissing = !existingPortalsByCode.has(code)
+        if (!inMemberScope && !inFamilyScope && !portalMissing && storedOnDoc === code) {
+          continue
+        }
+      }
+
       const snapshot = computeMemberPortalSnapshot({
         member,
         code,
@@ -957,6 +1025,7 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
         families,
         members: allNormalizedMembers,
         parentAssignments: parents,
+        memberPrivateMap,
         activities,
         participationRecords,
         pointTransactions,
@@ -964,8 +1033,14 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
         approvedPolicy,
       })
 
+      if (!hasPortalSnapshotChanged(existingPortalsByCode.get(code), snapshot)) {
+        continue
+      }
+
+      portalsSynced += 1
+      const targetCode = code
       ops.push((b) =>
-        b.set(doc(db, 'memberPortals', code), {
+        b.set(doc(db, 'memberPortals', targetCode), {
           code: snapshot.code,
           memberId: snapshot.memberId,
           fullName: snapshot.fullName,
@@ -973,8 +1048,11 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
           photoDataUrl: snapshot.photoDataUrl,
           familyId: snapshot.familyId,
           familyName: snapshot.familyName,
+          isFamilyParent: snapshot.isFamilyParent === true,
+          parentRole: snapshot.parentRole ?? null,
           parents: snapshot.parents,
           familyMembers: snapshot.familyMembers,
+          childrenContacts: snapshot.isFamilyParent === true ? (snapshot.childrenContacts ?? []) : [],
           individualPoints: snapshot.individualPoints,
           familyPoints: snapshot.familyPoints,
           evaluationLabel: snapshot.evaluationLabel,
@@ -988,7 +1066,7 @@ export async function syncMemberPortalsFromFirestore(actor: ActorInfo): Promise<
     if (ops.length > 0) {
       await commitOperationsInChunks(ops)
     }
-    return { codesBackfilled, portalsSynced: rawMembers.length }
+    return { codesBackfilled, portalsSynced }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'memberPortals')
   }
@@ -1004,9 +1082,18 @@ export async function addMemberRecord(
 
   const memberId = makeId('mem')
   const phoneNumber = input.phoneNumber.trim().slice(0, 40)
-  const memberCode = allocateNextMemberCode(existingCodes)
 
   try {
+    // Verify the candidate 3-digit ID is not already claimed in Firestore (prevents 2-leader race collisions)
+    const triedCodes = new Set<string>(existingCodes.filter((c) => isValidMemberCode(c)))
+    let memberCode = allocateNextMemberCode(triedCodes)
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const existingPortalSnap = await getDoc(doc(db, 'memberPortals', memberCode))
+      if (!existingPortalSnap.exists()) break
+      triedCodes.add(memberCode)
+      memberCode = allocateNextMemberCode(triedCodes)
+    }
+
     const batch = writeBatch(db)
     batch.set(doc(db, 'members', memberId), {
       id: memberId,
@@ -1029,8 +1116,11 @@ export async function addMemberRecord(
       photoDataUrl: null,
       familyId: null,
       familyName: null,
+      isFamilyParent: false,
+      parentRole: null,
       parents: [],
       familyMembers: [],
+      childrenContacts: [],
       individualPoints: DEFAULT_MEMBER_STARTING_POINTS,
       familyPoints: 0,
       evaluationLabel: 'Pending',
@@ -1102,7 +1192,7 @@ export async function updateMemberRecord(
         updatedBy: actor.uid,
       })
     } else if (workspace.memberPrivateMap[existing.id]) {
-      await deleteDoc(doc(db, 'memberPrivate', existing.id))
+      batch.delete(doc(db, 'memberPrivate', existing.id))
     }
 
     if (isInactivating) {
@@ -1150,6 +1240,16 @@ export async function updateMemberRecord(
       }
 
       await syncLinkedUsersForMember(batch, workspace.users, existing.id, null, [])
+    } else if (fullName !== existing.fullName) {
+      // Keep active parent assignments synced with the renamed member name
+      const currentParentRoles = workspace.parentAssignments.filter(
+        (p) => p.memberId === existing.id && p.status === 'current',
+      )
+      for (const assignment of currentParentRoles) {
+        batch.update(doc(db, 'familyParentAssignments', assignment.id), {
+          parentName: fullName,
+        })
+      }
     }
 
     const log = auditLogPayload(
@@ -1202,6 +1302,7 @@ export async function renameFamilyRecord(
   if (!trimmed) throw new Error('Enter a family name.')
 
   try {
+    const campusCardSnap = await getDoc(doc(db, 'mysteryCampusBoard', family.id))
     const batch = writeBatch(db)
     batch.update(doc(db, 'families', family.id), {
       name: trimmed,
@@ -1209,6 +1310,12 @@ export async function renameFamilyRecord(
       updatedAt: serverTimestamp(),
       updatedBy: actor.uid,
     })
+    if (campusCardSnap.exists()) {
+      batch.update(doc(db, 'mysteryCampusBoard', family.id), {
+        familyName: trimmed,
+        updatedAt: serverTimestamp(),
+      })
+    }
     const log = auditLogPayload(
       actor,
       'family.renamed',
@@ -1758,9 +1865,10 @@ export async function deleteActivityRecord(
   activity: ActivityRecord,
 ): Promise<void> {
   try {
-    const partSnap = await getDocs(
-      query(collection(db, 'participationRecords'), where('activityId', '==', activity.id)),
-    )
+    const [partSnap, txSnap] = await Promise.all([
+      getDocs(query(collection(db, 'participationRecords'), where('activityId', '==', activity.id))),
+      getDocs(query(collection(db, 'pointTransactions'), where('activityId', '==', activity.id))),
+    ])
 
     const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [
       (b) => b.delete(doc(db, 'activities', activity.id)),
@@ -1768,6 +1876,32 @@ export async function deleteActivityRecord(
 
     for (const partDoc of partSnap.docs) {
       ops.push((b) => b.delete(doc(db, 'participationRecords', partDoc.id)))
+    }
+
+    // Preserve immutable point ledger while reversing any non-reversed points tied to this deleted activity
+    const activityTxs = txSnap.docs.map((d) => normalizePointTx(d.data()))
+    const alreadyReversedIds = new Set(
+      activityTxs
+        .map((tx) => tx.reversesTransactionId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    )
+    for (const tx of activityTxs) {
+      if (tx.source === 'reversal' || alreadyReversedIds.has(tx.id) || tx.amount === 0) continue
+      const revId = makeId('txrev')
+      const reversal = createReversalTransaction({
+        id: revId,
+        original: tx,
+        reason: `Task deleted: ${activity.name} (${activity.date})`,
+        recordedAt: new Date().toISOString(),
+        recordedBy: actor.uid,
+        recordedByName: actor.displayName,
+      })
+      ops.push((b) =>
+        b.set(doc(db, 'pointTransactions', revId), {
+          ...reversal,
+          recordedAt: serverTimestamp(),
+        }),
+      )
     }
 
     const log = auditLogPayload(
@@ -1795,11 +1929,12 @@ export async function recordMemberParticipation(
     note?: string
   },
 ): Promise<void> {
-  const recordId = `part_${input.activity.id}_${input.member.id}`.replace(/[^a-zA-Z0-9_-]/g, '')
-  const existing = workspace.participationRecords.find(
+  const existingFromState = workspace.participationRecords.find(
     (r) => r.activityId === input.activity.id && r.memberId === input.member.id,
   )
-  if (existing && existing.status === input.status) return
+  const recordId =
+    existingFromState?.id ??
+    `part_${input.activity.id}_${input.member.id}`.replace(/[^a-zA-Z0-9_-]/g, '')
 
   const semester = workspace.semesters.find((s) => s.id === input.activity.semesterId)
   const approvedPolicy =
@@ -1807,71 +1942,198 @@ export async function recordMemberParticipation(
     workspace.competitionPolicies.find((p) => isPolicyConfigured(p)) ??
     null
 
-  const nextRevisions = existing
-    ? [
-        ...existing.revisions.slice(-49),
-        {
-          previousStatus: existing.status,
-          newStatus: input.status,
-          changedAt: new Date().toISOString(),
-          changedBy: actor.uid,
-          changedByName: actor.displayName,
-          ...(input.note?.trim() ? { note: input.note.trim().slice(0, 200) } : {}),
-        },
-      ]
-    : []
+  try {
+    await runTransaction(db, async (tx) => {
+      const partRef = doc(db, 'participationRecords', recordId)
+      const liveSnap = await tx.get(partRef)
+      const liveExisting = liveSnap.exists() ? normalizeParticipation(liveSnap.data()) : null
+      if (liveExisting && liveExisting.status === input.status) return
 
-  const familyIdAtTime = existing ? existing.familyIdAtTime : input.member.familyId
+      const nextRevisions = liveExisting
+        ? [
+            ...liveExisting.revisions.slice(-49),
+            {
+              previousStatus: liveExisting.status,
+              newStatus: input.status,
+              changedAt: new Date().toISOString(),
+              changedBy: actor.uid,
+              changedByName: actor.displayName,
+              ...(input.note?.trim() ? { note: input.note.trim().slice(0, 200) } : {}),
+            },
+          ]
+        : []
+
+      const familyIdAtTime = liveExisting ? liveExisting.familyIdAtTime : input.member.familyId
+
+      tx.set(partRef, {
+        id: recordId,
+        activityId: input.activity.id,
+        semesterId: input.activity.semesterId,
+        memberId: input.member.id,
+        memberName: input.member.fullName,
+        familyIdAtTime,
+        status: input.status,
+        recordedAt: serverTimestamp(),
+        recordedBy: actor.uid,
+        recordedByName: actor.displayName,
+        revisions: nextRevisions,
+      })
+
+      // Only emit point transactions when an approved competition policy is configured!
+      if (approvedPolicy) {
+        const previousPoints = liveExisting
+          ? getPointsForParticipationStatus(approvedPolicy, liveExisting.status)
+          : 0
+        const nextPoints = getPointsForParticipationStatus(approvedPolicy, input.status)
+        const delta = nextPoints - previousPoints
+
+        if (delta !== 0) {
+          const txId = makeId('tx')
+          tx.set(doc(db, 'pointTransactions', txId), {
+            id: txId,
+            semesterId: input.activity.semesterId,
+            policyVersion: approvedPolicy.version,
+            activityId: input.activity.id,
+            participationId: recordId,
+            category: input.activity.category,
+            memberId: input.member.id,
+            familyIdAtTime,
+            amount: delta,
+            source: 'participation',
+            reversesTransactionId: null,
+            reason: `${input.activity.name}: ${input.status} (policy v${approvedPolicy.version})`,
+            recordedAt: serverTimestamp(),
+            recordedBy: actor.uid,
+            recordedByName: actor.displayName,
+          })
+        }
+      }
+    })
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `participationRecords/${recordId}`)
+  }
+}
+
+/**
+ * Atomically marks attendance for many members in chunked Firestore batches
+ * and performs a single portal sync afterward instead of N*97 portal writes.
+ */
+export async function recordBulkMemberParticipation(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+  input: {
+    activity: ActivityRecord
+    members: MemberDoc[]
+    status: ExtendedParticipationStatus
+  },
+): Promise<{ updatedCount: number }> {
+  if (input.members.length === 0) return { updatedCount: 0 }
+
+  const semester = workspace.semesters.find((s) => s.id === input.activity.semesterId)
+  const approvedPolicy =
+    workspace.competitionPolicies.find((p) => p.id === semester?.policyId && isPolicyConfigured(p)) ??
+    workspace.competitionPolicies.find((p) => isPolicyConfigured(p)) ??
+    null
 
   try {
-    const batch = writeBatch(db)
-    batch.set(doc(db, 'participationRecords', existing?.id ?? recordId), {
-      id: existing?.id ?? recordId,
-      activityId: input.activity.id,
-      semesterId: input.activity.semesterId,
-      memberId: input.member.id,
-      memberName: input.member.fullName,
-      familyIdAtTime,
-      status: input.status,
-      recordedAt: serverTimestamp(),
-      recordedBy: actor.uid,
-      recordedByName: actor.displayName,
-      revisions: nextRevisions,
-    })
+    const existingSnap = await getDocs(
+      query(collection(db, 'participationRecords'), where('activityId', '==', input.activity.id)),
+    )
+    const existingByMember = new Map<string, ParticipationEntry>()
+    for (const d of existingSnap.docs) {
+      const normalized = normalizeParticipation(d.data())
+      existingByMember.set(normalized.memberId, normalized)
+    }
 
-    // Only emit point transactions when an approved competition policy is configured!
-    if (approvedPolicy) {
-      const previousPoints = existing
-        ? getPointsForParticipationStatus(approvedPolicy, existing.status)
-        : 0
-      const nextPoints = getPointsForParticipationStatus(approvedPolicy, input.status)
-      const delta = nextPoints - previousPoints
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+    const touchedFamilyIds = new Set<string>()
+    const touchedMemberIds = new Set<string>()
+    let updatedCount = 0
 
-      if (delta !== 0) {
-        const txId = makeId('tx')
-        batch.set(doc(db, 'pointTransactions', txId), {
-          id: txId,
-          semesterId: input.activity.semesterId,
-          policyVersion: approvedPolicy.version,
+    for (const member of input.members) {
+      const existing = existingByMember.get(member.id) ?? null
+      if (existing && existing.status === input.status) continue
+
+      updatedCount += 1
+      touchedMemberIds.add(member.id)
+      const familyIdAtTime = existing ? existing.familyIdAtTime : member.familyId
+      if (familyIdAtTime) touchedFamilyIds.add(familyIdAtTime)
+      if (member.familyId) touchedFamilyIds.add(member.familyId)
+
+      const recordId =
+        existing?.id ?? `part_${input.activity.id}_${member.id}`.replace(/[^a-zA-Z0-9_-]/g, '')
+      const nextRevisions = existing
+        ? [
+            ...existing.revisions.slice(-49),
+            {
+              previousStatus: existing.status,
+              newStatus: input.status,
+              changedAt: new Date().toISOString(),
+              changedBy: actor.uid,
+              changedByName: actor.displayName,
+            },
+          ]
+        : []
+
+      ops.push((b) =>
+        b.set(doc(db, 'participationRecords', recordId), {
+          id: recordId,
           activityId: input.activity.id,
-          participationId: existing?.id ?? recordId,
-          category: input.activity.category,
-          memberId: input.member.id,
+          semesterId: input.activity.semesterId,
+          memberId: member.id,
+          memberName: member.fullName,
           familyIdAtTime,
-          amount: delta,
-          source: 'participation',
-          reversesTransactionId: null,
-          reason: `${input.activity.name}: ${input.status} (policy v${approvedPolicy.version})`,
+          status: input.status,
           recordedAt: serverTimestamp(),
           recordedBy: actor.uid,
           recordedByName: actor.displayName,
-        })
+          revisions: nextRevisions,
+        }),
+      )
+
+      if (approvedPolicy) {
+        const previousPoints = existing
+          ? getPointsForParticipationStatus(approvedPolicy, existing.status)
+          : 0
+        const nextPoints = getPointsForParticipationStatus(approvedPolicy, input.status)
+        const delta = nextPoints - previousPoints
+
+        if (delta !== 0) {
+          const txId = makeId('tx')
+          ops.push((b) =>
+            b.set(doc(db, 'pointTransactions', txId), {
+              id: txId,
+              semesterId: input.activity.semesterId,
+              policyVersion: approvedPolicy.version,
+              activityId: input.activity.id,
+              participationId: recordId,
+              category: input.activity.category,
+              memberId: member.id,
+              familyIdAtTime,
+              amount: delta,
+              source: 'participation',
+              reversesTransactionId: null,
+              reason: `${input.activity.name}: ${input.status} (policy v${approvedPolicy.version})`,
+              recordedAt: serverTimestamp(),
+              recordedBy: actor.uid,
+              recordedByName: actor.displayName,
+            }),
+          )
+        }
       }
     }
 
-    await batch.commit()
+    if (ops.length > 0) {
+      await commitOperationsInChunks(ops)
+      await syncMemberPortalsFromFirestore(actor, {
+        onlyFamilyIds: touchedFamilyIds,
+        onlyMemberIds: touchedMemberIds,
+      })
+    }
+
+    return { updatedCount }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `participationRecords/${recordId}`)
+    handleFirestoreError(error, OperationType.WRITE, `participationRecords/${input.activity.id}`)
   }
 }
 
@@ -2373,15 +2635,26 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
 
       const needsMemberClear = Boolean(memberId && isSyntheticSeedId(memberId))
       const needsFamilyClear = Boolean(memberFamilyId && isSyntheticSeedId(memberFamilyId))
-      const filteredParents = parentFamilyIds.filter((fid) => !isSyntheticSeedId(fid))
-      const needsParentsClear = filteredParents.length !== parentFamilyIds.length
+      let nextParentFamilyIds = parentFamilyIds.filter((fid) => !isSyntheticSeedId(fid))
+      if (memberId === 'ls2019-mem-p6-1' && nextParentFamilyIds.includes('ls2019-fam-6')) {
+        nextParentFamilyIds = nextParentFamilyIds.filter((fid) => fid !== 'ls2019-fam-6')
+      } else if (
+        memberId === 'ls2019-mem-g6-05' &&
+        !nextParentFamilyIds.includes('ls2019-fam-6') &&
+        nextParentFamilyIds.length < 10
+      ) {
+        nextParentFamilyIds = [...nextParentFamilyIds, 'ls2019-fam-6']
+      }
+      const needsParentsChange =
+        nextParentFamilyIds.length !== parentFamilyIds.length ||
+        nextParentFamilyIds.some((fid, i) => fid !== parentFamilyIds[i])
 
-      if (needsMemberClear || needsFamilyClear || needsParentsClear) {
+      if (needsMemberClear || needsFamilyClear || needsParentsChange) {
         deleteOps.push((b) =>
           b.update(doc(db, 'users', userDoc.id), {
             memberId: needsMemberClear ? null : memberId,
             memberFamilyId: needsFamilyClear ? null : memberFamilyId,
-            parentFamilyIds: filteredParents,
+            parentFamilyIds: nextParentFamilyIds,
             updatedAt: serverTimestamp(),
           }),
         )
@@ -2395,8 +2668,8 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
     const existingFamiliesById = new Map(
       familiesSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => [d.id, d.data()]),
     )
-    const existingMemberIds = new Set(
-      membersSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => d.id),
+    const existingMembersById = new Map(
+      membersSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => [d.id, d.data()]),
     )
     const existingParentsById = new Map(
       parentsSnap.docs.filter((d) => !isSyntheticSeedId(d.id)).map((d) => [d.id, d.data()]),
@@ -2438,7 +2711,7 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
             updatedBy: actor.uid,
           }),
         )
-      } else if (group.id === 'ls2019-fam-7' && existingFamily.name === 'Group 7 (Dave & Sis)') {
+      } else if (isLegacyFamilyName(group.id, existingFamily.name)) {
         const nextVersion = (typeof existingFamily.version === 'number' ? existingFamily.version : 1) + 1
         createOps.push((b) =>
           b.update(doc(db, 'families', group.id), {
@@ -2488,7 +2761,7 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
           )
         } else if (
           existingParent.memberId !== parent.memberId ||
-          (parent.id === 'ls2019-par-g7-2' && existingParent.parentName === 'Sis')
+          isLegacyParentName(parent.id, existingParent.parentName)
         ) {
           createOps.push((b) =>
             b.update(doc(db, 'familyParentAssignments', parent.id), {
@@ -2500,7 +2773,8 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
       }
 
       for (const member of group.members) {
-        if (!existingMemberIds.has(member.id)) {
+        const existingMember = existingMembersById.get(member.id)
+        if (!existingMember) {
           membersAdded += 1
           const assignedCode = LOVE_SHARE_2019_CODE_MAP[member.id] ?? null
           createOps.push((b) =>
@@ -2530,6 +2804,17 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
               changedAt: serverTimestamp(),
               changedBy: actor.uid,
               changedByName: actor.displayName,
+            }),
+          )
+        } else if (isLegacyMemberName(member.id, existingMember.fullName)) {
+          const nextVersion =
+            (typeof existingMember.version === 'number' ? existingMember.version : 1) + 1
+          createOps.push((b) =>
+            b.update(doc(db, 'members', member.id), {
+              fullName: member.fullName,
+              version: nextVersion,
+              updatedAt: serverTimestamp(),
+              updatedBy: actor.uid,
             }),
           )
         }
@@ -2632,19 +2917,26 @@ export async function ensureOnlyLoveShare2019Directory(
 
     const isEmpty = familiesSnap.empty && membersSnap.empty
 
-    const existingMemberIds = new Set(membersSnap.docs.map((d) => d.id))
+    const existingMembersById = new Map(membersSnap.docs.map((d) => [d.id, d.data()]))
     const existingParentsById = new Map(parentsSnap.docs.map((d) => [d.id, d.data()]))
     const existingFamiliesById = new Map(familiesSnap.docs.map((d) => [d.id, d.data()]))
 
     const missingDirectoryUpdates = LOVE_SHARE_2019_GROUPS.some((group) => {
       const fam = existingFamiliesById.get(group.id)
       if (!fam) return true
-      if (group.id === 'ls2019-fam-7' && fam.name === 'Group 7 (Dave & Sis)') return true
-      if (group.members.some((m) => !existingMemberIds.has(m.id))) return true
+      if (isLegacyFamilyName(group.id, fam.name)) return true
+      if (
+        group.members.some((m) => {
+          const existing = existingMembersById.get(m.id)
+          return !existing || isLegacyMemberName(m.id, existing.fullName)
+        })
+      ) {
+        return true
+      }
       if (
         group.parents.some((p) => {
           const par = existingParentsById.get(p.id)
-          return !par || par.memberId !== p.memberId || (p.id === 'ls2019-par-g7-2' && par.parentName === 'Sis')
+          return !par || par.memberId !== p.memberId || isLegacyParentName(p.id, par.parentName)
         })
       ) {
         return true
@@ -2676,28 +2968,48 @@ export async function ensureOnlyLoveShare2019Directory(
     }
 
     const familyAvgSentinelId = 'log_family_avg_sync_v1'
-    const familyAvgSnap = await getDoc(doc(db, 'auditLogs', familyAvgSentinelId))
+    const parentContactsSentinelId = 'log_parent_children_contacts_v1'
+    const [familyAvgSnap, parentContactsSnap] = await Promise.all([
+      getDoc(doc(db, 'auditLogs', familyAvgSentinelId)),
+      getDoc(doc(db, 'auditLogs', parentContactsSentinelId)),
+    ])
 
     const needsCodeOrPortalSync =
       !familyAvgSnap.exists() ||
+      !parentContactsSnap.exists() ||
       portalsSnap.size < membersSnap.size ||
       membersSnap.docs.some((d) => !isValidMemberCode(d.data().memberCode)) ||
+      portalsSnap.docs.some((d) => typeof d.data().isFamilyParent !== 'boolean') ||
       portalsSnap.docs.some((d) => d.data().individualPoints === 0 && d.data().familyPoints === 0)
 
     if (needsCodeOrPortalSync) {
       await syncMemberPortalsFromFirestore(actor)
-      if (!familyAvgSnap.exists()) {
+      if (!familyAvgSnap.exists() || !parentContactsSnap.exists()) {
         const logBatch = writeBatch(db)
-        logBatch.set(doc(db, 'auditLogs', familyAvgSentinelId), {
-          id: familyAvgSentinelId,
-          actorUid: actor.uid,
-          actorEmail: actor.email,
-          action: 'points.family_average_sync',
-          targetCollection: 'memberPortals',
-          targetId: 'all',
-          summary: 'Updated member portals to display family average points.',
-          createdAt: serverTimestamp(),
-        })
+        if (!familyAvgSnap.exists()) {
+          logBatch.set(doc(db, 'auditLogs', familyAvgSentinelId), {
+            id: familyAvgSentinelId,
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            action: 'points.family_average_sync',
+            targetCollection: 'memberPortals',
+            targetId: 'all',
+            summary: 'Updated member portals to display family average points.',
+            createdAt: serverTimestamp(),
+          })
+        }
+        if (!parentContactsSnap.exists()) {
+          logBatch.set(doc(db, 'auditLogs', parentContactsSentinelId), {
+            id: parentContactsSentinelId,
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            action: 'portals.parent_children_contacts_sync',
+            targetCollection: 'memberPortals',
+            targetId: 'all',
+            summary: 'Synced family parent portals with their guided children phone numbers.',
+            createdAt: serverTimestamp(),
+          })
+        }
         await logBatch.commit()
       }
     }
@@ -2742,5 +3054,103 @@ export function buildBackupPayloadFromWorkspace(
       users: workspace.users,
       auditLogs: workspace.auditLogs,
     },
+  }
+}
+
+/**
+ * Fetches full, unbounded collections directly from Firestore when exporting an
+ * encrypted backup so bounded live dashboard listeners never truncate archival backups.
+ */
+export async function loadCompleteBackupPayloadFromFirestore(
+  actor: ActorInfo,
+): Promise<DepartmentBackupPayload> {
+  try {
+    const [
+      membersSnap,
+      memberPrivateSnap,
+      familiesSnap,
+      parentsSnap,
+      mahSnap,
+      pahSnap,
+      policiesSnap,
+      semestersSnap,
+      activitiesSnap,
+      participationSnap,
+      pointTxSnap,
+      usersSnap,
+      auditSnap,
+    ] = await Promise.all([
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'memberPrivate')),
+      getDocs(collection(db, 'families')),
+      getDocs(collection(db, 'familyParentAssignments')),
+      getDocs(collection(db, 'memberAssignmentHistory')),
+      getDocs(collection(db, 'parentAssignmentHistory')),
+      getDocs(collection(db, 'competitionPolicies')),
+      getDocs(collection(db, 'semesters')),
+      getDocs(collection(db, 'activities')),
+      getDocs(collection(db, 'participationRecords')),
+      getDocs(collection(db, 'pointTransactions')),
+      getDocs(collection(db, 'users')),
+      getDocs(collection(db, 'auditLogs')),
+    ])
+
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      exportedBy: actor.email,
+      projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIREBASE_DATABASE_ID,
+      collections: {
+        members: membersSnap.docs.map((d) => normalizeMember(d.data())),
+        memberPrivate: memberPrivateSnap.docs
+          .map((d) => ({
+            memberId: d.id,
+            phoneNumber: String(d.data().phoneNumber ?? '').trim(),
+          }))
+          .filter((entry) => entry.phoneNumber.length > 0),
+        families: familiesSnap.docs.map((d) => normalizeFamily(d.data())),
+        familyParentAssignments: parentsSnap.docs.map((d) => normalizeParentAssignment(d.data())),
+        memberAssignmentHistory: mahSnap.docs.map((d) => {
+          const raw = d.data()
+          return {
+            id: String(raw.id ?? d.id),
+            memberId: String(raw.memberId ?? ''),
+            previousFamilyId: typeof raw.previousFamilyId === 'string' ? raw.previousFamilyId : null,
+            newFamilyId: typeof raw.newFamilyId === 'string' ? raw.newFamilyId : null,
+            previousFamilyName: typeof raw.previousFamilyName === 'string' ? raw.previousFamilyName : null,
+            newFamilyName: typeof raw.newFamilyName === 'string' ? raw.newFamilyName : null,
+            changedAt: toIso(raw.changedAt),
+            changedBy: String(raw.changedBy ?? ''),
+            changedByName: String(raw.changedByName ?? ''),
+          } satisfies MemberAssignmentHistoryDoc
+        }),
+        parentAssignmentHistory: pahSnap.docs.map((d) => {
+          const raw = d.data()
+          return {
+            id: String(raw.id ?? d.id),
+            assignmentId: String(raw.assignmentId ?? ''),
+            familyId: String(raw.familyId ?? ''),
+            familyName: String(raw.familyName ?? ''),
+            memberId: typeof raw.memberId === 'string' ? raw.memberId : null,
+            parentName: String(raw.parentName ?? ''),
+            action: raw.action === 'ended' ? 'ended' : 'assigned',
+            role: raw.role === 'mother' ? 'mother' : 'father',
+            changedAt: toIso(raw.changedAt),
+            changedBy: String(raw.changedBy ?? ''),
+            changedByName: String(raw.changedByName ?? ''),
+          } satisfies ParentAssignmentHistoryDoc
+        }),
+        competitionPolicies: policiesSnap.docs.map((d) => normalizePolicy(d.data())),
+        semesters: semestersSnap.docs.map((d) => normalizeSemester(d.data())),
+        activities: activitiesSnap.docs.map((d) => normalizeActivity(d.data())),
+        participationRecords: participationSnap.docs.map((d) => normalizeParticipation(d.data())),
+        pointTransactions: pointTxSnap.docs.map((d) => normalizePointTx(d.data())),
+        users: usersSnap.docs.map((d) => normalizeUser(d.data())),
+        auditLogs: auditSnap.docs.map((d) => normalizeAuditLog(d.data())),
+      },
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'backup-export')
   }
 }

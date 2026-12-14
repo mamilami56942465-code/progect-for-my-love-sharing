@@ -1,8 +1,9 @@
-import { ArrowRight, Compass, History, Lock, Sparkles } from 'lucide-react'
+import { ArrowRight, Compass, Globe2, History, Sparkles } from 'lucide-react'
 import {
-  INVESTIGATION_STAGE_LABELS,
   MYSTERY_CATEGORY_LABELS,
   MYSTERY_DIFFICULTY_LABELS,
+  type MysteryCampusCheerDoc,
+  type MysteryCampusFamilyCardDoc,
   type MysterySessionDoc,
 } from '../types'
 
@@ -10,77 +11,93 @@ export type MysteryQuestEntryCardProps = {
   familyName: string
   activeSession: MysterySessionDoc | null
   completedCount: number
-  requiresGoogleSignIn?: boolean
+  campusBoard?: MysteryCampusFamilyCardDoc[]
+  campusCheers?: MysteryCampusCheerDoc[]
   onOpenQuest: () => void
-  onRequestGoogleSignIn?: () => void
+  onOpenCampusHall?: () => void
 }
 
 export function MysteryQuestEntryCard({
   familyName,
   activeSession,
   completedCount,
-  requiresGoogleSignIn = false,
+  campusBoard = [],
+  campusCheers = [],
   onOpenQuest,
-  onRequestGoogleSignIn,
+  onOpenCampusHall,
 }: MysteryQuestEntryCardProps) {
+  const investigatingCount = campusBoard.filter((c) => c.status === 'active').length
+  const solvedFamiliesCount = campusBoard.filter(
+    (c) => c.status === 'revealed' || c.status === 'completed' || c.solvedCount > 0,
+  ).length
+
+  const cluePct =
+    activeSession && activeSession.totalCluesCount > 0
+      ? Math.min(
+          100,
+          Math.round((activeSession.sharedCluesCount / activeSession.totalCluesCount) * 100),
+        )
+      : 0
+
+  const isDone =
+    activeSession?.status === 'revealed' ||
+    activeSession?.status === 'completed' ||
+    activeSession?.status === 'submitted'
+
   return (
     <section
       className="mq-root"
-      aria-label="Family Mystery Quest weekly challenge"
+      aria-label="የቤተሰብ ሚስጥር ጨዋታ"
       data-testid="mystery-quest-entry-card"
     >
       <div className="mq-entry-card">
         <div className="mq-entry-eyebrow">
           <Compass size={16} aria-hidden="true" />
-          <span>Family Mystery Quest · Cooperative Weekly Challenge</span>
+          <span>የቤተሰብ ሚስጥር ጨዋታ · ሳምንታዊ የጋራ ጨዋታ</span>
         </div>
 
-        {requiresGoogleSignIn ? (
-          <>
-            <h3 className="mq-entry-title">Solve This Week’s Family Mystery Together</h3>
-            <p className="mq-entry-desc">
-              Every member receives a different private clue. Share evidence, think together, and
-              reach one collective solution during your {familyName || 'family'} weekly meeting.
-            </p>
-            <p className="mq-entry-meta">
-              <Lock size={14} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }} />
-              Private clues require your verified Love Sharing Google account so no clue is exposed
-              to unauthorized viewers.
-            </p>
-            <div className="mq-entry-actions">
-              {onRequestGoogleSignIn && (
-                <button
-                  type="button"
-                  className="mq-btn mq-btn-gold"
-                  onClick={onRequestGoogleSignIn}
-                >
-                  <span>Sign In with Google to Join</span>
-                  <ArrowRight size={16} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          </>
-        ) : activeSession ? (
+        {activeSession ? (
           <>
             <h3 className="mq-entry-title">{activeSession.briefingSnapshot.title}</h3>
             <p className="mq-entry-meta">
-              Week {activeSession.weekNumber} ·{' '}
+              ሳምንት {activeSession.weekNumber} ·{' '}
               {MYSTERY_CATEGORY_LABELS[activeSession.briefingSnapshot.category]} ·{' '}
               {MYSTERY_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]} ·{' '}
-              {activeSession.briefingSnapshot.estimatedMinutes} min · Meeting{' '}
-              {activeSession.meetingDate}
+              {activeSession.briefingSnapshot.estimatedMinutes} ደቂቃ
             </p>
             <p className="mq-entry-desc">{activeSession.briefingSnapshot.subtitle}</p>
-            <div className="mq-entry-progress-row">
-              <span>
-                Stage {activeSession.currentStage}/4:{' '}
-                {INVESTIGATION_STAGE_LABELS[activeSession.currentStage]}
-              </span>
-              <span>
-                {activeSession.sharedCluesCount}/{activeSession.totalCluesCount} clues shared ·{' '}
-                {completedCount} completed
-              </span>
+
+            <div>
+              <div
+                className="mq-entry-progress-row"
+                style={{ borderTop: 'none', paddingTop: 0, marginBottom: 6 }}
+              >
+                <span>{isDone ? 'መልሱ ተገልጧል!' : 'ፍንጭህን ክፈትና አብረን እንፍታው'}</span>
+                <span>
+                  {activeSession.sharedCluesCount}/{activeSession.totalCluesCount} ፍንጮች ተጋርተዋል
+                  {completedCount > 0 ? ` · ${completedCount} የተፈቱ` : ''}
+                </span>
+              </div>
+              <div className="mq-progress-track" aria-hidden="true">
+                <div className="mq-progress-fill" style={{ width: `${Math.max(12, cluePct)}%` }} />
+              </div>
             </div>
+
+            {campusBoard.length > 0 && (
+              <div className="mq-pulse-strip">
+                <span>
+                  <Globe2
+                    size={14}
+                    aria-hidden="true"
+                    style={{ display: 'inline', verticalAlign: '-2px', marginRight: 6 }}
+                  />
+                  ካምፓስ አዳራሽ፡ <strong>{investigatingCount}</strong> በጨዋታ ላይ ·{' '}
+                  <strong>{solvedFamiliesCount}</strong> ጨርሰዋል ·{' '}
+                  <strong>{campusCheers.length}</strong> የማበረታቻ መልእክቶች
+                </span>
+              </div>
+            )}
+
             <div className="mq-entry-actions">
               <button
                 type="button"
@@ -89,34 +106,44 @@ export function MysteryQuestEntryCard({
                 data-testid="open-mystery-quest-btn"
               >
                 <Sparkles size={16} aria-hidden="true" />
-                <span>
-                  {activeSession.status === 'revealed' || activeSession.status === 'completed'
-                    ? 'View Solution & Reflection'
-                    : 'Open Weekly Mystery'}
-                </span>
+                <span>{isDone ? 'መልሱንና ውይይቱን እይ' : 'ጨዋታውን ጀምር'}</span>
                 <ArrowRight size={16} aria-hidden="true" />
               </button>
+              {onOpenCampusHall && (
+                <button
+                  type="button"
+                  className="mq-btn mq-btn-ghost-dark"
+                  onClick={onOpenCampusHall}
+                  data-testid="open-campus-hall-btn"
+                >
+                  <Globe2 size={16} aria-hidden="true" />
+                  <span>ካምፓስ አዳራሽ</span>
+                </button>
+              )}
             </div>
           </>
         ) : (
           <>
-            <h3 className="mq-entry-title">Weekly Mystery Quest for {familyName || 'Your Family'}</h3>
+            <h3 className="mq-entry-title">
+              የ{familyName || 'ቤተሰባችሁ'} ሳምንታዊ ሚስጥር ጨዋታ
+            </h3>
             <p className="mq-entry-desc">
-              No active mystery is open right now. When your department leader releases this week’s
-              mystery, your private clue and family investigation board will appear here.
+              እያንዳንዱ አባል የተለየ ሚስጥራዊ ፍንጭ ያገኛል። ፍንጫችሁን አጋርታችሁ አብራችሁ መልሱን ድረሱበት!
             </p>
             <div className="mq-entry-progress-row">
-              <span>{completedCount} past mysteries completed by your family</span>
+              <span>{completedCount} ጨዋታዎች ተፈተዋል</span>
+              {campusBoard.length > 0 && <span>{campusBoard.length} ቤተሰቦች በካምፓስ አዳራሽ</span>}
             </div>
             <div className="mq-entry-actions">
               <button
                 type="button"
-                className="mq-btn mq-btn-ghost-dark"
+                className="mq-btn mq-btn-gold"
                 onClick={onOpenQuest}
                 data-testid="open-mystery-quest-btn"
               >
                 <History size={16} aria-hidden="true" />
-                <span>View Intro & Past Mysteries</span>
+                <span>ጨዋታውንና ካምፓስ አዳራሹን ክፈት</span>
+                <ArrowRight size={16} aria-hidden="true" />
               </button>
             </div>
           </>

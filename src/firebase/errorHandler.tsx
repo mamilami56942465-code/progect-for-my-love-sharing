@@ -84,11 +84,31 @@ export function extractUserFacingError(error: unknown): string {
     return 'Use Continue with Google to sign in to Admin.'
   }
 
+  if (raw.includes('resource-exhausted') || raw.includes('quota exceeded')) {
+    return 'The database is temporarily busy or at its daily limit. Please wait a moment and try again.'
+  }
+  if (raw.includes('unavailable') || raw.includes('failed to get document because the client is offline')) {
+    return 'You appear to be offline or the connection dropped. Check your internet and try again.'
+  }
+  if (raw.includes('deadline-exceeded')) {
+    return 'The request took too long to finish. Please check your connection and try again.'
+  }
+  if (raw.includes('aborted') || raw.includes('contention')) {
+    return 'Another update happened at the same time. Please try again.'
+  }
+
   try {
     const parsed = JSON.parse(error.message) as Partial<FirestoreErrorInfo>
     if (typeof parsed.error === 'string') {
-      if (parsed.error.toLowerCase().includes('permission-denied') || parsed.error.toLowerCase().includes('missing or insufficient permissions')) {
+      const inner = parsed.error.toLowerCase()
+      if (inner.includes('permission-denied') || inner.includes('missing or insufficient permissions')) {
         return 'Permission denied for this operation. Confirm your account role and try again.'
+      }
+      if (inner.includes('resource-exhausted') || inner.includes('quota exceeded')) {
+        return 'The database is temporarily busy or at its daily limit. Please wait a moment and try again.'
+      }
+      if (inner.includes('unavailable') || inner.includes('offline')) {
+        return 'Connection lost while contacting the server. Check your internet and try again.'
       }
       return parsed.error
     }

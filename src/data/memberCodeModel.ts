@@ -25,6 +25,15 @@ export type PortalFamilyMemberSummary = {
   fullName: string
 }
 
+export type PortalChildContact = {
+  memberId: string
+  fullName: string
+  memberCode: string | null
+  phoneNumber: string
+  isCoParent: boolean
+  parentRole: 'mother' | 'father' | null
+}
+
 export type PortalActivitySummary = {
   activityId: string
   name: string
@@ -46,8 +55,11 @@ export type MemberCodePortalSnapshot = {
   photoDataUrl: string | null
   familyId: string | null
   familyName: string | null
+  isFamilyParent?: boolean
+  parentRole?: 'mother' | 'father' | null
   parents: PortalParentSummary[]
   familyMembers: PortalFamilyMemberSummary[]
+  childrenContacts?: PortalChildContact[]
   individualPoints: number
   familyPoints: number
   evaluationLabel: string
@@ -62,6 +74,110 @@ export function normalizeMemberCode(raw: string): string {
 
 export function isValidMemberCode(code: string | null | undefined): code is string {
   return typeof code === 'string' && /^\d{3}$/.test(code)
+}
+
+/**
+ * Parses single or dual phone strings (e.g. "+251707197595 / 0908093897") into
+ * clean dialable numbers so tel:/sms: links never concatenate two numbers into one broken dial string.
+ */
+export function parsePhoneNumbers(rawPhone: string): Array<{ display: string; href: string }> {
+  if (!rawPhone || !rawPhone.trim()) return []
+  const segments = rawPhone
+    .split(/[/,;|]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+
+  const parsed: Array<{ display: string; href: string }> = []
+  const seenHref = new Set<string>()
+  for (const segment of segments) {
+    const cleaned = segment.replace(/[^\d+]/g, '')
+    if (!cleaned) continue
+    // Keep only a leading '+' if present
+    const normalizedHref = cleaned.startsWith('+')
+      ? `+${cleaned.slice(1).replace(/\+/g, '')}`
+      : cleaned.replace(/\+/g, '')
+    if (normalizedHref.replace(/\D/g, '').length < 6) continue
+    if (seenHref.has(normalizedHref)) continue
+    seenHref.add(normalizedHref)
+    parsed.push({ display: segment, href: normalizedHref })
+  }
+  return parsed
+}
+
+/**
+ * Extracts the primary dialable phone number for tel: and sms: links.
+ */
+export function extractPrimaryPhoneForDial(rawPhone: string): string {
+  const parsed = parsePhoneNumbers(rawPhone)
+  if (parsed.length > 0) return parsed[0].href
+  const fallback = rawPhone.replace(/[^\d+]/g, '')
+  return fallback.startsWith('+')
+    ? `+${fallback.slice(1).replace(/\+/g, '')}`
+    : fallback.replace(/\+/g, '')
+}
+
+function stableSerialize(value: unknown): string {
+  if (value === null || value === undefined) return 'null'
+  if (typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableSerialize(item)).join(',')}]`
+  }
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj).sort()
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableSerialize(obj[k])}`).join(',')}}`
+}
+
+/**
+ * Compares an existing Firestore memberPortals/{code} document against a newly computed
+ * snapshot (ignoring updatedAt) so bulk syncs skip unchanged portal documents.
+ */
+export function hasPortalSnapshotChanged(
+  existingRaw: Record<string, unknown> | undefined,
+  next: MemberCodePortalSnapshot,
+): boolean {
+  if (!existingRaw) return true
+
+  const existingComparable = {
+    code: existingRaw.code ?? null,
+    memberId: existingRaw.memberId ?? null,
+    fullName: existingRaw.fullName ?? null,
+    status: existingRaw.status ?? null,
+    photoDataUrl: existingRaw.photoDataUrl ?? null,
+    familyId: existingRaw.familyId ?? null,
+    familyName: existingRaw.familyName ?? null,
+    isFamilyParent: existingRaw.isFamilyParent === true,
+    parentRole: existingRaw.parentRole ?? null,
+    parents: Array.isArray(existingRaw.parents) ? existingRaw.parents : [],
+    familyMembers: Array.isArray(existingRaw.familyMembers) ? existingRaw.familyMembers : [],
+    childrenContacts: Array.isArray(existingRaw.childrenContacts) ? existingRaw.childrenContacts : [],
+    individualPoints: existingRaw.individualPoints ?? 0,
+    familyPoints: existingRaw.familyPoints ?? 0,
+    evaluationLabel: existingRaw.evaluationLabel ?? '',
+    attendanceRate: existingRaw.attendanceRate ?? 0,
+    activities: Array.isArray(existingRaw.activities) ? existingRaw.activities : [],
+  }
+
+  const nextComparable = {
+    code: next.code,
+    memberId: next.memberId,
+    fullName: next.fullName,
+    status: next.status,
+    photoDataUrl: next.photoDataUrl ?? null,
+    familyId: next.familyId ?? null,
+    familyName: next.familyName ?? null,
+    isFamilyParent: next.isFamilyParent === true,
+    parentRole: next.parentRole ?? null,
+    parents: next.parents,
+    familyMembers: next.familyMembers,
+    childrenContacts: next.isFamilyParent === true ? (next.childrenContacts ?? []) : [],
+    individualPoints: next.individualPoints,
+    familyPoints: next.familyPoints,
+    evaluationLabel: next.evaluationLabel,
+    attendanceRate: next.attendanceRate,
+    activities: next.activities,
+  }
+
+  return stableSerialize(existingComparable) !== stableSerialize(nextComparable)
 }
 
 /**
@@ -150,13 +266,21 @@ export function computeMemberPortalSnapshot(params: {
   code: string
   existingPhotoDataUrl?: string | null
   families: Array<{ id: string; name: string; status: 'active' | 'archived' }>
-  members: Array<{ id: string; fullName: string; status: 'active' | 'inactive'; familyId: string | null }>
+  members: Array<{
+    id: string
+    fullName: string
+    status: 'active' | 'inactive'
+    familyId: string | null
+    memberCode?: string | null
+  }>
   parentAssignments: Array<{
     familyId: string
+    memberId?: string | null
     parentName: string
     role: 'mother' | 'father'
     status: 'current' | 'ended'
   }>
+  memberPrivateMap?: Record<string, string>
   activities: ActivityRecord[]
   participationRecords: ParticipationEntry[]
   pointTransactions: LedgerPointTransaction[]
@@ -171,6 +295,7 @@ export function computeMemberPortalSnapshot(params: {
     families,
     members,
     parentAssignments,
+    memberPrivateMap,
     activities,
     participationRecords,
     pointTransactions,
@@ -179,17 +304,38 @@ export function computeMemberPortalSnapshot(params: {
     updatedAt = new Date().toISOString(),
   } = params
 
-  const ownFamily = member.familyId
-    ? families.find((f) => f.id === member.familyId) ?? null
+  const matchingParentAssignments = parentAssignments.filter(
+    (p) =>
+      p.status === 'current' &&
+      ((p.memberId && p.memberId === member.id) ||
+        (!p.memberId &&
+          member.familyId &&
+          p.familyId === member.familyId &&
+          p.parentName.trim().toLowerCase() === member.fullName.trim().toLowerCase())),
+  )
+  const isFamilyParent = matchingParentAssignments.length > 0
+  const primaryParentAssignment =
+    matchingParentAssignments.find((p) => p.familyId === member.familyId) ??
+    matchingParentAssignments[0] ??
+    null
+  const parentRole: 'mother' | 'father' | null = primaryParentAssignment?.role ?? null
+  const effectiveFamilyId = member.familyId ?? primaryParentAssignment?.familyId ?? null
+
+  const ownFamily = effectiveFamilyId
+    ? families.find((f) => f.id === effectiveFamilyId) ?? null
     : null
 
-  const parents: PortalParentSummary[] = ownFamily
-    ? parentAssignments
-        .filter((p) => p.familyId === ownFamily.id && p.status === 'current')
-        .sort((a, b) => (a.role === 'father' ? -1 : b.role === 'father' ? 1 : a.parentName.localeCompare(b.parentName)))
-        .slice(0, 10)
-        .map((p) => ({ name: p.parentName, role: p.role }))
+  const currentFamilyParents = ownFamily
+    ? parentAssignments.filter((p) => p.familyId === ownFamily.id && p.status === 'current')
     : []
+
+  const parents: PortalParentSummary[] = currentFamilyParents
+    .slice()
+    .sort((a, b) =>
+      a.role === 'father' ? -1 : b.role === 'father' ? 1 : a.parentName.localeCompare(b.parentName),
+    )
+    .slice(0, 10)
+    .map((p) => ({ name: p.parentName, role: p.role }))
 
   const familyMembers: PortalFamilyMemberSummary[] = ownFamily
     ? members
@@ -199,8 +345,52 @@ export function computeMemberPortalSnapshot(params: {
         .map((m) => ({ memberId: m.id, fullName: m.fullName }))
     : []
 
+  const parentRoleByMemberId = new Map<string, 'mother' | 'father'>()
+  const parentRoleByName = new Map<string, 'mother' | 'father'>()
+  for (const p of currentFamilyParents) {
+    if (p.memberId) parentRoleByMemberId.set(p.memberId, p.role)
+    parentRoleByName.set(p.parentName.trim().toLowerCase(), p.role)
+  }
+
+  // Strictly populate childrenContacts ONLY for verified current family parents.
+  // Regular members ALWAYS receive an empty array (zero phone exposure).
+  const childrenContacts: PortalChildContact[] =
+    isFamilyParent && ownFamily
+      ? members
+          .filter(
+            (m) =>
+              m.status === 'active' &&
+              m.familyId === ownFamily.id &&
+              m.id !== member.id,
+          )
+          .map((m) => {
+            const coParentRole =
+              parentRoleByMemberId.get(m.id) ??
+              parentRoleByName.get(m.fullName.trim().toLowerCase()) ??
+              null
+            const rawPhone = memberPrivateMap?.[m.id] ?? ''
+            return {
+              memberId: m.id,
+              fullName: m.fullName,
+              memberCode: resolveMemberCode(m.id, m.memberCode),
+              phoneNumber: rawPhone.trim().slice(0, 40),
+              isCoParent: coParentRole !== null,
+              parentRole: coParentRole,
+            }
+          })
+          .sort((a, b) => {
+            if (a.isCoParent !== b.isCoParent) return a.isCoParent ? 1 : -1
+            return a.fullName.localeCompare(b.fullName)
+          })
+          .slice(0, 60)
+      : []
+
   const relevantActivities = activities
-    .filter((a) => (!activeSemesterId || a.semesterId === activeSemesterId) && (a.familyId === null || a.familyId === member.familyId))
+    .filter(
+      (a) =>
+        (!activeSemesterId || a.semesterId === activeSemesterId) &&
+        (a.familyId === null || a.familyId === effectiveFamilyId),
+    )
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 60)
 
@@ -277,8 +467,11 @@ export function computeMemberPortalSnapshot(params: {
     photoDataUrl: existingPhotoDataUrl ?? member.photoDataUrl ?? null,
     familyId: ownFamily?.id ?? null,
     familyName: ownFamily?.name ?? null,
+    isFamilyParent,
+    parentRole,
     parents,
     familyMembers,
+    childrenContacts,
     individualPoints: Math.round(individualPoints),
     familyPoints: Math.round(familyPoints),
     evaluationLabel,

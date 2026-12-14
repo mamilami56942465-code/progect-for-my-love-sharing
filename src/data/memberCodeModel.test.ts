@@ -216,4 +216,74 @@ describe('3-digit member code model', () => {
     expect(html).toContain('Abeni (Batch 18)')
     expect(html).not.toContain('0912256511')
   })
+
+  it('grants Group 6 parent contacts to Aman 16 (#151) and treats Kute (#190) as a regular member without shifting codes', () => {
+    const codeMap = getLoveShare2019CodeMap()
+    expect(codeMap['ls2019-mem-g6-05']).toBe('151')
+    expect(codeMap['ls2019-mem-p6-1']).toBe('190')
+
+    const g6 = LOVE_SHARE_2019_GROUPS.find((g) => g.id === 'ls2019-fam-6')!
+    const members = g6.members.map((m) => ({
+      id: m.id,
+      fullName: m.fullName,
+      status: 'active' as const,
+      familyId: m.familyId,
+      memberCode: codeMap[m.id],
+    }))
+    const memberPrivateMap: Record<string, string> = {}
+    for (const m of g6.members) {
+      if (m.phoneNumber) memberPrivateMap[m.id] = m.phoneNumber
+    }
+    const parentAssignments = g6.parents.map((p) => ({
+      familyId: p.familyId,
+      memberId: p.memberId,
+      parentName: p.parentName,
+      role: p.role,
+      status: 'current' as const,
+    }))
+
+    const amanMember = members.find((m) => m.id === 'ls2019-mem-g6-05')!
+    const kuteMember = members.find((m) => m.id === 'ls2019-mem-p6-1')!
+
+    const amanPortal = computeMemberPortalSnapshot({
+      member: amanMember,
+      code: '151',
+      families: [{ id: g6.id, name: g6.name, status: 'active' }],
+      members,
+      parentAssignments,
+      memberPrivateMap,
+      activities: [],
+      participationRecords: [],
+      pointTransactions: [],
+      activeSemesterId: 'sem-1',
+      approvedPolicy: null,
+    })
+
+    expect(amanPortal.isFamilyParent).toBe(true)
+    expect(amanPortal.parentRole).toBe('father')
+    expect(amanPortal.familyName).toBe('Group 6 (Aman 16 & Flagot)')
+    const kuteContact = amanPortal.childrenContacts?.find((c) => c.memberId === 'ls2019-mem-p6-1')
+    expect(kuteContact?.fullName).toBe('Kute')
+    expect(kuteContact?.isCoParent).toBe(false)
+    expect(kuteContact?.phoneNumber).toBe('+251707197595 / 0908093897')
+
+    const kutePortal = computeMemberPortalSnapshot({
+      member: kuteMember,
+      code: '190',
+      families: [{ id: g6.id, name: g6.name, status: 'active' }],
+      members,
+      parentAssignments,
+      memberPrivateMap,
+      activities: [],
+      participationRecords: [],
+      pointTransactions: [],
+      activeSemesterId: 'sem-1',
+      approvedPolicy: null,
+    })
+
+    expect(kutePortal.isFamilyParent).toBe(false)
+    expect(kutePortal.parentRole).toBeNull()
+    expect(kutePortal.childrenContacts).toEqual([])
+    expect(kutePortal.parents.map((p) => p.name)).toEqual(['Aman 16', 'Flagot'])
+  })
 })

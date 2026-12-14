@@ -18,9 +18,9 @@ export const SEASON_1_MYSTERIES: MysteryDefinition[] = [
 export const DEFAULT_SEASON_1_SEED: MysterySeasonDoc = {
   id: 'season-1',
   seasonNumber: 1,
-  name: 'Season 1: Fifty-Two Weeks of Discovery',
+  name: 'ምዕራፍ 1 — 52 ሳምንታት የፍቅር ማካፈል ሚስጥር ጨዋታ',
   description:
-    'A full year of cooperative weekly mysteries designed to spark genuine conversation, critical thinking, friendship, and biblical reflection across every Love Sharing family.',
+    'ለ52 ሳምንታት የማይደገሙ፣ ቤተሰቦችን የሚያቀራርቡና በክርስቶስ ፍቅር የሚያነቃቁ አዝናኝ የጋራ ሚስጥር ጨዋታዎች።',
   status: 'active',
   totalWeeks: 52,
   startDate: '2026-01-04',

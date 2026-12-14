@@ -5,11 +5,14 @@ import {
   buildAcceptedAnswerHashes,
   buildLateEntryClueAssignment,
   canAssignMysteryToFamily,
+  computeMemberHandshakeCode,
   distributeCluesAndRoles,
   evaluateMysteryPermission,
   evaluateSubmittedAnswer,
+  isRescuedClue,
   selectNextUnusedMysteryForFamily,
   validateMysteryDefinition,
+  verifyTableHandshakeCodes,
 } from '../src/mysteryQuest/engine'
 
 test('Season 1 ships 52 unique, validated weekly mysteries across all 12 categories', () => {
@@ -127,3 +130,50 @@ test('Dynamic clue distribution, late entry, and strict RBAC guards behave deter
     false,
   )
 })
+
+test('In-person table handshake codes are deterministic 2-digit numbers and block solo unlocking', () => {
+  const sessionId = 'session-w1-fam-1'
+  const participants = ['m1', 'm2', 'm3', 'm4']
+  const code1 = computeMemberHandshakeCode(sessionId, 'm1')
+  const code2 = computeMemberHandshakeCode(sessionId, 'm2')
+  const code3 = computeMemberHandshakeCode(sessionId, 'm3')
+
+  assert.match(code1, /^\d{2}$/)
+  assert.equal(code1, computeMemberHandshakeCode(sessionId, 'm1'))
+  assert.ok(Number(code1) >= 11 && Number(code1) <= 98)
+
+  // Reject single code or duplicate own code
+  const soloDup = verifyTableHandshakeCodes({
+    sessionId,
+    participantMemberIds: participants,
+    enteredCodes: [code1, code1],
+    viewerMemberId: 'm1',
+  })
+  assert.equal(soloDup.valid, false)
+
+  // Reject unknown code
+  const badCode = verifyTableHandshakeCodes({
+    sessionId,
+    participantMemberIds: participants,
+    enteredCodes: [code1, '00'],
+    viewerMemberId: 'm1',
+  })
+  assert.equal(badCode.valid, false)
+
+  // Accept viewer + 1 distinct teammate (if hash collided, pick m3)
+  const partnerCode = code2 !== code1 ? code2 : code3
+  const okPair = verifyTableHandshakeCodes({
+    sessionId,
+    participantMemberIds: participants,
+    enteredCodes: [code1, partnerCode],
+    viewerMemberId: 'm1',
+  })
+  assert.equal(okPair.valid, true)
+  assert.equal(okPair.matchedMemberIds.length, 2)
+
+  // Rescued clue helper detects facilitator-rescued clues only
+  assert.equal(isRescuedClue({ isFallbackClue: false, sharedNote: '[RESCUED] Absent member clue' }), true)
+  assert.equal(isRescuedClue({ isFallbackClue: true, sharedNote: '' }), true)
+  assert.equal(isRescuedClue({ isFallbackClue: false, sharedNote: 'Read aloud at coffee' }), false)
+})
+
