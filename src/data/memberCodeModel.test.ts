@@ -7,19 +7,29 @@ import {
   isValidMemberCode,
   normalizeMemberCode,
 } from './memberCodeModel'
-import { LOVE_SHARE_2019_GROUPS } from './loveShare2019Directory'
+import {
+  LOVE_SHARE_2019_GROUPS,
+  LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP,
+} from './loveShare2019Directory'
 
 describe('3-digit member code model', () => {
-  it('assigns unique 3-digit codes (101–197) to all 97 Love Share 2019 members without shifting original IDs', () => {
+  it('assigns unique 3-digit codes (102–202, skipping retired duplicate slots) to all 98 members without shifting original IDs', () => {
     const codeMap = getLoveShare2019CodeMap()
     const values = Object.values(codeMap)
-    expect(values.length).toBe(97)
-    expect(new Set(values).size).toBe(97)
-    expect(codeMap['ls2019-mem-g1-01']).toBe('101')
+    expect(values.length).toBe(98)
+    expect(new Set(values).size).toBe(98)
+    expect(codeMap['ls2019-mem-g1-02']).toBe('102')
+    expect(codeMap['ls2019-mem-g1-03']).toBe('103')
+    expect(codeMap['ls2019-mem-g2-06']).toBe('116')
+    expect(codeMap['ls2019-mem-g9-02']).toBe('172')
     expect(codeMap['ls2019-mem-g9-08']).toBe('178')
     expect(codeMap['ls2019-mem-g2-09']).toBe('179')
     expect(codeMap['ls2019-mem-p1-1']).toBe('180')
     expect(codeMap['ls2019-mem-p9-2']).toBe('197')
+    expect(codeMap['ls2019-mem-g6-09']).toBe('198')
+    expect(codeMap['ls2019-mem-g8-09']).toBe('200')
+    expect(codeMap['ls2019-mem-g8-10']).toBe('201')
+    expect(codeMap['ls2019-mem-g9-09']).toBe('202')
     for (const code of values) {
       expect(isValidMemberCode(code)).toBe(true)
     }
@@ -28,7 +38,8 @@ describe('3-digit member code model', () => {
   it('allocates the smallest unused 3-digit code and normalizes input', () => {
     expect(normalizeMemberCode(' 1a0-5b9 ')).toBe('105')
     expect(allocateNextMemberCode(['101', '102', '104'])).toBe('103')
-    expect(allocateNextMemberCode(Object.values(getLoveShare2019CodeMap()))).toBe('198')
+    const retired = Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode)
+    expect(allocateNextMemberCode([...Object.values(getLoveShare2019CodeMap()), ...retired])).toBe('203')
   })
 
   it('computes member portal snapshot with only own family, points, evaluation, and activities', () => {

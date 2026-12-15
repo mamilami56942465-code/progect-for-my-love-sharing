@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, EyeOff, KeyRound, Lock, Puzzle, Sparkles } from 'lucide-react'
 import waxSealImg from '../../assets/images/mq_wax_seal_emblem_1797235724782.jpg'
-import { NATURAL_ROLE_LABELS } from '../gameFlow'
 import { playCardFlipSound, playSuspenseBuild, playWaxSealSound } from '../gameAudio'
+import type { MemberPlayfulSpark } from '../gamePsychology'
 import type { MysteryClueAssignmentDoc } from '../types'
 
 type SecretClueEnvelopeProps = {
@@ -13,6 +13,7 @@ type SecretClueEnvelopeProps = {
   soundEnabled: boolean
   pieceIndex?: number | null
   totalPieces?: number
+  spark?: MemberPlayfulSpark | null
   onOpened?: () => void
   onProceedToTable?: () => void
 }
@@ -27,6 +28,7 @@ export function SecretClueEnvelope({
   soundEnabled,
   pieceIndex,
   totalPieces,
+  spark,
   onOpened,
   onProceedToTable,
 }: SecretClueEnvelopeProps) {
@@ -50,7 +52,7 @@ export function SecretClueEnvelope({
       playWaxSealSound(soundEnabled)
       setPhase('revealed')
       onOpened?.()
-    }, 460)
+    }, 440)
   }
 
   const handleHideAgain = () => {
@@ -64,9 +66,8 @@ export function SecretClueEnvelope({
 
   const resolvedTotal = totalPieces && totalPieces > 0 ? totalPieces : Math.max(1, clues.length)
   const pieceLabel =
-    pieceIndex && pieceIndex > 0 ? `ቁራጭ ${pieceIndex} ከ ${resolvedTotal}` : 'ልዩ የአንተ ቁራጭ'
+    pieceIndex && pieceIndex > 0 ? `ቁራጭ #${pieceIndex}/${resolvedTotal}` : 'ልዩ ቁራጭህ'
 
-  // Fallback safeguard only if an older archived session somehow has zero personal clues
   if (clues.length === 0) {
     return (
       <section className="mq-envelope-stage" data-testid="mq-personal-clue-card">
@@ -74,19 +75,18 @@ export function SecretClueEnvelope({
           <div className="mq-letter-top">
             <span className="mq-letter-kicker">
               <Puzzle size={15} aria-hidden="true" />
-              <span>የአንተ ሚና · የጠረጴዛ መርማሪ</span>
+              <span>{spark ? `${spark.emoji} ${spark.label}` : 'የጠረጴዛ መርማሪ'}</span>
             </span>
           </div>
           <h3 className="mq-letter-title">የቤተሰቡን ፍንጮች አገናኝ!</h3>
           <p className="mq-letter-body">
-            ከ{familyName} ጓደኞችህ ጋር በአካል ስትገናኙ የእያንዳንዳቸውን ቁራጭ በጥንቃቄ አድምጥ፣ የሚጋጩትን ነጥቦች
-            ጠይቅና አብራችሁ ሚስጥሩን ፍቱ!
+            ከ{familyName} ጋር ስትቀመጡ የሚጋጩ ፍንጮችን ጠይቅ — {spark?.microTip ?? 'አብራችሁ ፍቱ!'}
           </p>
           {tableCode && (
             <div className="mq-brass-token" data-testid="mq-my-table-code">
               <div>
-                <p className="mq-brass-label">የአንተ የጠረጴዛ ኮድ</p>
-                <p className="mq-brass-hint">በአካል ስትገናኙ ጠረጴዛውን ለመክፈት ይጠቅማል</p>
+                <p className="mq-brass-label">የጠረጴዛ ኮድህ</p>
+                <p className="mq-brass-hint">ከአንድ ጓደኛህ ጋር ጠረጴዛውን ለመክፈት</p>
               </div>
               <span className="mq-brass-digits">{tableCode}</span>
             </div>
@@ -96,7 +96,6 @@ export function SecretClueEnvelope({
     )
   }
 
-  const primaryRole = NATURAL_ROLE_LABELS[clues[0].assignedRole]
   const isFlipped = phase === 'revealed'
   const isCracking = phase === 'cracking'
 
@@ -107,7 +106,7 @@ export function SecretClueEnvelope({
     >
       <div className={`mq-envelope-3d-scene ${isFlipped ? 'is-flipped' : ''}`}>
         <div className="mq-envelope-3d-inner">
-          {/* FRONT FACE — Wax-Sealed Secret Mystery Piece */}
+          {/* FRONT FACE — Tactile Wax-Sealed Card */}
           <div
             className={`mq-envelope-face mq-envelope-front mq-sealed-card ${
               isCracking ? 'is-cracking' : ''
@@ -119,10 +118,14 @@ export function SecretClueEnvelope({
                 <Puzzle size={14} aria-hidden="true" />
                 <span>{pieceLabel}</span>
               </span>
-              <span className="mq-sealed-role-tag">{primaryRole}</span>
+              {spark && (
+                <span className="mq-sealed-role-tag" title={spark.microTip}>
+                  {spark.emoji} {spark.label}
+                </span>
+              )}
             </div>
 
-            <p className="mq-sealed-kicker">ለ {viewerName} ብቻ የታሸገ የቤተሰብ ሚስጥር</p>
+            <p className="mq-sealed-kicker">ለ {viewerName} ብቻ</p>
 
             <button
               type="button"
@@ -150,11 +153,10 @@ export function SecretClueEnvelope({
             </button>
 
             <h3 className="mq-sealed-title">
-              {isCracking ? 'ማኅተሙ እየተከፈተ ነው...' : 'የአንተ ልዩ ቁራጭ ደርሷል!'}
+              {isCracking ? 'እየተከፈተ ነው...' : 'ማኅተሙን ንካና ፍንጭህን እይ!'}
             </h3>
             <p className="mq-sealed-sub">
-              ይህ ቁራጭ ያለው በአንተ እጅ ብቻ ነው — አንተ ካላጋራህ ሚስጥሩ አይሟላም። ከፍተህ አንብበው፣ ግን{' '}
-              <strong>በስልክ አትላከው!</strong>
+              ይህ ቁራጭ ያለው በአንተ እጅ ብቻ ነው — <strong>በስልክ አትላከው!</strong>
             </p>
 
             <button
@@ -164,11 +166,11 @@ export function SecretClueEnvelope({
               disabled={isCracking || isFlipped}
             >
               <Sparkles size={17} aria-hidden="true" />
-              <span>{isCracking ? 'በመክፈት ላይ...' : 'ማኅተሙን ስበርና ፍንጭህን እይ'}</span>
+              <span>{isCracking ? 'በመክፈት ላይ...' : 'ማኅተሙን ስበር'}</span>
             </button>
           </div>
 
-          {/* BACK FACE — Unsealed Illuminated Parchment Clue */}
+          {/* BACK FACE — Unsealed Parchment Clue */}
           <div
             className="mq-envelope-face mq-envelope-back mq-parchment-letter"
             aria-hidden={!isFlipped}
@@ -177,7 +179,8 @@ export function SecretClueEnvelope({
               <span className="mq-letter-kicker">
                 <KeyRound size={15} aria-hidden="true" />
                 <span>
-                  {pieceLabel} · {primaryRole}
+                  {pieceLabel}
+                  {spark ? ` · ${spark.emoji} ${spark.label}` : ''}
                 </span>
               </span>
               <button
@@ -187,7 +190,7 @@ export function SecretClueEnvelope({
                 data-testid="mq-hide-clue-btn"
               >
                 <EyeOff size={15} aria-hidden="true" />
-                <span>መልሰህ እሸገው</span>
+                <span>ደብቅ</span>
               </button>
             </div>
 
@@ -196,20 +199,20 @@ export function SecretClueEnvelope({
                 <div key={clue.id} className="mq-clue-slip">
                   <h3 className="mq-letter-title">{clue.title}</h3>
                   <p className="mq-letter-body">{clue.content}</p>
-                  <p className="mq-letter-why">{clue.whyItMatters}</p>
                 </div>
               ))}
             </div>
 
             <div className="mq-inperson-whisper">
-              በስልክ አትላከው — ቡና፣ ምሳ ወይም ስብሰባ ላይ ከ«{familyName}» ጋር ስትገናኝ በድምፅህ አንብብላቸው!
+              🤫 በስልክ አትላከው — ቡና ወይም ስብሰባ ላይ ፊት ለፊት አንብብላቸው!
+              {spark ? ` (${spark.emoji} ${spark.microTip})` : ''}
             </div>
 
             {tableCode && (
               <div className="mq-brass-token" data-testid="mq-my-table-code">
                 <div>
-                  <p className="mq-brass-label">የአንተ የጠረጴዛ ኮድ</p>
-                  <p className="mq-brass-hint">በአካል ስትገናኙ ከአንድ ጓደኛህ ጋር ጠረጴዛውን ለመክፈት</p>
+                  <p className="mq-brass-label">የጠረጴዛ ኮድህ</p>
+                  <p className="mq-brass-hint">በአካል ስትገናኙ ከጓደኛህ ጋር ጠረጴዛውን ክፈቱ</p>
                 </div>
                 <span className="mq-brass-digits">{tableCode}</span>
               </div>
@@ -222,7 +225,7 @@ export function SecretClueEnvelope({
                 onClick={onProceedToTable}
                 data-testid="mq-proceed-to-table-btn"
               >
-                <span>ወደ የጋራ ምርመራ ጠረጴዛ ሂድ</span>
+                <span>ወደ የቤተሰብ ጠረጴዛ ሂድ</span>
                 <ArrowRight size={17} aria-hidden="true" />
               </button>
             )}

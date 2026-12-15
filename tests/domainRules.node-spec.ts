@@ -143,14 +143,17 @@ import {
   buildPrintableIdDocumentHtml,
   getLoveShare2019CodeMap,
 } from '../src/data/memberCodeModel.ts'
+import { LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP } from '../src/data/loveShare2019Directory.ts'
 
-test('3-digit member codes are unique across all 97 directory members and exclude phones in printable ID sheet', () => {
+test('3-digit member codes are unique across all 98 directory members and exclude phones in printable ID sheet', () => {
   const codeMap = getLoveShare2019CodeMap()
   const codes = Object.values(codeMap)
-  assert.equal(codes.length, 97)
-  assert.equal(new Set(codes).size, 97)
+  const retired = Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode)
+  assert.equal(codes.length, 98)
+  assert.equal(new Set(codes).size, 98)
   assert.equal(codeMap['ls2019-mem-g2-09'], '179')
-  assert.equal(allocateNextMemberCode(codes), '198')
+  assert.equal(codeMap['ls2019-mem-g9-09'], '202')
+  assert.equal(allocateNextMemberCode([...codes, ...retired]), '203')
 
   const html = buildPrintableIdDocumentHtml({
     title: 'Member IDs',

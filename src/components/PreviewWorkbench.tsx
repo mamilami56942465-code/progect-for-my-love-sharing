@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LeaderWorkspaceData, MemberCodePortalDoc } from '../firebase/types'
 import { todayAddisIsoDate } from '../data/dateUtils'
 import { LOVE_SHARE_2019_GROUPS } from '../data/loveShare2019Directory'
@@ -6,7 +6,9 @@ import {
   allocateNextMemberCode,
   computeMemberPortalSnapshot,
   LOVE_SHARE_2019_CODE_MAP,
+  resolveMemberCode,
 } from '../data/memberCodeModel'
+import { buildWorkspaceMemberIdGroups } from '../data/memberIdDocument'
 import { LeaderShell, type LeaderTab } from './LeaderShell'
 import { LeaderOverviewView } from './LeaderOverviewView'
 import { LeaderMembersView } from './LeaderMembersView'
@@ -207,7 +209,7 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
         action: 'directory.synced',
         targetCollection: 'families',
         targetId: 'love-share-2019',
-        summary: 'Synced 97 members across 9 families',
+        summary: `Synced ${members.length} members across ${families.length} families`,
         createdAt: now,
       },
     ],
@@ -217,6 +219,10 @@ function buildLoveSharePreviewWorkspace(): LeaderWorkspaceData {
 export function PreviewWorkbench({ role }: { role: PreviewRole }) {
   const initialData = useMemo<LeaderWorkspaceData>(() => buildLoveSharePreviewWorkspace(), [])
   const [workspace, setWorkspace] = useState<LeaderWorkspaceData>(initialData)
+  const workspaceRef = useRef(workspace)
+  useEffect(() => {
+    workspaceRef.current = workspace
+  }, [workspace])
   const [activeTab, setActiveTab] = useState<LeaderTab>('overview')
   const [feedback, setFeedback] = useState('')
   const [previewPhoto, setPreviewPhoto] = useState<string | null>(null)
@@ -700,24 +706,48 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
             setFeedback(`Added ${fullName.trim()} (#${nextCode}).`)
           }}
           onUpdateMember={async ({ memberId, fullName, phoneNumber, status }) => {
+            const trimmedName = fullName.trim()
             setWorkspace((prev) => ({
               ...prev,
               members: prev.members.map((m) =>
                 m.id === memberId
                   ? {
                       ...m,
-                      fullName: fullName.trim(),
+                      fullName: trimmedName,
                       status,
                       familyId: status === 'inactive' ? null : m.familyId,
                     }
                   : m,
+              ),
+              parentAssignments: prev.parentAssignments.map((p) =>
+                p.memberId === memberId && p.status === 'current'
+                  ? status === 'inactive'
+                    ? { ...p, status: 'ended', parentName: trimmedName }
+                    : { ...p, parentName: trimmedName }
+                  : p,
               ),
               memberPrivateMap: {
                 ...prev.memberPrivateMap,
                 [memberId]: phoneNumber.trim(),
               },
             }))
-            setFeedback(`Saved ${fullName.trim()}.`)
+            setFeedback(`Saved ${trimmedName}.`)
+          }}
+          onFetchLatestDirectory={async () => {
+            const current = workspaceRef.current
+            const semesterLabel =
+              current.semesters.find((s) => s.status === 'active')?.name ??
+              current.semesters[0]?.name ??
+              'Love Share 2019'
+            return {
+              groups: buildWorkspaceMemberIdGroups({
+                families: current.families,
+                members: current.members,
+                parentAssignments: current.parentAssignments,
+                resolveCode: resolveMemberCode,
+              }),
+              semesterLabel,
+            }
           }}
         />
       ) : null}

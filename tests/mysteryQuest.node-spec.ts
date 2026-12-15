@@ -22,6 +22,14 @@ import {
   pickSceneTheme,
   resolveInitialGameView,
 } from '../src/mysteryQuest/gameFlow'
+import {
+  auditMysteryBalance,
+  buildDefinitionFromAiPayload,
+  computeFamilyStreak,
+  cycleSuspectStatus,
+  getMemberPlayfulSpark,
+  getNextWeekTeaser,
+} from '../src/mysteryQuest/gamePsychology'
 
 test('Season 1 ships 52 unique, validated weekly mysteries across all 12 categories', () => {
   assert.equal(SEASON_1_MYSTERIES.length, 52)
@@ -361,3 +369,150 @@ test('Full 52-week catalog has zero stale 4-clue wording, rich Q1 (Weeks 1-13) d
   assert.equal(new Set(plan12.assignments.map((a) => a.clue.content)).size, 12)
   assert.equal(plan12.supportingAssignments.length, 0)
 })
+
+test('Weeks 1-3 pass Goldilocks balance with zero single-clue spoilers and non-spoiler Hint 3', () => {
+  for (let i = 0; i < 3; i += 1) {
+    const mystery = SEASON_1_MYSTERIES[i]
+    const audit = auditMysteryBalance(mystery)
+    assert.equal(
+      audit.spoilerClueIds.length,
+      0,
+      `Week ${mystery.weekSuggestion} still has spoiler clues: ${audit.spoilerClueIds.join(', ')}`,
+    )
+    assert.equal(
+      audit.hintSpoilsAnswer,
+      false,
+      `Week ${mystery.weekSuggestion} Hint 3 directly spoils the answer`,
+    )
+    assert.equal(audit.zone, 'goldilocks', `Week ${mystery.weekSuggestion} expected goldilocks, got ${audit.zone}`)
+    assert.ok(audit.score >= 80, `Week ${mystery.weekSuggestion} score too low: ${audit.score}`)
+  }
+
+  // Confirm auditor flags a mystery where one clue leaks the whole answer
+  const rigged = {
+    ...SEASON_1_MYSTERIES[0],
+    clues: [
+      {
+        ...SEASON_1_MYSTERIES[0].clues[0],
+        content: 'ቤቴል የተበጠሰውን ጅማት ለማስቀየር ጊታሩን እንደወሰደች ታየች።',
+      },
+      ...SEASON_1_MYSTERIES[0].clues.slice(1),
+    ],
+  }
+  const riggedAudit = auditMysteryBalance(rigged)
+  assert.ok(riggedAudit.spoilerClueIds.length >= 1, 'Expected auditor to catch single-clue spoiler')
+})
+
+test('Game psychology helpers (suspect cycling, sparks, streaks, next-week teaser, AI mystery converter) work deterministically', () => {
+  assert.equal(cycleSuspectStatus('unknown'), 'suspect')
+  assert.equal(cycleSuspectStatus('suspect'), 'cleared')
+  assert.equal(cycleSuspectStatus('cleared'), 'unknown')
+
+  const spark1 = getMemberPlayfulSpark('member-01', 1)
+  const spark1Again = getMemberPlayfulSpark('member-01', 1)
+  assert.deepEqual(spark1, spark1Again)
+  assert.ok(spark1.label.length > 0 && spark1.microTip.length > 0)
+
+  const streak = computeFamilyStreak([
+    {
+      id: 'h1',
+      sessionId: 's1',
+      seasonId: 'season-1',
+      seasonNumber: 1,
+      weekNumber: 1,
+      mysteryId: 'm1',
+      mysteryTitle: 'T1',
+      category: 'logic-deduction',
+      contentVersion: 1,
+      familyId: 'f1',
+      familyName: 'F1',
+      meetingDate: '2026-01-04',
+      isCorrect: true,
+      hintsUsed: 0,
+      participantCount: 10,
+      cluesSharedCount: 10,
+      submittedAnswerDisplay: 'A',
+      correctAnswerDisplay: 'A',
+      completedAt: '2026-01-04T10:00:00Z',
+    },
+    {
+      id: 'h2',
+      sessionId: 's2',
+      seasonId: 'season-1',
+      seasonNumber: 1,
+      weekNumber: 2,
+      mysteryId: 'm2',
+      mysteryTitle: 'T2',
+      category: 'biblical-historical',
+      contentVersion: 1,
+      familyId: 'f1',
+      familyName: 'F1',
+      meetingDate: '2026-01-11',
+      isCorrect: true,
+      hintsUsed: 1,
+      participantCount: 10,
+      cluesSharedCount: 10,
+      submittedAnswerDisplay: 'B',
+      correctAnswerDisplay: 'B',
+      completedAt: '2026-01-11T10:00:00Z',
+    },
+    {
+      id: 'h3',
+      sessionId: 's3',
+      seasonId: 'season-1',
+      seasonNumber: 1,
+      weekNumber: 3,
+      mysteryId: 'm3',
+      mysteryTitle: 'T3',
+      category: 'scripture-discovery',
+      contentVersion: 1,
+      familyId: 'f1',
+      familyName: 'F1',
+      meetingDate: '2026-01-18',
+      isCorrect: true,
+      hintsUsed: 0,
+      participantCount: 10,
+      cluesSharedCount: 10,
+      submittedAnswerDisplay: 'C',
+      correctAnswerDisplay: 'C',
+      completedAt: '2026-01-18T10:00:00Z',
+    },
+  ])
+  assert.equal(streak.solvedCount, 3)
+  assert.equal(streak.streakWeeks, 3)
+  assert.equal(streak.badgeEmoji, '🔥')
+
+  const teaser = getNextWeekTeaser(1, SEASON_1_MYSTERIES)
+  assert.ok(teaser)
+  assert.equal(teaser.weekNumber, 2)
+  assert.ok(teaser.title.length > 0)
+
+  const aiDef = buildDefinitionFromAiPayload(
+    {
+      title: 'የፈተናው ማስታወሻ ደብተር ሚስጥር',
+      setting: 'የአርባ ምንጭ ዩኒቨርሲቲ ቤተ-መጻሕፍት',
+      briefing: 'ከፈተና በፊት አንድ የቡድን ማስታወሻ ደብተር ከቤተ-መጻሕፍቱ ጠረጴዛ ጠፋ፤ ሁላችሁም የያዛችሁትን ፍንጭ አገናኙ።',
+      centralQuestion: 'ደብተሩን የወሰደው ማን ነው? ለምንስ?',
+      suspects: ['ናሆም', 'ሳራ', 'ኤልያስ'],
+      clues: Array.from({ length: 8 }, (_, idx) => ({
+        label: `ፍንጭ #${idx + 1}`,
+        text: `በቤተ-መጻሕፍቱ ጠረጴዛ ቁጥር ${idx + 1} አጠገብ አንድ ትንሽ ማስታወሻና የሰዓት ምልክት ተገኝቷል።`,
+        keyFact: `ቁልፍ ነጥብ ${idx + 1}`,
+        connectsWith: 'ከሌላው ፍንጭ ጋር ይገናኛል።',
+      })),
+      hints: ['ሰዓቱን አነጻጽሩ።', 'የቤተ-መጻሕፍቱን መዝገብ እዩ።', 'ማስታወሻውንና የቡና ጽዋውን አገናኙ።'],
+      revealAnswer: 'ሳራ — ለታመመ ጓደኛዋ ፎቶኮፒ ለማድረግ',
+      revealStory: 'ሳራ ለታመመው ጓደኛዋ ፎቶኮፒ አድርጋ ለመመለስ ወስዳው ነበር፤ ነገር ግን በፍጥነት ስለወጣች ማስታወሻ መተው ረሳች።',
+      howCluesConnect: 'የሰዓቱና የፎቶኮፒ ቤቱ ደረሰኝ ሲገናኝ እውነቱ ይገለጣል።',
+      scriptures: [{ reference: 'ገላትያ 6:2', text: 'እርስ በርሳችሁ ሸክማችሁን ተሸከሙ።' }],
+      keyLessons: ['በፍቅር ከመጠየቅ በፊት በቸኮላ መፍረድ አይገባም።'],
+      discussionPrompts: ['በፈተና ሳምንት ጓደኛህን እንዴት ልትደግፍ ትችላለህ?'],
+      prayerPrompt: 'ጌታ ሆይ በፈተና ጊዜ እርስ በርስ የምንደጋገፍበት ፍቅር ስጠን።',
+    },
+    { category: 'everyday-christian-values', difficulty: 'moderate', nextWeekNumber: 53 },
+  )
+  const valid = validateMysteryDefinition(aiDef)
+  assert.equal(valid.valid, true, `AI mystery failed validation: ${JSON.stringify(valid.issues)}`)
+  assert.equal(aiDef.clues.length, 8)
+})
+

@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   onSnapshot,
   orderBy,
@@ -10,12 +11,18 @@ import {
   runTransaction,
   serverTimestamp,
   Timestamp,
+  waitForPendingWrites,
   where,
   writeBatch,
   type DocumentData,
 } from 'firebase/firestore'
 import { db, FIREBASE_DATABASE_ID, FIREBASE_PROJECT_ID } from './config'
 import { handleFirestoreError, OperationType } from './errorHandler'
+import {
+  commitBatchResilient,
+  isNavigatorOffline,
+  isOfflineOrUnavailableError,
+} from './offlineUtils'
 import type {
   AccountInvitationDoc,
   AuditLogDoc,
@@ -53,11 +60,20 @@ import {
 import { sha256StringHex, type DepartmentBackupPayload } from '../data/backupCrypto'
 import { isValidCalendarDate, todayAddisIsoDate } from '../data/dateUtils'
 import {
+  BEKI_TARGET_FAMILY_ID,
+  extractNormalizedPhoneKeys,
+  planBalancedRandomAssignments,
+  planBekiTransferAndUnassigned,
+  type PlannedFamilyAssignment,
+} from '../data/familyAssignmentHelper'
+import {
   isLegacyFamilyName,
   isLegacyMemberName,
   isLegacyParentName,
   LOVE_SHARE_2019_GROUPS,
+  LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP,
 } from '../data/loveShare2019Directory'
+import { planLiveRosterDeduplication } from '../data/rosterDeduplication'
 import {
   allocateNextMemberCode,
   computeMemberPortalSnapshot,
@@ -1074,24 +1090,55 @@ export async function syncMemberPortalsFromFirestore(
 
 export async function addMemberRecord(
   actor: ActorInfo,
-  input: { fullName: string; phoneNumber: string },
+  input: {
+    fullName: string
+    phoneNumber: string
+    familyId?: string | null
+    familyName?: string | null
+  },
   existingCodes: string[] = [],
-): Promise<{ memberId: string; memberCode: string }> {
+): Promise<{ memberId: string; memberCode: string; familyId: string | null; queuedOffline?: boolean }> {
   const fullName = input.fullName.trim().slice(0, 160)
   if (!fullName) throw new Error('Enter the member full name.')
 
   const memberId = makeId('mem')
   const phoneNumber = input.phoneNumber.trim().slice(0, 40)
+  const targetFamilyId =
+    typeof input.familyId === 'string' && input.familyId.trim().length > 0
+      ? input.familyId.trim()
+      : null
+  const targetFamilyName =
+    targetFamilyId && typeof input.familyName === 'string' && input.familyName.trim().length > 0
+      ? input.familyName.trim().slice(0, 160)
+      : null
 
   try {
-    // Verify the candidate 3-digit ID is not already claimed in Firestore (prevents 2-leader race collisions)
-    const triedCodes = new Set<string>(existingCodes.filter((c) => isValidMemberCode(c)))
+    // Verify the candidate 3-digit ID is not already claimed in Firestore (prevents 2-leader race collisions).
+    // If the client is temporarily offline/reconnecting, fall back safely to local code allocation so writes
+    // queue cleanly in persistentLocalCache instead of crashing on an uncached getDoc().
+    const triedCodes = new Set<string>([
+      ...Object.values(LOVE_SHARE_2019_CODE_MAP),
+      ...Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode),
+      ...existingCodes.filter((c) => isValidMemberCode(c)),
+    ])
     let memberCode = allocateNextMemberCode(triedCodes)
-    for (let attempt = 0; attempt < 25; attempt += 1) {
-      const existingPortalSnap = await getDoc(doc(db, 'memberPortals', memberCode))
-      if (!existingPortalSnap.exists()) break
-      triedCodes.add(memberCode)
-      memberCode = allocateNextMemberCode(triedCodes)
+    let clientOfflineDuringProbe = isNavigatorOffline()
+
+    if (!clientOfflineDuringProbe) {
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        try {
+          const existingPortalSnap = await getDoc(doc(db, 'memberPortals', memberCode))
+          if (!existingPortalSnap.exists()) break
+          triedCodes.add(memberCode)
+          memberCode = allocateNextMemberCode(triedCodes)
+        } catch (probeErr) {
+          if (isOfflineOrUnavailableError(probeErr)) {
+            clientOfflineDuringProbe = true
+            break
+          }
+          throw probeErr
+        }
+      }
     }
 
     const batch = writeBatch(db)
@@ -1099,7 +1146,7 @@ export async function addMemberRecord(
       id: memberId,
       fullName,
       status: 'active',
-      familyId: null,
+      familyId: targetFamilyId,
       memberCode,
       photoDataUrl: null,
       version: 1,
@@ -1114,8 +1161,8 @@ export async function addMemberRecord(
       fullName,
       status: 'active',
       photoDataUrl: null,
-      familyId: null,
-      familyName: null,
+      familyId: targetFamilyId,
+      familyName: targetFamilyName,
       isFamilyParent: false,
       parentRole: null,
       parents: [],
@@ -1128,6 +1175,21 @@ export async function addMemberRecord(
       activities: [],
       updatedAt: serverTimestamp(),
     })
+
+    if (targetFamilyId) {
+      const histId = makeId('mah')
+      batch.set(doc(db, 'memberAssignmentHistory', histId), {
+        id: histId,
+        memberId,
+        previousFamilyId: null,
+        newFamilyId: targetFamilyId,
+        previousFamilyName: null,
+        newFamilyName: targetFamilyName,
+        changedAt: serverTimestamp(),
+        changedBy: actor.uid,
+        changedByName: actor.displayName,
+      })
+    }
 
     if (phoneNumber) {
       batch.set(doc(db, 'memberPrivate', memberId), {
@@ -1143,11 +1205,22 @@ export async function addMemberRecord(
       'member.created',
       'members',
       memberId,
-      `Added active member ${fullName} (#${memberCode}).`,
+      targetFamilyName
+        ? `Added active member ${fullName} (#${memberCode}) in ${targetFamilyName}.`
+        : `Added active member ${fullName} (#${memberCode}).`,
     )
     batch.set(doc(db, 'auditLogs', log.id), log.data)
-    await batch.commit()
-    return { memberId, memberCode }
+    const { queuedOffline } = await commitBatchResilient(() => batch.commit(), {
+      isOfflineHint: clientOfflineDuringProbe,
+      onBackgroundError: (bgErr) => {
+        try {
+          handleFirestoreError(bgErr, OperationType.CREATE, `members/${memberId}`)
+        } catch {
+          // Already logged via handleFirestoreError for deferred offline sync failure
+        }
+      },
+    })
+    return { memberId, memberCode, familyId: targetFamilyId, queuedOffline }
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `members/${memberId}`)
   }
@@ -1161,6 +1234,7 @@ export async function updateMemberRecord(
     fullName: string
     phoneNumber: string
     status: 'active' | 'inactive'
+    familyId?: string | null
   },
 ): Promise<void> {
   const existing = workspace.members.find((m) => m.id === input.memberId)
@@ -1171,7 +1245,24 @@ export async function updateMemberRecord(
   const phoneNumber = input.phoneNumber.trim().slice(0, 40)
 
   const isInactivating = existing.status === 'active' && input.status === 'inactive'
-  const nextFamilyId = isInactivating ? null : existing.familyId
+  let nextFamilyId: string | null = existing.familyId
+  if (input.status === 'inactive') {
+    nextFamilyId = null
+  } else if (input.familyId !== undefined) {
+    const requestedFamilyId =
+      typeof input.familyId === 'string' && input.familyId.trim().length > 0
+        ? input.familyId.trim()
+        : null
+    if (requestedFamilyId) {
+      const targetFamily = workspace.families.find(
+        (f) => f.id === requestedFamilyId && f.status === 'active',
+      )
+      if (!targetFamily) throw new Error('Target family must be active.')
+    }
+    nextFamilyId = requestedFamilyId
+  }
+
+  const familyChanged = !isInactivating && nextFamilyId !== existing.familyId
 
   try {
     const batch = writeBatch(db)
@@ -1240,15 +1331,39 @@ export async function updateMemberRecord(
       }
 
       await syncLinkedUsersForMember(batch, workspace.users, existing.id, null, [])
-    } else if (fullName !== existing.fullName) {
-      // Keep active parent assignments synced with the renamed member name
-      const currentParentRoles = workspace.parentAssignments.filter(
-        (p) => p.memberId === existing.id && p.status === 'current',
-      )
-      for (const assignment of currentParentRoles) {
-        batch.update(doc(db, 'familyParentAssignments', assignment.id), {
-          parentName: fullName,
+    } else {
+      if (familyChanged) {
+        const prevFam = existing.familyId
+          ? workspace.families.find((f) => f.id === existing.familyId)
+          : null
+        const nextFam = nextFamilyId
+          ? workspace.families.find((f) => f.id === nextFamilyId)
+          : null
+        const histId = makeId('mah')
+        batch.set(doc(db, 'memberAssignmentHistory', histId), {
+          id: histId,
+          memberId: existing.id,
+          previousFamilyId: existing.familyId,
+          newFamilyId: nextFamilyId,
+          previousFamilyName: prevFam?.name ?? null,
+          newFamilyName: nextFam?.name ?? null,
+          changedAt: serverTimestamp(),
+          changedBy: actor.uid,
+          changedByName: actor.displayName,
         })
+        await syncLinkedUsersForMember(batch, workspace.users, existing.id, nextFamilyId)
+      }
+
+      if (fullName !== existing.fullName) {
+        // Keep active parent assignments synced with the renamed member name
+        const currentParentRoles = workspace.parentAssignments.filter(
+          (p) => p.memberId === existing.id && p.status === 'current',
+        )
+        for (const assignment of currentParentRoles) {
+          batch.update(doc(db, 'familyParentAssignments', assignment.id), {
+            parentName: fullName,
+          })
+        }
       }
     }
 
@@ -1265,6 +1380,84 @@ export async function updateMemberRecord(
     await batch.commit()
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `members/${existing.id}`)
+  }
+}
+
+export async function assignUnassignedMembersRandomly(
+  actor: ActorInfo,
+  workspace: LeaderWorkspaceData,
+): Promise<PlannedFamilyAssignment[]> {
+  const plan = planBalancedRandomAssignments({
+    families: workspace.families,
+    members: workspace.members,
+  })
+  if (plan.length === 0) return []
+
+  const memberById = new Map(workspace.members.map((m) => [m.id, m]))
+  const familyNameById = new Map(workspace.families.map((f) => [f.id, f.name]))
+
+  try {
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+    for (const item of plan) {
+      const existing = memberById.get(item.memberId)
+      if (!existing) continue
+
+      const prevFamName = item.previousFamilyId
+        ? familyNameById.get(item.previousFamilyId) ?? null
+        : null
+
+      ops.push((b) =>
+        b.update(doc(db, 'members', existing.id), {
+          familyId: item.familyId,
+          version: existing.version + 1,
+          updatedAt: serverTimestamp(),
+          updatedBy: actor.uid,
+        }),
+      )
+
+      const histId = makeId('mah')
+      ops.push((b) =>
+        b.set(doc(db, 'memberAssignmentHistory', histId), {
+          id: histId,
+          memberId: existing.id,
+          previousFamilyId: item.previousFamilyId,
+          newFamilyId: item.familyId,
+          previousFamilyName: prevFamName,
+          newFamilyName: item.familyName,
+          changedAt: serverTimestamp(),
+          changedBy: actor.uid,
+          changedByName: actor.displayName,
+        }),
+      )
+
+      for (const user of workspace.users) {
+        if (user.memberId !== existing.id) continue
+        ops.push((b) =>
+          b.update(doc(db, 'users', user.uid), {
+            memberFamilyId: item.familyId,
+            parentFamilyIds: user.parentFamilyIds,
+            updatedAt: serverTimestamp(),
+          }),
+        )
+      }
+    }
+
+    const summaryText = `Randomly assigned ${plan.length} unassigned member(s): ${plan
+      .map((p) => `${p.memberName} → ${p.familyName}`)
+      .join(', ')}.`.slice(0, 390)
+    const log = auditLogPayload(
+      actor,
+      'member.family_auto_assigned',
+      'members',
+      'unassigned-batch',
+      summaryText,
+    )
+    ops.push((b) => b.set(doc(db, 'auditLogs', log.id), log.data))
+
+    await commitOperationsInChunks(ops)
+    return plan
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'members/unassigned-batch')
   }
 }
 
@@ -1302,7 +1495,20 @@ export async function renameFamilyRecord(
   if (!trimmed) throw new Error('Enter a family name.')
 
   try {
-    const campusCardSnap = await getDoc(doc(db, 'mysteryCampusBoard', family.id))
+    let hasCampusCard = false
+    let clientOfflineDuringProbe = isNavigatorOffline()
+    if (!clientOfflineDuringProbe) {
+      try {
+        const campusCardSnap = await getDoc(doc(db, 'mysteryCampusBoard', family.id))
+        hasCampusCard = campusCardSnap.exists()
+      } catch (probeErr) {
+        if (isOfflineOrUnavailableError(probeErr)) {
+          clientOfflineDuringProbe = true
+        } else {
+          throw probeErr
+        }
+      }
+    }
     const batch = writeBatch(db)
     batch.update(doc(db, 'families', family.id), {
       name: trimmed,
@@ -1310,7 +1516,7 @@ export async function renameFamilyRecord(
       updatedAt: serverTimestamp(),
       updatedBy: actor.uid,
     })
-    if (campusCardSnap.exists()) {
+    if (hasCampusCard) {
       batch.update(doc(db, 'mysteryCampusBoard', family.id), {
         familyName: trimmed,
         updatedAt: serverTimestamp(),
@@ -1324,7 +1530,16 @@ export async function renameFamilyRecord(
       `Renamed family from "${family.name}" to "${trimmed}".`,
     )
     batch.set(doc(db, 'auditLogs', log.id), log.data)
-    await batch.commit()
+    await commitBatchResilient(() => batch.commit(), {
+      isOfflineHint: clientOfflineDuringProbe,
+      onBackgroundError: (bgErr) => {
+        try {
+          handleFirestoreError(bgErr, OperationType.UPDATE, `families/${family.id}`)
+        } catch {
+          // Already logged via handleFirestoreError
+        }
+      },
+    })
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `families/${family.id}`)
   }
@@ -2561,6 +2776,7 @@ export type LoveShare2019ImportResult = {
   parentsAdded: number
   phonesAdded: number
   semesterCreated: boolean
+  autoAssigned?: PlannedFamilyAssignment[]
 }
 
 async function commitOperationsInChunks(
@@ -2588,6 +2804,7 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
       activitiesSnap,
       participationSnap,
       usersSnap,
+      portalsSnap,
     ] = await Promise.all([
       getDocs(collection(db, 'families')),
       getDocs(collection(db, 'members')),
@@ -2598,6 +2815,7 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
       getDocs(collection(db, 'activities')),
       getDocs(collection(db, 'participationRecords')),
       getDocs(collection(db, 'users')),
+      getDocs(collection(db, 'memberPortals')),
     ])
 
     const deleteOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
@@ -2683,6 +2901,31 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
         })
         .map((d) => d.id),
     )
+    const customLivePhoneSet = new Set<string>()
+    for (const privDoc of memberPrivateSnap.docs) {
+      if (isSyntheticSeedId(privDoc.id) || privDoc.id.startsWith('ls2019-')) continue
+      if (!existingMembersById.has(privDoc.id)) continue
+      for (const key of extractNormalizedPhoneKeys(privDoc.data().phoneNumber)) {
+        customLivePhoneSet.add(key)
+      }
+    }
+    const usedCodes = new Set<string>(
+      Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode),
+    )
+    for (const memDoc of membersSnap.docs) {
+      if (isSyntheticSeedId(memDoc.id)) continue
+      const code = memDoc.data().memberCode
+      if (isValidMemberCode(code)) {
+        usedCodes.add(code)
+      }
+    }
+    for (const portalDoc of portalsSnap.docs) {
+      const pMemberId = typeof portalDoc.data().memberId === 'string' ? portalDoc.data().memberId : ''
+      if (pMemberId && isSyntheticSeedId(pMemberId)) continue
+      if (isValidMemberCode(portalDoc.id)) {
+        usedCodes.add(portalDoc.id)
+      }
+    }
     const nonSyntheticSemesters = semestersSnap.docs
       .filter((d) => !isSyntheticSeedId(d.id))
       .map((d) => normalizeSemester(d.data()))
@@ -2775,8 +3018,19 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
       for (const member of group.members) {
         const existingMember = existingMembersById.get(member.id)
         if (!existingMember) {
+          const phoneAlreadyOnCustomMember =
+            Boolean(member.phoneNumber) &&
+            extractNormalizedPhoneKeys(member.phoneNumber).some((k) => customLivePhoneSet.has(k))
+          if (phoneAlreadyOnCustomMember) {
+            continue
+          }
           membersAdded += 1
-          const assignedCode = LOVE_SHARE_2019_CODE_MAP[member.id] ?? null
+          const preferredCode = LOVE_SHARE_2019_CODE_MAP[member.id] ?? null
+          const assignedCode =
+            preferredCode && !usedCodes.has(preferredCode)
+              ? preferredCode
+              : allocateNextMemberCode(usedCodes)
+          usedCodes.add(assignedCode)
           createOps.push((b) =>
             b.set(doc(db, 'members', member.id), {
               id: member.id,
@@ -2896,16 +3150,25 @@ export async function ensureOnlyLoveShare2019Directory(
   actor: ActorInfo,
 ): Promise<LoveShare2019ImportResult | null> {
   try {
-    const [familiesSnap, membersSnap, parentsSnap, semestersSnap, activitiesSnap, policiesSnap, portalsSnap] =
-      await Promise.all([
-        getDocs(collection(db, 'families')),
-        getDocs(collection(db, 'members')),
-        getDocs(collection(db, 'familyParentAssignments')),
-        getDocs(collection(db, 'semesters')),
-        getDocs(collection(db, 'activities')),
-        getDocs(collection(db, 'competitionPolicies')),
-        getDocs(collection(db, 'memberPortals')),
-      ])
+    const [
+      familiesSnap,
+      membersSnap,
+      memberPrivateSnap,
+      parentsSnap,
+      semestersSnap,
+      activitiesSnap,
+      policiesSnap,
+      portalsSnap,
+    ] = await Promise.all([
+      getDocs(collection(db, 'families')),
+      getDocs(collection(db, 'members')),
+      getDocs(collection(db, 'memberPrivate')),
+      getDocs(collection(db, 'familyParentAssignments')),
+      getDocs(collection(db, 'semesters')),
+      getDocs(collection(db, 'activities')),
+      getDocs(collection(db, 'competitionPolicies')),
+      getDocs(collection(db, 'memberPortals')),
+    ])
 
     const hasSynthetic =
       familiesSnap.docs.some((d) => isSyntheticSeedId(d.id)) ||
@@ -2920,6 +3183,14 @@ export async function ensureOnlyLoveShare2019Directory(
     const existingMembersById = new Map(membersSnap.docs.map((d) => [d.id, d.data()]))
     const existingParentsById = new Map(parentsSnap.docs.map((d) => [d.id, d.data()]))
     const existingFamiliesById = new Map(familiesSnap.docs.map((d) => [d.id, d.data()]))
+    const customLivePhoneSet = new Set<string>()
+    for (const privDoc of memberPrivateSnap.docs) {
+      if (isSyntheticSeedId(privDoc.id) || privDoc.id.startsWith('ls2019-')) continue
+      if (!existingMembersById.has(privDoc.id)) continue
+      for (const key of extractNormalizedPhoneKeys(privDoc.data().phoneNumber)) {
+        customLivePhoneSet.add(key)
+      }
+    }
 
     const missingDirectoryUpdates = LOVE_SHARE_2019_GROUPS.some((group) => {
       const fam = existingFamiliesById.get(group.id)
@@ -2928,7 +3199,13 @@ export async function ensureOnlyLoveShare2019Directory(
       if (
         group.members.some((m) => {
           const existing = existingMembersById.get(m.id)
-          return !existing || isLegacyMemberName(m.id, existing.fullName)
+          if (!existing) {
+            const phoneAlreadyOnCustomMember =
+              Boolean(m.phoneNumber) &&
+              extractNormalizedPhoneKeys(m.phoneNumber).some((k) => customLivePhoneSet.has(k))
+            return !phoneAlreadyOnCustomMember
+          }
+          return isLegacyMemberName(m.id, existing.fullName)
         })
       ) {
         return true
@@ -2944,8 +3221,10 @@ export async function ensureOnlyLoveShare2019Directory(
       return false
     })
 
+    let syncResult: LoveShare2019ImportResult | null = null
+
     if (hasSynthetic || isEmpty || missingDirectoryUpdates) {
-      const result = await purgeSyntheticSeedAndSyncLoveShare2019(actor)
+      syncResult = await purgeSyntheticSeedAndSyncLoveShare2019(actor)
       const baselineSnap = await getDoc(doc(db, 'auditLogs', BASELINE_50_SENTINEL_LOG_ID))
       if (!baselineSnap.exists()) {
         await resetAllMembersToStartingPoints(
@@ -2954,17 +3233,375 @@ export async function ensureOnlyLoveShare2019Directory(
           BASELINE_50_SENTINEL_LOG_ID,
         )
       }
-      return result
+    } else {
+      const baselineSnap = await getDoc(doc(db, 'auditLogs', BASELINE_50_SENTINEL_LOG_ID))
+      if (!baselineSnap.exists()) {
+        await resetAllMembersToStartingPoints(
+          actor,
+          DEFAULT_MEMBER_STARTING_POINTS,
+          BASELINE_50_SENTINEL_LOG_ID,
+        )
+      }
     }
 
-    const baselineSnap = await getDoc(doc(db, 'auditLogs', BASELINE_50_SENTINEL_LOG_ID))
-    if (!baselineSnap.exists()) {
-      await resetAllMembersToStartingPoints(
-        actor,
-        DEFAULT_MEMBER_STARTING_POINTS,
-        BASELINE_50_SENTINEL_LOG_ID,
+    // One-time balanced random assignment for any currently unassigned active members
+    // (e.g., members added before the family selector was added, or canonical members missing a familyId).
+    const autoAssignSentinelId = 'log_auto_assign_unassigned_v1'
+    const autoAssignSnap = await getDoc(doc(db, 'auditLogs', autoAssignSentinelId))
+    let autoAssigned: PlannedFamilyAssignment[] = []
+
+    if (!autoAssignSnap.exists()) {
+      const [latestFamiliesSnap, latestMembersSnap, latestUsersSnap] = await Promise.all([
+        syncResult ? getDocs(collection(db, 'families')) : Promise.resolve(familiesSnap),
+        syncResult ? getDocs(collection(db, 'members')) : Promise.resolve(membersSnap),
+        getDocs(collection(db, 'users')),
+      ])
+
+      const latestFamilies = latestFamiliesSnap.docs.map((d) => normalizeFamily(d.data()))
+      const latestRawMembers = latestMembersSnap.docs.map((d) => ({
+        id: d.id,
+        raw: d.data(),
+        normalized: normalizeMember(d.data()),
+      }))
+      const latestUsers = latestUsersSnap.docs.map((d) => normalizeUser(d.data()))
+      const familyNameById = new Map(latestFamilies.map((f) => [f.id, f.name]))
+
+      const plan = planBalancedRandomAssignments({
+        families: latestFamilies,
+        members: latestRawMembers.map((r) => r.normalized),
+      })
+
+      const assignOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+      const rawById = new Map(latestRawMembers.map((r) => [r.id, r]))
+
+      for (const item of plan) {
+        const entry = rawById.get(item.memberId)
+        if (!entry) continue
+        const nextVersion = (typeof entry.raw.version === 'number' ? entry.raw.version : 1) + 1
+        const prevFamName = item.previousFamilyId
+          ? familyNameById.get(item.previousFamilyId) ?? null
+          : null
+
+        assignOps.push((b) =>
+          b.update(doc(db, 'members', item.memberId), {
+            familyId: item.familyId,
+            version: nextVersion,
+            updatedAt: serverTimestamp(),
+            updatedBy: actor.uid,
+          }),
+        )
+
+        const histId = makeId('mah')
+        assignOps.push((b) =>
+          b.set(doc(db, 'memberAssignmentHistory', histId), {
+            id: histId,
+            memberId: item.memberId,
+            previousFamilyId: item.previousFamilyId,
+            newFamilyId: item.familyId,
+            previousFamilyName: prevFamName,
+            newFamilyName: item.familyName,
+            changedAt: serverTimestamp(),
+            changedBy: actor.uid,
+            changedByName: actor.displayName,
+          }),
+        )
+
+        for (const user of latestUsers) {
+          if (user.memberId !== item.memberId) continue
+          assignOps.push((b) =>
+            b.update(doc(db, 'users', user.uid), {
+              memberFamilyId: item.familyId,
+              parentFamilyIds: user.parentFamilyIds,
+              updatedAt: serverTimestamp(),
+            }),
+          )
+        }
+      }
+
+      const summary =
+        plan.length > 0
+          ? `Assigned ${plan.length} unassigned member(s): ${plan
+              .map((p) => `${p.memberName} → ${p.familyName}`)
+              .join(', ')}.`.slice(0, 390)
+          : 'Verified all active members are assigned to active families.'
+
+      assignOps.push((b) =>
+        b.set(doc(db, 'auditLogs', autoAssignSentinelId), {
+          id: autoAssignSentinelId,
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          action: 'member.family_auto_assigned',
+          targetCollection: 'members',
+          targetId: 'unassigned-auto',
+          summary,
+          createdAt: serverTimestamp(),
+        }),
       )
-      return null
+
+      await commitOperationsInChunks(assignOps)
+      if (plan.length > 0) {
+        autoAssigned = plan
+        await syncMemberPortalsFromFirestore(actor, {
+          onlyMemberIds: plan.map((p) => p.memberId),
+          onlyFamilyIds: plan.map((p) => p.familyId),
+        })
+      }
+    }
+
+    // One-time roster update: transfer active Beki/Becky into Group 7 (Dave & Sisay)
+    // and balance any remaining unassigned active members into active families.
+    const rosterUpdateV2SentinelId = 'log_roster_update_v2'
+    const rosterUpdateV2Snap = await getDoc(doc(db, 'auditLogs', rosterUpdateV2SentinelId))
+
+    if (!rosterUpdateV2Snap.exists()) {
+      const needFreshDocs = Boolean(syncResult) || autoAssigned.length > 0
+      const [latestFamiliesSnap, latestMembersSnap, latestUsersSnap] = await Promise.all([
+        needFreshDocs ? getDocs(collection(db, 'families')) : Promise.resolve(familiesSnap),
+        needFreshDocs ? getDocs(collection(db, 'members')) : Promise.resolve(membersSnap),
+        getDocs(collection(db, 'users')),
+      ])
+
+      const latestFamilies = latestFamiliesSnap.docs.map((d) => normalizeFamily(d.data()))
+      const latestRawMembers = latestMembersSnap.docs.map((d) => ({
+        id: d.id,
+        raw: d.data(),
+        normalized: normalizeMember(d.data()),
+      }))
+      const latestUsers = latestUsersSnap.docs.map((d) => normalizeUser(d.data()))
+      const familyNameById = new Map(latestFamilies.map((f) => [f.id, f.name]))
+
+      const plan = planBekiTransferAndUnassigned({
+        families: latestFamilies,
+        members: latestRawMembers.map((r) => r.normalized),
+        targetFamilyId: BEKI_TARGET_FAMILY_ID,
+      })
+
+      const moveOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+      const rawById = new Map(latestRawMembers.map((r) => [r.id, r]))
+
+      for (const item of plan) {
+        const entry = rawById.get(item.memberId)
+        if (!entry) continue
+        const nextVersion = (typeof entry.raw.version === 'number' ? entry.raw.version : 1) + 1
+        const prevFamName = item.previousFamilyId
+          ? familyNameById.get(item.previousFamilyId) ?? null
+          : null
+
+        moveOps.push((b) =>
+          b.update(doc(db, 'members', item.memberId), {
+            familyId: item.familyId,
+            version: nextVersion,
+            updatedAt: serverTimestamp(),
+            updatedBy: actor.uid,
+          }),
+        )
+
+        const histId = makeId('mah')
+        moveOps.push((b) =>
+          b.set(doc(db, 'memberAssignmentHistory', histId), {
+            id: histId,
+            memberId: item.memberId,
+            previousFamilyId: item.previousFamilyId,
+            newFamilyId: item.familyId,
+            previousFamilyName: prevFamName,
+            newFamilyName: item.familyName,
+            changedAt: serverTimestamp(),
+            changedBy: actor.uid,
+            changedByName: actor.displayName,
+          }),
+        )
+
+        for (const user of latestUsers) {
+          if (user.memberId !== item.memberId) continue
+          moveOps.push((b) =>
+            b.update(doc(db, 'users', user.uid), {
+              memberFamilyId: item.familyId,
+              parentFamilyIds: user.parentFamilyIds,
+              updatedAt: serverTimestamp(),
+            }),
+          )
+        }
+      }
+
+      const summary =
+        plan.length > 0
+          ? `Updated ${plan.length} family assignment(s): ${plan
+              .map((p) => `${p.memberName} → ${p.familyName}`)
+              .join(', ')}.`.slice(0, 390)
+          : 'Verified Beki transfer and active member family balance.'
+
+      moveOps.push((b) =>
+        b.set(doc(db, 'auditLogs', rosterUpdateV2SentinelId), {
+          id: rosterUpdateV2SentinelId,
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          action: 'member.roster_update_v2',
+          targetCollection: 'members',
+          targetId: 'roster-v2',
+          summary,
+          createdAt: serverTimestamp(),
+        }),
+      )
+
+      await commitOperationsInChunks(moveOps)
+      if (plan.length > 0) {
+        autoAssigned = [...autoAssigned, ...plan]
+        const affectedFamilyIds = new Set<string>()
+        for (const item of plan) {
+          if (item.previousFamilyId) affectedFamilyIds.add(item.previousFamilyId)
+          affectedFamilyIds.add(item.familyId)
+        }
+        await syncMemberPortalsFromFirestore(actor, {
+          onlyMemberIds: plan.map((p) => p.memberId),
+          onlyFamilyIds: Array.from(affectedFamilyIds),
+        })
+      }
+    }
+
+    // One-time roster deduplication: remove confirmed duplicate member records,
+    // delete their stale portals/private docs, fix copied duplicate phone numbers,
+    // and refresh affected family portals & parent contact lists.
+    const dedupSentinelId = 'log_dedup_roster_v1'
+    const dedupSnap = await getDoc(doc(db, 'auditLogs', dedupSentinelId))
+    let dedupRemovedCount = 0
+    let dedupChanged = false
+
+    if (!dedupSnap.exists()) {
+      const [
+        latestMembersSnap,
+        latestPrivateSnap,
+        latestParentsSnap,
+        latestPortalsSnap,
+        latestUsersSnap,
+      ] = await Promise.all([
+        getDocs(collection(db, 'members')),
+        getDocs(collection(db, 'memberPrivate')),
+        getDocs(collection(db, 'familyParentAssignments')),
+        getDocs(collection(db, 'memberPortals')),
+        getDocs(collection(db, 'users')),
+      ])
+
+      const latestMembers = latestMembersSnap.docs.map((d) => normalizeMember(d.data()))
+      const memberById = new Map(latestMembers.map((m) => [m.id, m]))
+      const privateById: Record<string, string> = {}
+      const existingPrivateDocIds = new Set<string>()
+      for (const privDoc of latestPrivateSnap.docs) {
+        existingPrivateDocIds.add(privDoc.id)
+        const phone = privDoc.data().phoneNumber
+        if (typeof phone === 'string' && phone.trim()) {
+          privateById[privDoc.id] = phone.trim()
+        }
+      }
+      const currentParentMemberIds = new Set<string>()
+      for (const pDoc of latestParentsSnap.docs) {
+        const pData = pDoc.data()
+        if (pData.status === 'current' && typeof pData.memberId === 'string' && pData.memberId) {
+          currentParentMemberIds.add(pData.memberId)
+        }
+      }
+      const latestPortals = latestPortalsSnap.docs.map((d) => ({
+        code: d.id,
+        memberId: typeof d.data().memberId === 'string' ? d.data().memberId : '',
+      }))
+      const latestUsers = latestUsersSnap.docs.map((d) => normalizeUser(d.data()))
+
+      const dedupPlan = planLiveRosterDeduplication({
+        members: latestMembers,
+        memberPrivateById: privateById,
+        currentParentMemberIds,
+        portals: latestPortals,
+      })
+
+      const dedupOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+      const survivingByDeletedId = new Map<string, string | null>()
+
+      for (const item of dedupPlan.membersToDelete) {
+        survivingByDeletedId.set(item.memberId, item.survivingMemberId)
+        dedupOps.push((b) => b.delete(doc(db, 'members', item.memberId)))
+        if (existingPrivateDocIds.has(item.memberId)) {
+          dedupOps.push((b) => b.delete(doc(db, 'memberPrivate', item.memberId)))
+        }
+      }
+
+      for (const code of dedupPlan.portalCodesToDelete) {
+        if (isValidMemberCode(code)) {
+          dedupOps.push((b) => b.delete(doc(db, 'memberPortals', code)))
+        }
+      }
+
+      for (const user of latestUsers) {
+        if (!user.memberId || !survivingByDeletedId.has(user.memberId)) continue
+        const survivingId = survivingByDeletedId.get(user.memberId) ?? null
+        const survivingMember = survivingId ? memberById.get(survivingId) ?? null : null
+        dedupOps.push((b) =>
+          b.update(doc(db, 'users', user.uid), {
+            memberId: survivingMember?.id ?? null,
+            memberFamilyId: survivingMember?.familyId ?? null,
+            parentFamilyIds: user.parentFamilyIds,
+            updatedAt: serverTimestamp(),
+          }),
+        )
+      }
+
+      for (const fix of dedupPlan.phoneUpdates) {
+        if (fix.nextPhone && fix.nextPhone.trim().length > 0) {
+          const cleanPhone = fix.nextPhone.trim().slice(0, 40)
+          dedupOps.push((b) =>
+            b.set(doc(db, 'memberPrivate', fix.memberId), {
+              memberId: fix.memberId,
+              phoneNumber: cleanPhone,
+              updatedAt: serverTimestamp(),
+              updatedBy: actor.uid,
+            }),
+          )
+        } else if (existingPrivateDocIds.has(fix.memberId)) {
+          dedupOps.push((b) => b.delete(doc(db, 'memberPrivate', fix.memberId)))
+        }
+      }
+
+      const dedupSummary =
+        dedupPlan.membersToDelete.length > 0 || dedupPlan.phoneUpdates.length > 0
+          ? `Deduplicated roster: removed ${dedupPlan.membersToDelete.length} duplicate record(s) and fixed ${dedupPlan.phoneUpdates.length} duplicate phone(s).`.slice(
+              0,
+              390,
+            )
+          : 'Verified roster has zero duplicate member records or repeated phone numbers.'
+
+      dedupOps.push((b) =>
+        b.set(doc(db, 'auditLogs', dedupSentinelId), {
+          id: dedupSentinelId,
+          actorUid: actor.uid,
+          actorEmail: actor.email,
+          action: 'member.roster_deduplicated_v1',
+          targetCollection: 'members',
+          targetId: 'roster-dedup-v1',
+          summary: dedupSummary,
+          createdAt: serverTimestamp(),
+        }),
+      )
+
+      await commitOperationsInChunks(dedupOps)
+      dedupRemovedCount = dedupPlan.membersToDelete.length
+      dedupChanged = dedupPlan.membersToDelete.length > 0 || dedupPlan.phoneUpdates.length > 0
+
+      if (dedupChanged) {
+        const survivingIds = dedupPlan.membersToDelete
+          .map((d) => d.survivingMemberId)
+          .filter((id): id is string => Boolean(id))
+        const updatedPhoneIds = dedupPlan.phoneUpdates.map((p) => p.memberId)
+        await syncMemberPortalsFromFirestore(actor, {
+          onlyMemberIds: [...survivingIds, ...updatedPhoneIds],
+          onlyFamilyIds: dedupPlan.affectedFamilyIds,
+        })
+      }
+    }
+
+    if (syncResult) {
+      return {
+        ...syncResult,
+        removedCount: syncResult.removedCount + dedupRemovedCount,
+        autoAssigned,
+      }
     }
 
     const familyAvgSentinelId = 'log_family_avg_sync_v1'
@@ -3014,8 +3651,23 @@ export async function ensureOnlyLoveShare2019Directory(
       }
     }
 
+    if (autoAssigned.length > 0 || dedupChanged) {
+      return {
+        removedCount: dedupRemovedCount,
+        familiesAdded: 0,
+        membersAdded: 0,
+        parentsAdded: 0,
+        phonesAdded: 0,
+        semesterCreated: false,
+        autoAssigned,
+      }
+    }
+
     return null
   } catch (error) {
+    if (isOfflineOrUnavailableError(error)) {
+      return null
+    }
     handleFirestoreError(error, OperationType.WRITE, 'love-share-2019-autosync')
   }
 }
@@ -3154,3 +3806,58 @@ export async function loadCompleteBackupPayloadFromFirestore(
     handleFirestoreError(error, OperationType.LIST, 'backup-export')
   }
 }
+
+/**
+ * Loads the guaranteed latest live families, members, parent assignments, and semesters
+ * directly from Firestore right before generating an ID Document / PDF / Word (.doc).
+ * Flushes local pending writes briefly when online so brand-new edits are always included,
+ * and falls back cleanly to local Firestore cache when offline.
+ */
+export async function loadLatestDirectorySnapshotFromFirestore(): Promise<{
+  families: FamilyDoc[]
+  members: MemberDoc[]
+  parentAssignments: ParentAssignmentDoc[]
+  semesters: SemesterDoc[]
+}> {
+  const fetchCollections = async (fromServer: boolean) => {
+    const reader = fromServer ? getDocsFromServer : getDocs
+    const [familiesSnap, membersSnap, parentsSnap, semestersSnap] = await Promise.all([
+      reader(collection(db, 'families')),
+      reader(collection(db, 'members')),
+      reader(collection(db, 'familyParentAssignments')),
+      reader(collection(db, 'semesters')),
+    ])
+    return {
+      families: familiesSnap.docs
+        .map((d) => normalizeFamily(d.data()))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+      members: membersSnap.docs
+        .map((d) => normalizeMember(d.data()))
+        .sort((a, b) => a.fullName.localeCompare(b.fullName)),
+      parentAssignments: parentsSnap.docs.map((d) => normalizeParentAssignment(d.data())),
+      semesters: semestersSnap.docs
+        .map((d) => normalizeSemester(d.data()))
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
+    }
+  }
+
+  if (!isNavigatorOffline()) {
+    try {
+      let pendingSettled = false
+      await Promise.race([
+        waitForPendingWrites(db).then(() => {
+          pendingSettled = true
+        }),
+        new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+      ])
+      if (pendingSettled) {
+        return await fetchCollections(true)
+      }
+    } catch {
+      // Fall back to default Firestore cache+server merge below (includes local pending writes)
+    }
+  }
+
+  return fetchCollections(false)
+}
+

@@ -361,7 +361,7 @@ export function LeaderFamiliesView({
                           <div>
                             <p className="ls-row-title">
                               {code ? <span className="ls-mono ls-id-inline">#{code}</span> : null}
-                              {par.parentName}
+                              {linkedMember?.fullName ?? par.parentName}
                             </p>
                             <p className="ls-muted-sm">
                               {par.role === 'mother' ? 'Mother' : 'Father'}

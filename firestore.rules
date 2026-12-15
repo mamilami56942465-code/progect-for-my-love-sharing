@@ -641,7 +641,7 @@ service cloud.firestore {
 
       allow create: if isLeader() && isValidMember(memberId, true);
       allow update: if isLeader() && isValidMember(memberId, false);
-      allow delete: if isLeader() && isValidId(memberId) && isSyntheticSeedId(memberId);
+      allow delete: if isLeader() && isValidId(memberId);
     }
 
     // =========================================================================

@@ -7,16 +7,18 @@ import {
   LOVE_SHARE_2019_GROUPS,
 } from './loveShare2019Directory'
 
+import { extractNormalizedPhoneKeys } from './familyAssignmentHelper'
+
 const SAFE_ID = /^[a-zA-Z0-9_-]+$/
 const ETHIOPIAN_PHONE_PART = /^(?:0[79]\d{8}|\+251[79]\d{8})$/
 
 describe('Love Share 2019 Family Directory dataset', () => {
-  it('contains all 9 family groups, 18 parents-as-members, Clev, 97 total members, and 96 recorded phone numbers', () => {
+  it('contains all 9 family groups, 18 parents-as-members, Clev, 98 unique members, and 95 unique phone numbers', () => {
     const summary = getLoveShare2019Summary()
     expect(summary.familyCount).toBe(9)
     expect(summary.parentCount).toBe(18)
-    expect(summary.memberCount).toBe(97)
-    expect(summary.phoneCount).toBe(96)
+    expect(summary.memberCount).toBe(98)
+    expect(summary.phoneCount).toBe(95)
   })
 
   it('uses unique Firestore-safe document IDs and links every parent to their own member record', () => {
@@ -103,5 +105,55 @@ describe('Love Share 2019 Family Directory dataset', () => {
     expect(isLegacyMemberName('ls2019-mem-g8-06', 'Tereba (Batch 17)')).toBe(true)
     expect(isLegacyMemberName('ls2019-mem-g8-06', 'Takeba (Batch 17)')).toBe(false)
     expect(isLegacyMemberName('ls2019-mem-g8-06', 'Custom Leader Edit')).toBe(false)
+  })
+
+  it('includes the verified additions and has zero repeated phone numbers or exact duplicate full names', () => {
+    const allMembers = LOVE_SHARE_2019_GROUPS.flatMap((g) => g.members)
+    const memberById = new Map(allMembers.map((m) => [m.id, m]))
+    expect(memberById.get('ls2019-mem-g6-09')).toMatchObject({
+      familyId: 'ls2019-fam-6',
+      fullName: 'Bety (Batch 17)',
+      phoneNumber: '0929796359',
+      addedOrder: 20,
+    })
+    expect(memberById.get('ls2019-mem-g5-01')).toMatchObject({
+      familyId: 'ls2019-fam-5',
+      fullName: 'Meron (Batch 18)',
+      phoneNumber: '0966892167',
+    })
+    expect(memberById.get('ls2019-mem-g8-09')).toMatchObject({
+      familyId: 'ls2019-fam-8',
+      fullName: 'Mihret Nagesa (Batch 18)',
+      phoneNumber: '0916835568',
+      addedOrder: 22,
+    })
+    expect(memberById.get('ls2019-mem-g8-10')).toMatchObject({
+      familyId: 'ls2019-fam-8',
+      fullName: 'Roben (Batch 16)',
+      phoneNumber: '0953771374',
+      addedOrder: 23,
+    })
+    expect(memberById.get('ls2019-mem-g9-09')).toMatchObject({
+      familyId: 'ls2019-fam-9',
+      fullName: 'Efrata (Batch 18)',
+      phoneNumber: '0928397729',
+      addedOrder: 24,
+    })
+
+    // Strictly enforce zero repeated normalized phone numbers and zero repeated exact names
+    const seenPhones = new Map<string, string>()
+    const seenExactNames = new Map<string, string>()
+    for (const member of allMembers) {
+      const nameKey = member.fullName.trim().toLowerCase()
+      expect(seenExactNames.has(nameKey), `Duplicate exact name: ${member.fullName}`).toBe(false)
+      seenExactNames.set(nameKey, member.id)
+      for (const phoneKey of extractNormalizedPhoneKeys(member.phoneNumber)) {
+        expect(
+          seenPhones.has(phoneKey),
+          `Duplicate phone ${phoneKey} on ${member.fullName} and ${seenPhones.get(phoneKey)}`,
+        ).toBe(false)
+        seenPhones.set(phoneKey, member.fullName)
+      }
+    }
   })
 })

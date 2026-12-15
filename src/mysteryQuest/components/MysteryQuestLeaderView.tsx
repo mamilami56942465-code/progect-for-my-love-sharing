@@ -23,6 +23,11 @@ import {
 } from 'lucide-react'
 import type { FamilyDoc, MemberDoc } from '../../firebase/types'
 import {
+  requestAiGeneratedMystery,
+  requestAiMysteryAudit,
+  type AiAuditResponse,
+} from '../aiMysteryClient'
+import {
   buildFrozenBriefingSnapshot,
   canAssignMysteryToFamily,
   distributeCluesAndRoles,
@@ -30,6 +35,7 @@ import {
   selectNextUnusedMysteryForFamily,
   validateMysteryDefinition,
 } from '../engine'
+import { auditMysteryBalance, buildDefinitionFromAiPayload } from '../gamePsychology'
 import {
   MYSTERY_CATEGORY_LABELS,
   MYSTERY_DIFFICULTY_LABELS,
@@ -232,6 +238,68 @@ export function MysteryQuestLeaderView({
     run: () => Promise<void>
   } | null>(null)
   const [lateMemberBySession, setLateMemberBySession] = useState<Record<string, string>>({})
+
+  // AI Mystery Studio state (server-side Gemini AI)
+  const [aiTopic, setAiTopic] = useState('የፈተና ሳምንት ጭንቀትና እውነተኛ ጓደኝነት')
+  const [aiCategory, setAiCategory] = useState<MysteryCategory>('everyday-christian-values')
+  const [aiDifficulty, setAiDifficulty] = useState<MysteryDifficulty>('moderate')
+  const [aiFamilySize, setAiFamilySize] = useState(10)
+  const [aiForgeBusy, setAiForgeBusy] = useState(false)
+  const [aiForgeError, setAiForgeError] = useState<string | null>(null)
+  const [aiDraftPreview, setAiDraftPreview] = useState<MysteryDefinition | null>(null)
+  const [aiAuditsById, setAiAuditsById] = useState<Record<string, AiAuditResponse>>({})
+  const [aiAuditingId, setAiAuditingId] = useState<string | null>(null)
+
+  const handleForgeAiMystery = async () => {
+    setAiForgeBusy(true)
+    setAiForgeError(null)
+    setAiDraftPreview(null)
+    try {
+      const diffMap: Record<MysteryDifficulty, 'easy' | 'medium' | 'deep'> = {
+        accessible: 'easy',
+        moderate: 'medium',
+        challenging: 'deep',
+      }
+      const generated = await requestAiGeneratedMystery({
+        topic: aiTopic.trim() || 'የዶርም ጓደኝነትና ይቅርታ',
+        category: MYSTERY_CATEGORY_LABELS[aiCategory],
+        difficulty: diffMap[aiDifficulty],
+        familySize: aiFamilySize,
+      })
+      const nextWeek = Math.max(53, ...library.map((m) => m.weekSuggestion + 1))
+      const def = buildDefinitionFromAiPayload(generated, {
+        category: aiCategory,
+        difficulty: aiDifficulty,
+        nextWeekNumber: nextWeek,
+      })
+      setAiDraftPreview(def)
+    } catch (err) {
+      setAiForgeError(err instanceof Error ? err.message : 'የAI ሚስጥር መፍጠር አልተቻለም።')
+    } finally {
+      setAiForgeBusy(false)
+    }
+  }
+
+  const handleAuditMysteryWithAi = async (m: MysteryDefinition) => {
+    setAiAuditingId(m.id)
+    setNotice(null)
+    try {
+      const audit = await requestAiMysteryAudit({
+        title: m.title,
+        centralQuestion: m.centralQuestion,
+        answer: m.answer.correctAnswer,
+        clues: m.clues.map((c) => `${c.title}: ${c.content}`),
+      })
+      setAiAuditsById((prev) => ({ ...prev, [m.id]: audit }))
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'የAI ሚዛን ፍተሻ አልተሳካም።',
+      })
+    } finally {
+      setAiAuditingId(null)
+    }
+  }
 
   const needsAmharicSync = useMemo(
     () => library.length < 52 || library.some((m) => m.seasonNumber === 1 && !hasAmharicText(m.title)),
@@ -1321,9 +1389,121 @@ export function MysteryQuestLeaderView({
             </div>
           )}
 
-          {/* ================= TAB 4: 52-WEEK AMHARIC LIBRARY ================= */}
+          {/* ================= TAB 4: 52-WEEK AMHARIC LIBRARY + AI STUDIO ================= */}
           {subTab === 'library' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* AI Mystery Studio */}
+              <section className="mq-ai-studio-card" data-testid="mq-ai-mystery-studio">
+                <div>
+                  <span className="mq-ai-badge">✨ AI ሚስጥር ፈጣሪ (Gemini)</span>
+                  <h3>ለቤተሰባችሁ አዲስ ሚስጥር በ1 ንኪ ፍጠሩ</h3>
+                  <p>
+                    ርዕስና ከባድነት ይምረጡ — AI ለሁሉም አባላት የሚደርስ፣ መልሱን ሳያሾልክ የሚያጓጓ ሚስጥር ያዘጋጃል!
+                  </p>
+                </div>
+
+                <div className="mq-ai-studio-grid">
+                  <label className="mq-ai-studio-field">
+                    <span>የሚስጥሩ ጭብጥ / ርዕስ</span>
+                    <input
+                      type="text"
+                      value={aiTopic}
+                      onChange={(e) => setAiTopic(e.target.value)}
+                      placeholder="ለምሳሌ፡ የፈተና ሳምንት ጭንቀትና እውነተኛ ጓደኝነት"
+                      data-testid="mq-ai-topic-input"
+                    />
+                  </label>
+                  <label className="mq-ai-studio-field">
+                    <span>ዓይነት</span>
+                    <select
+                      value={aiCategory}
+                      onChange={(e) => setAiCategory(e.target.value as MysteryCategory)}
+                    >
+                      {ALL_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {MYSTERY_CATEGORY_LABELS[c]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="mq-ai-studio-field">
+                    <span>የጨዋታው ከባድነት</span>
+                    <select
+                      value={aiDifficulty}
+                      onChange={(e) => setAiDifficulty(e.target.value as MysteryDifficulty)}
+                    >
+                      <option value="accessible">ቀላል</option>
+                      <option value="moderate">መካከለኛ (ሚዛናዊ)</option>
+                      <option value="challenging">ጠለቅ ያለ</option>
+                    </select>
+                  </label>
+                  <label className="mq-ai-studio-field">
+                    <span>የአባላት ቁራጮች ብዛት ({aiFamilySize})</span>
+                    <input
+                      type="number"
+                      min={8}
+                      max={12}
+                      value={aiFamilySize}
+                      onChange={(e) => setAiFamilySize(Math.max(8, Math.min(12, Number(e.target.value) || 10)))}
+                    />
+                  </label>
+                </div>
+
+                <div className="mq-actions-wrap">
+                  <button
+                    type="button"
+                    className="mq-btn mq-btn-gold"
+                    disabled={aiForgeBusy || busy}
+                    onClick={() => void handleForgeAiMystery()}
+                    data-testid="mq-ai-forge-btn"
+                  >
+                    <Sparkles size={16} aria-hidden="true" />
+                    <span>{aiForgeBusy ? 'AI ሚስጥሩን እየሠራ ነው...' : 'በAI አዲስ ሚስጥር ፍጠር'}</span>
+                  </button>
+                </div>
+
+                {aiForgeError && (
+                  <p className="mq-ai-error" role="alert" data-testid="mq-ai-forge-error">
+                    {aiForgeError}
+                  </p>
+                )}
+
+                {aiDraftPreview && (
+                  <div className="mq-ai-nudge-result" data-testid="mq-ai-forge-preview">
+                    <span className="mq-ai-vibe">
+                      ✨ ተዘጋጅቷል · {aiDraftPreview.clues.length} ቁራጮች · ሚዛን {auditMysteryBalance(aiDraftPreview).score}/100
+                    </span>
+                    <p className="mq-ai-question">{aiDraftPreview.title}</p>
+                    <p className="mq-ai-tip">{aiDraftPreview.briefing}</p>
+                    <div className="mq-actions-wrap" style={{ marginTop: 6 }}>
+                      <button
+                        type="button"
+                        className="mq-btn mq-btn-gold mq-btn-sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void runLeaderAction(async () => {
+                            await onSaveMystery(aiDraftPreview)
+                            setAiDraftPreview(null)
+                          }, `“${aiDraftPreview.title}” ወደ ጨዋታዎች ቤተ-መጻሕፍት ተቀምጧል!`)
+                        }
+                        data-testid="mq-ai-save-btn"
+                      >
+                        <CheckCircle2 size={15} />
+                        <span>ወደ ቤተ-መጻሕፍት አስቀምጥ</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mq-btn mq-btn-outline mq-btn-sm"
+                        onClick={() => setPreviewMystery(aiDraftPreview)}
+                      >
+                        <Eye size={14} />
+                        <span>ቅድመ እይታ</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
               <div className="mq-card">
                 <div className="mq-actions-wrap" style={{ justifyContent: 'space-between' }}>
                   <div className="mq-actions-wrap" style={{ flex: '1 1 300px' }}>
@@ -1503,48 +1683,75 @@ export function MysteryQuestLeaderView({
               </div>
 
               <div className="mq-leader-grid">
-                {filteredLibrary.map((m) => (
-                  <article key={m.id} className="mq-card">
-                    <div className="mq-list-item-header">
-                      <span className="mq-item-title">
-                        ሳምንት {m.weekSuggestion} · {m.title}
-                      </span>
-                      <span className="mq-item-meta">{CONTENT_STATUS_LABELS[m.status]}</span>
-                    </div>
-                    <p className="mq-card-sub">
-                      {MYSTERY_CATEGORY_LABELS[m.category]} · {MYSTERY_DIFFICULTY_LABELS[m.difficulty]} ·{' '}
-                      {m.estimatedMinutes} ደቂቃ
-                    </p>
-                    <p className="mq-prose">{m.subtitle}</p>
-                    <div className="mq-actions-wrap">
-                      <button
-                        type="button"
-                        className="mq-btn mq-btn-outline mq-btn-sm"
-                        onClick={() => setPreviewMystery(m)}
-                        data-testid={`mq-preview-${m.id}`}
-                      >
-                        <Eye size={14} aria-hidden="true" />
-                        <span>እንደ አባል እይ</span>
-                      </button>
-                      {m.status !== 'archived' && (
+                {filteredLibrary.map((m) => {
+                  const balance = auditMysteryBalance(m)
+                  const aiAudit = aiAuditsById[m.id]
+                  return (
+                    <article key={m.id} className="mq-card">
+                      <div className="mq-list-item-header">
+                        <span className="mq-item-title">
+                          ሳምንት {m.weekSuggestion} · {m.title}
+                        </span>
+                        <span className={`mq-balance-pill mq-balance-${balance.zone}`}>
+                          {balance.score}/100 · {balance.zoneLabel}
+                        </span>
+                      </div>
+                      <p className="mq-card-sub">
+                        {MYSTERY_CATEGORY_LABELS[m.category]} · {MYSTERY_DIFFICULTY_LABELS[m.difficulty]} ·{' '}
+                        {m.clues.length} ቁራጮች · {CONTENT_STATUS_LABELS[m.status]}
+                      </p>
+                      <p className="mq-prose">{m.subtitle}</p>
+                      {aiAudit && (
+                        <div className="mq-ai-audit-box" data-testid={`mq-ai-audit-${m.id}`}>
+                          <strong>
+                            ✨ AI ፍተሻ፡ {aiAudit.score}/100 ({aiAudit.difficultyLabel})
+                          </strong>
+                          <span>{aiAudit.verdict}</span>
+                          {aiAudit.spoilerWarnings.length > 0 && (
+                            <span>⚠️ {aiAudit.spoilerWarnings.join(' · ')}</span>
+                          )}
+                        </div>
+                      )}
+                      <div className="mq-actions-wrap">
                         <button
                           type="button"
                           className="mq-btn mq-btn-outline mq-btn-sm"
-                          disabled={busy}
-                          onClick={() =>
-                            void runLeaderAction(
-                              () => onUpdateMysteryStatus(m.id, 'archived'),
-                              `“${m.title}” በማህደር ተቀምጧል።`,
-                            )
-                          }
+                          onClick={() => setPreviewMystery(m)}
+                          data-testid={`mq-preview-${m.id}`}
                         >
-                          <Archive size={14} aria-hidden="true" />
-                          <span>አስቀምጥ</span>
+                          <Eye size={14} aria-hidden="true" />
+                          <span>እንደ አባል እይ</span>
                         </button>
-                      )}
-                    </div>
-                  </article>
-                ))}
+                        <button
+                          type="button"
+                          className="mq-btn mq-btn-outline mq-btn-sm"
+                          disabled={aiAuditingId === m.id}
+                          onClick={() => void handleAuditMysteryWithAi(m)}
+                          data-testid={`mq-ai-audit-btn-${m.id}`}
+                        >
+                          <Sparkles size={14} aria-hidden="true" />
+                          <span>{aiAuditingId === m.id ? 'እየፈተሸ...' : 'በAI ሚዛን ፈትሽ'}</span>
+                        </button>
+                        {m.status !== 'archived' && (
+                          <button
+                            type="button"
+                            className="mq-btn mq-btn-outline mq-btn-sm"
+                            disabled={busy}
+                            onClick={() =>
+                              void runLeaderAction(
+                                () => onUpdateMysteryStatus(m.id, 'archived'),
+                                `“${m.title}” በማህደር ተቀምጧል።`,
+                              )
+                            }
+                          >
+                            <Archive size={14} aria-hidden="true" />
+                            <span>አስቀምጥ</span>
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
             </div>
           )}

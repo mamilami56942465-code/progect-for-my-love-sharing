@@ -12,6 +12,9 @@ import {
   type Firestore,
 } from 'firebase/firestore'
 import firebaseConfig from '../../firebase-applet-config.json'
+import { isOfflineOrUnavailableError } from './offlineUtils'
+
+export { isOfflineOrUnavailableError }
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId
@@ -25,7 +28,7 @@ function createResilientFirestore(): Firestore {
     return initializeFirestore(
       app,
       {
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -37,7 +40,7 @@ function createResilientFirestore(): Firestore {
       return initializeFirestore(
         app,
         {
-          experimentalAutoDetectLongPolling: true,
+          experimentalForceLongPolling: true,
           localCache: memoryLocalCache(),
         },
         databaseId,
@@ -57,17 +60,6 @@ GOOGLE_PROVIDER.setCustomParameters({ prompt: 'select_account' })
 if (import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
   connectFirestoreEmulator(db, '127.0.0.1', 8080)
-}
-
-function isOfflineOrUnavailableError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  const code = 'code' in error ? String((error as { code?: unknown }).code ?? '') : ''
-  const msg = error.message.toLowerCase()
-  return (
-    code === 'unavailable' ||
-    msg.includes('the client is offline') ||
-    msg.includes('could not reach cloud firestore backend')
-  )
 }
 
 function isDevPreviewMode(): boolean {

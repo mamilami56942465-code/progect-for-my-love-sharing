@@ -16,6 +16,7 @@ import {
   ensureOnlyLoveShare2019Directory,
   importLoveShare2019DirectoryIntoFirestore,
   loadCompleteBackupPayloadFromFirestore,
+  loadLatestDirectorySnapshotFromFirestore,
   loadMemberPortalByCode,
   recordBulkMemberParticipation,
   recordManualPointTransaction,
@@ -44,6 +45,8 @@ import { LeaderContinuityView } from './components/LeaderContinuityView'
 import { CodeMemberProfileView, MemberPortalView } from './components/MemberPortalView'
 import { OfflineIndicator } from './components/PWAInstallButton'
 import { PreviewWorkbench, type PreviewRole } from './components/PreviewWorkbench'
+import { resolveMemberCode } from './data/memberCodeModel'
+import { buildWorkspaceMemberIdGroups } from './data/memberIdDocument'
 import { MysteryQuestEntryCard } from './mysteryQuest/components/MysteryQuestEntryCard'
 import { MysteryQuestLeaderView } from './mysteryQuest/components/MysteryQuestLeaderView'
 import { MysteryQuestMemberHub, type HubTab } from './mysteryQuest/components/MysteryQuestMemberHub'
@@ -159,6 +162,7 @@ function AuthenticatedWorkspace() {
   const [dataError, setDataError] = useState('')
   const [seedBusy, setSeedBusy] = useState(false)
   const autoSyncedUidRef = useRef<string | null>(null)
+  const autoSyncPromiseRef = useRef<Promise<unknown> | null>(null)
   const autoSeededMysteryUidRef = useRef<string | null>(null)
   const [leaderMystery, setLeaderMystery] = useState<LeaderMysteryWorkspaceData>({
     seasons: [],
@@ -231,11 +235,9 @@ function AuthenticatedWorkspace() {
 
   useEffect(() => {
     if (!isLeaderActive) {
-      setWorkspace(null)
       autoSyncedUidRef.current = null
       return
     }
-    setDataError('')
     const unsub = subscribeLeaderWorkspace(
       (data) => {
         setWorkspace(data)
@@ -243,7 +245,10 @@ function AuthenticatedWorkspace() {
       },
       (err) => setDataError(extractUserFacingError(err)),
     )
-    return unsub
+    return () => {
+      unsub()
+      setWorkspace(null)
+    }
   }, [isLeaderActive])
 
   useEffect(() => {
@@ -259,7 +264,9 @@ function AuthenticatedWorkspace() {
 
     let cancelled = false
     setSeedBusy(true)
-    ensureOnlyLoveShare2019Directory(leaderActor)
+    const syncTask = ensureOnlyLoveShare2019Directory(leaderActor)
+    autoSyncPromiseRef.current = syncTask
+    syncTask
       .then((res) => {
         if (cancelled || !res) return
         if (res.familiesAdded > 0 || res.membersAdded > 0) {
@@ -270,6 +277,9 @@ function AuthenticatedWorkspace() {
         if (!cancelled) setDataError(extractUserFacingError(err))
       })
       .finally(() => {
+        if (autoSyncPromiseRef.current === syncTask) {
+          autoSyncPromiseRef.current = null
+        }
         if (!cancelled) setSeedBusy(false)
       })
 
@@ -984,12 +994,16 @@ function AuthenticatedWorkspace() {
               workspace={workspace}
               onAddMember={async (input) => {
                 const existingCodes = workspace.members
-                  .map((m) => m.memberCode)
+                  .map((m) => resolveMemberCode(m.id, m.memberCode))
                   .filter((c): c is string => Boolean(c))
                 const created = await runAction(() =>
                   addMemberRecord(actor, input, existingCodes),
                 )
-                setFeedback(`Added ${input.fullName.trim()} (#${created.memberCode}).`)
+                setFeedback(
+                  created.queuedOffline
+                    ? `Added ${input.fullName.trim()} (#${created.memberCode}) — saved offline and will sync automatically.`
+                    : `Added ${input.fullName.trim()} (#${created.memberCode}).`,
+                )
               }}
               onUpdateMember={async (input) => {
                 const prevMember = workspace.members.find((m) => m.id === input.memberId)
@@ -1001,6 +1015,40 @@ function AuthenticatedWorkspace() {
                     onlyFamilyIds: [prevMember?.familyId],
                   },
                 )
+              }}
+              onFetchLatestDirectory={async () => {
+                if (autoSyncPromiseRef.current) {
+                  try {
+                    await autoSyncPromiseRef.current
+                  } catch {
+                    // Proceed to read current Firestore state even if background sync errored
+                  }
+                }
+                const live = await loadLatestDirectorySnapshotFromFirestore()
+                setWorkspace((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        families: live.families,
+                        members: live.members,
+                        parentAssignments: live.parentAssignments,
+                        semesters: live.semesters,
+                      }
+                    : prev,
+                )
+                const semesterLabel =
+                  live.semesters.find((s) => s.status === 'active')?.name ??
+                  live.semesters[0]?.name ??
+                  'Love Share 2019'
+                return {
+                  groups: buildWorkspaceMemberIdGroups({
+                    families: live.families,
+                    members: live.members,
+                    parentAssignments: live.parentAssignments,
+                    resolveCode: resolveMemberCode,
+                  }),
+                  semesterLabel,
+                }
               }}
             />
           ) : null}

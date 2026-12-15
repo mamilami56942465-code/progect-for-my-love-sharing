@@ -1,15 +1,17 @@
 import { useMemo, useState, type FormEvent } from 'react'
-import { Download, FileText, Phone, Plus, Printer, Search } from 'lucide-react'
+import { FileText, Phone, Plus, Search } from 'lucide-react'
 import type { LeaderWorkspaceData, MemberDoc } from '../firebase/types'
 import { AccessibleDialog } from './AccessibleDialog'
-import { formatAddisDateTime, todayAddisIsoDate } from '../data/dateUtils'
+import { MemberIdDocumentPage } from './MemberIdDocumentPage'
+import { formatAddisDateTime } from '../data/dateUtils'
 import {
   computeMemberPointsBalance,
   DEFAULT_MEMBER_STARTING_POINTS,
   isPolicyConfigured,
   PARTICIPATION_STATUS_LABELS,
 } from '../data/competitionPolicy'
-import { buildPrintableIdDocumentHtml, resolveMemberCode } from '../data/memberCodeModel'
+import { resolveMemberCode } from '../data/memberCodeModel'
+import { buildWorkspaceMemberIdGroups, type MemberIdDocGroup } from '../data/memberIdDocument'
 
 type MemberFilterTab = 'all' | 'active' | 'inactive' | 'unassigned'
 
@@ -22,12 +24,17 @@ type LeaderMembersViewProps = {
     phoneNumber: string
     status: 'active' | 'inactive'
   }) => Promise<void>
+  onFetchLatestDirectory?: () => Promise<{
+    groups: MemberIdDocGroup[]
+    semesterLabel?: string
+  } | null>
 }
 
 export function LeaderMembersView({
   workspace,
   onAddMember,
   onUpdateMember,
+  onFetchLatestDirectory,
 }: LeaderMembersViewProps) {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<MemberFilterTab>('all')
@@ -110,85 +117,21 @@ export function LeaderMembersView({
       })
   }, [workspace.members, workspace.memberPrivateMap, familyNameById, memberCodeById, search, filter])
 
-  const idSheetGroups = useMemo(() => {
-    const groups: Array<{
-      familyName: string
-      parentsLabel: string
-      members: Array<{ code: string; fullName: string }>
-    }> = []
+  const idSheetGroups = useMemo(
+    () =>
+      buildWorkspaceMemberIdGroups({
+        families: workspace.families,
+        members: workspace.members,
+        parentAssignments: workspace.parentAssignments,
+        resolveCode: resolveMemberCode,
+      }),
+    [workspace.families, workspace.members, workspace.parentAssignments],
+  )
 
-    const activeFamilies = workspace.families
-      .filter((f) => f.status === 'active')
-      .sort((a, b) => a.name.localeCompare(b.name))
-
-    for (const fam of activeFamilies) {
-      const famMembers = workspace.members
-        .filter((m) => m.status === 'active' && m.familyId === fam.id)
-        .map((m) => ({
-          code: memberCodeById.get(m.id) ?? '---',
-          fullName: m.fullName,
-        }))
-        .sort((a, b) => a.code.localeCompare(b.code))
-
-      if (famMembers.length === 0) continue
-
-      const parentsLabel = workspace.parentAssignments
-        .filter((p) => p.familyId === fam.id && p.status === 'current')
-        .map((p) => p.parentName)
-        .join(' & ')
-
-      groups.push({ familyName: fam.name, parentsLabel, members: famMembers })
-    }
-
-    const unassigned = workspace.members
-      .filter((m) => m.status === 'active' && !m.familyId)
-      .map((m) => ({
-        code: memberCodeById.get(m.id) ?? '---',
-        fullName: m.fullName,
-      }))
-      .sort((a, b) => a.code.localeCompare(b.code))
-
-    if (unassigned.length > 0) {
-      groups.push({ familyName: 'Unassigned', parentsLabel: '', members: unassigned })
-    }
-
-    return groups
-  }, [workspace.families, workspace.members, workspace.parentAssignments, memberCodeById])
-
-  const handleDownloadIdHtml = () => {
-    const today = todayAddisIsoDate()
-    const html = buildPrintableIdDocumentHtml({
-      title: 'Love Sharing — Member IDs',
-      generatedDate: today,
-      groups: idSheetGroups,
-    })
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `love-sharing-member-ids-${today}.html`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
-  const handleDownloadIdCsv = () => {
-    const today = todayAddisIsoDate()
-    const rows = ['ID,Member,Family']
-    for (const g of idSheetGroups) {
-      for (const m of g.members) {
-        const safeName = `"${m.fullName.replace(/"/g, '""')}"`
-        const safeFam = `"${g.familyName.replace(/"/g, '""')}"`
-        rows.push(`${m.code},${safeName},${safeFam}`)
-      }
-    }
-    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `love-sharing-member-ids-${today}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+  const activeSemesterName =
+    workspace.semesters.find((s) => s.status === 'active')?.name ??
+    workspace.semesters[0]?.name ??
+    'Love Share 2019'
 
   const openAddDialog = () => {
     setFullName('')
@@ -297,9 +240,10 @@ export function LeaderMembersView({
             type="button"
             className="ls-btn ls-btn-ghost ls-btn-sm"
             onClick={() => setIdSheetOpen(true)}
+            data-testid="open-id-document-btn"
           >
             <FileText size={15} aria-hidden="true" />
-            <span>ID Sheet</span>
+            <span>ID Document</span>
           </button>
           <button type="button" className="ls-btn ls-btn-primary ls-btn-sm" onClick={openAddDialog}>
             <Plus size={15} aria-hidden="true" />
@@ -454,62 +398,17 @@ export function LeaderMembersView({
         )}
       </section>
 
-      <AccessibleDialog
-        open={idSheetOpen}
-        title="3-Digit ID Document"
-        size="wide"
-        onClose={() => setIdSheetOpen(false)}
-      >
-        <div className="ls-view-stack">
-          <div className="ls-inline-actions">
-            <button
-              type="button"
-              className="ls-btn ls-btn-primary ls-btn-sm"
-              onClick={handleDownloadIdHtml}
-            >
-              <Download size={15} aria-hidden="true" />
-              <span>HTML Sheet</span>
-            </button>
-            <button
-              type="button"
-              className="ls-btn ls-btn-ghost ls-btn-sm"
-              onClick={handleDownloadIdCsv}
-            >
-              <Download size={15} aria-hidden="true" />
-              <span>CSV</span>
-            </button>
-            <button
-              type="button"
-              className="ls-btn ls-btn-ghost ls-btn-sm"
-              onClick={() => window.print()}
-            >
-              <Printer size={15} aria-hidden="true" />
-              <span>Print</span>
-            </button>
-          </div>
-
-          <div className="ls-id-sheet-scroll">
-            {idSheetGroups.map((group) => (
-              <div key={group.familyName} className="ls-id-group">
-                <div className="ls-id-group-head">
-                  <h3 className="ls-sublabel">{group.familyName}</h3>
-                  {group.parentsLabel ? (
-                    <span className="ls-muted-sm">{group.parentsLabel}</span>
-                  ) : null}
-                </div>
-                <ul className="ls-id-rows">
-                  {group.members.map((m) => (
-                    <li key={`${group.familyName}-${m.code}-${m.fullName}`} className="ls-id-row">
-                      <span className="ls-mono ls-id-cell">{m.code}</span>
-                      <span className="ls-row-title">{m.fullName}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
+      {idSheetOpen ? (
+        <div className="ls-doc-fullscreen-layer" role="dialog" aria-label="Official Member ID Directory">
+          <MemberIdDocumentPage
+            groups={idSheetGroups}
+            semesterLabel={activeSemesterName}
+            backLabel="Back to Members"
+            onBack={() => setIdSheetOpen(false)}
+            onFetchLatestDirectory={onFetchLatestDirectory}
+          />
         </div>
-      </AccessibleDialog>
+      ) : null}
 
       <AccessibleDialog open={addOpen} title="Add member" onClose={() => setAddOpen(false)}>
         <form className="ls-form" onSubmit={handleAddSubmit}>

@@ -15,6 +15,7 @@ import {
   type DocumentData,
 } from 'firebase/firestore'
 import { db } from '../firebase/config'
+import { isOfflineOrUnavailableError } from '../firebase/offlineUtils'
 import type { ActorInfo } from '../firebase/repository'
 import type { FamilyDoc, MemberDoc } from '../firebase/types'
 import { DEFAULT_SEASON_1_SEED, SEASON_1_MYSTERIES } from './catalog'
@@ -989,6 +990,46 @@ export async function ensureSeason1MysteryQuestReady(
       }
     }
 
+    // Auto-enroll newly added or transferred active family members into open unsubmitted sessions
+    // so they immediately receive their unique clue without waiting for next week.
+    const openSessions = existingSessions.filter(
+      (s) => (s.status === 'active' || s.status === 'scheduled') && !s.submittedAt,
+    )
+    for (const sess of openSessions) {
+      const missingMembers = members.filter(
+        (m) =>
+          m.status === 'active' &&
+          m.familyId === sess.familyId &&
+          !sess.participantMemberIds.includes(m.id),
+      )
+      if (missingMembers.length === 0) continue
+      try {
+        let currentSession = sess
+        for (const member of missingMembers) {
+          const clueSnap = await getDocs(collection(db, 'mysterySessions', sess.id, 'clues'))
+          const existingClues = clueSnap.docs.map((d) => mapClueDoc(d.id, d.data()))
+          await addLateMemberToSessionRecord({
+            session: currentSession,
+            existingClues,
+            member: {
+              memberId: member.id,
+              fullName: member.fullName,
+              memberCode: member.memberCode ?? null,
+            },
+          })
+          currentSession = {
+            ...currentSession,
+            participantMemberIds: Array.from(
+              new Set([...currentSession.participantMemberIds, member.id]),
+            ),
+            totalCluesCount: Math.min(30, currentSession.totalCluesCount + 1),
+          }
+        }
+      } catch {
+        // Non-blocking late-member enrollment check
+      }
+    }
+
     // Ensure every active family has a mysteryCampusBoard card synced
     const boardSnap = await getDocs(collection(db, 'mysteryCampusBoard'))
     const existingBoardIds = new Set(boardSnap.docs.map((d) => d.id))
@@ -1216,8 +1257,15 @@ export async function scheduleMysterySessionRecord(
     }
   }
 
-  const existingBoardSnap = await getDoc(doc(db, 'mysteryCampusBoard', payload.family.id))
-  const existingBoard = existingBoardSnap.exists() ? existingBoardSnap.data() : null
+  let existingBoard: DocumentData | null = null
+  try {
+    const existingBoardSnap = await getDoc(doc(db, 'mysteryCampusBoard', payload.family.id))
+    existingBoard = existingBoardSnap.exists() ? existingBoardSnap.data() : null
+  } catch (probeErr) {
+    if (!isOfflineOrUnavailableError(probeErr)) {
+      throw probeErr
+    }
+  }
   const solvedCount = payload.existingHistory.filter(
     (h) => h.familyId === payload.family.id && h.isCorrect,
   ).length

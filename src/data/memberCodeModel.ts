@@ -13,7 +13,11 @@ import {
   getPointsForParticipationStatus,
   isPolicyConfigured,
 } from './competitionPolicy'
-import { LOVE_SHARE_2019_GROUPS } from './loveShare2019Directory'
+import {
+  LOVE_SHARE_2019_GROUPS,
+  LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP,
+} from './loveShare2019Directory'
+import { buildMemberIdEditorialHtml } from './memberIdDocument'
 
 export type PortalParentSummary = {
   name: string
@@ -180,14 +184,27 @@ export function hasPortalSnapshotChanged(
   return stableSerialize(existingComparable) !== stableSerialize(nextComparable)
 }
 
+const RETIRED_CANONICAL_CODE_SLOTS = new Set(
+  Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((entry) => entry.retiredCode),
+)
+
 /**
- * Deterministic 3-digit codes for every member in the Love Share 2019 directory:
- * - Original 78 members keep stable codes 101–178
- * - Newly added members (Clev + 18 parents) receive sequential codes 179–197 by addedOrder
+ * Deterministic 3-digit codes for every member in the Love Share 2019 directory.
+ * Skips retired duplicate slots (101, 115, 171, 199) so every surviving member
+ * keeps their exact original 3-digit login code without shifting.
  */
 export function getLoveShare2019CodeMap(): Record<string, string> {
   const map: Record<string, string> = {}
   let nextNum = 101
+  const nextAvailableCode = (): string => {
+    while (RETIRED_CANONICAL_CODE_SLOTS.has(String(nextNum).padStart(3, '0'))) {
+      nextNum += 1
+    }
+    const code = String(nextNum).padStart(3, '0')
+    nextNum += 1
+    return code
+  }
+
   const newlyAdded: Array<{ id: string; addedOrder: number }> = []
 
   for (const group of LOVE_SHARE_2019_GROUPS) {
@@ -195,16 +212,14 @@ export function getLoveShare2019CodeMap(): Record<string, string> {
       if (typeof member.addedOrder === 'number') {
         newlyAdded.push({ id: member.id, addedOrder: member.addedOrder })
       } else {
-        map[member.id] = String(nextNum).padStart(3, '0')
-        nextNum += 1
+        map[member.id] = nextAvailableCode()
       }
     }
   }
 
   newlyAdded.sort((a, b) => a.addedOrder - b.addedOrder)
   for (const entry of newlyAdded) {
-    map[entry.id] = String(nextNum).padStart(3, '0')
-    nextNum += 1
+    map[entry.id] = nextAvailableCode()
   }
 
   return map
@@ -325,17 +340,21 @@ export function computeMemberPortalSnapshot(params: {
     ? families.find((f) => f.id === effectiveFamilyId) ?? null
     : null
 
+  const memberById = new Map(members.map((m) => [m.id, m]))
   const currentFamilyParents = ownFamily
     ? parentAssignments.filter((p) => p.familyId === ownFamily.id && p.status === 'current')
     : []
 
   const parents: PortalParentSummary[] = currentFamilyParents
     .slice()
+    .map((p) => ({
+      name: (p.memberId ? memberById.get(p.memberId)?.fullName : null) || p.parentName,
+      role: p.role,
+    }))
     .sort((a, b) =>
-      a.role === 'father' ? -1 : b.role === 'father' ? 1 : a.parentName.localeCompare(b.parentName),
+      a.role === 'father' ? -1 : b.role === 'father' ? 1 : a.name.localeCompare(b.name),
     )
     .slice(0, 10)
-    .map((p) => ({ name: p.parentName, role: p.role }))
 
   const familyMembers: PortalFamilyMemberSummary[] = ownFamily
     ? members
@@ -488,14 +507,7 @@ export type PrintableIdEntry = {
   parentsLabel: string
 }
 
-function escapeHtml(raw: string): string {
-  return raw
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
+
 
 /**
  * Generates a clean, printable HTML document listing each member's unique 3-digit login ID,
@@ -510,92 +522,15 @@ export function buildPrintableIdDocumentHtml(params: {
     members: Array<{ code: string; fullName: string }>
   }>
 }): string {
-  const sections = params.groups
-    .map((group) => {
-      const rows = group.members
-        .map(
-          (m) => `
-            <tr>
-              <td class="code">${escapeHtml(m.code)}</td>
-              <td class="name">${escapeHtml(m.fullName)}</td>
-              <td class="family">${escapeHtml(group.familyName)}</td>
-            </tr>`,
-        )
-        .join('')
-      return `
-        <section class="group">
-          <div class="group-head">
-            <h2>${escapeHtml(group.familyName)}</h2>
-            ${group.parentsLabel ? `<span class="parents">${escapeHtml(group.parentsLabel)}</span>` : ''}
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th style="width:92px">ID</th>
-                <th>Member</th>
-                <th style="width:36%">Family</th>
-              </tr>
-            </thead>
-            <tbody>${rows}</tbody>
-          </table>
-        </section>`
-    })
-    .join('')
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>${escapeHtml(params.title)}</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 28px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      color: #111815;
-      background: #ffffff;
-    }
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      border-bottom: 2px solid #143a2f;
-      padding-bottom: 12px;
-      margin-bottom: 24px;
-    }
-    h1 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
-    .date { font-size: 12px; color: #52615b; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-    .group { break-inside: avoid; margin-bottom: 22px; }
-    .group-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 8px;
-    }
-    .group-head h2 { margin: 0; font-size: 14px; color: #143a2f; }
-    .parents { font-size: 12px; color: #52615b; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #e2e7e4; }
-    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #52615b; background: #f6f7f6; }
-    .code {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-weight: 700;
-      font-size: 14px;
-      letter-spacing: 0.08em;
-      color: #143a2f;
-    }
-    @media print {
-      body { padding: 12px; }
-    }
-  </style>
-</head>
-<body>
-  <header>
-    <h1>${escapeHtml(params.title)}</h1>
-    <span class="date">${escapeHtml(params.generatedDate)}</span>
-  </header>
-  ${sections}
-</body>
-</html>`
+  return buildMemberIdEditorialHtml({
+    title: params.title,
+    generatedDate: params.generatedDate,
+    groups: params.groups.map((g, i) => ({
+      id: `group-${i + 1}`,
+      groupNumber: i + 1,
+      familyName: g.familyName,
+      parentsLabel: g.parentsLabel,
+      members: g.members,
+    })),
+  })
 }

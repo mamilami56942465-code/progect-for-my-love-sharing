@@ -2079,3 +2079,757 @@ a:focus-visible {
   margin-bottom: 10px;
 }
 
+/* ============================================================================
+   OFFICIAL MEMBER ID DIRECTORY & TELEGRAM EDITORIAL STUDIO
+   Museum / Institutional Archival Paper Aesthetic (60-30-10)
+   ============================================================================ */
+.ls-doc-page {
+  min-height: 100vh;
+  background: #f3efe6;
+  color: #1c1917;
+  font-family: 'Plus Jakarta Sans', 'Noto Sans Ethiopic', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.ls-doc-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 12px 28px;
+  background: rgba(251, 249, 245, 0.94);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid #dfd8ca;
+}
+
+.ls-doc-topbar-left,
+.ls-doc-topbar-right {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.ls-doc-wordmark {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 19px;
+  font-weight: 700;
+  color: #143a2f;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.ls-doc-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d6cebe;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1c1917;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.ls-doc-back-btn:hover {
+  background: #f7f4ee;
+  border-color: #143a2f;
+}
+
+.ls-doc-topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.ls-doc-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  padding: 6px 2px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #5c554c;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+  border-bottom: 1.5px solid transparent;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.ls-doc-nav-link:hover:not(:disabled),
+.ls-doc-nav-link-active {
+  color: #143a2f;
+  border-bottom-color: #9a723a;
+}
+
+.ls-doc-nav-link:disabled,
+.ls-doc-primary-cta:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ls-doc-primary-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 18px;
+  border: 1px solid #143a2f;
+  border-radius: 8px;
+  background: #143a2f;
+  color: #fbf9f5;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 160ms ease, transform 140ms ease;
+}
+
+.ls-doc-primary-cta:hover:not(:disabled) {
+  background: #0e2b22;
+}
+
+.ls-doc-primary-cta:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.ls-doc-canvas {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 32px 24px 64px;
+}
+
+.ls-doc-sheet {
+  background: #fbf9f5;
+  border: 1px solid #d6cebe;
+  box-shadow: 0 24px 60px -32px rgba(20, 58, 47, 0.22);
+  padding: 40px 44px 44px;
+}
+
+/* Editorial Masthead with Engraved Botanical & Ethiopian Filigree Frame */
+.ls-doc-masthead {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #d6cebe;
+  background: #fbf9f5;
+  padding: 52px 40px 44px;
+  text-align: center;
+  margin-bottom: 28px;
+}
+
+.ls-doc-masthead-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.06);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.ls-doc-masthead-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse 74% 82% at 50% 50%,
+    rgba(251, 249, 245, 0.96) 0%,
+    rgba(251, 249, 245, 0.9) 62%,
+    rgba(251, 249, 245, 0.34) 100%
+  );
+  pointer-events: none;
+}
+
+.ls-doc-masthead-inner {
+  position: relative;
+  z-index: 1;
+  max-width: 680px;
+  margin: 0 auto;
+}
+
+.ls-doc-kicker {
+  margin: 0 0 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: #8a622a;
+}
+
+.ls-doc-title {
+  margin: 0 0 10px;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: clamp(2rem, 3.6vw, 3.05rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  color: #143a2f;
+  text-wrap: balance;
+}
+
+.ls-doc-amharic-sub {
+  margin: 0 0 16px;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: #2f2a24;
+}
+
+.ls-doc-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  padding: 12px 0;
+  border-top: 1px solid #dfd8ca;
+  border-bottom: 1px solid #dfd8ca;
+  margin-bottom: 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #575047;
+}
+
+.ls-doc-lead {
+  margin: 0 auto;
+  max-width: 600px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: #3d3730;
+}
+
+/* Status Notice */
+.ls-doc-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 22px;
+  background: #edf4f0;
+  border: 1px solid #bdd4c8;
+  color: #143a2f;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.ls-doc-status-close {
+  border: none;
+  background: transparent;
+  color: #143a2f;
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ls-doc-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 8px 13px;
+  border: 1px solid #d6cebe;
+  border-radius: 7px;
+  background: #fbf9f5;
+  color: #1c1917;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.ls-doc-tool-btn:hover:not(:disabled) {
+  background: #f1ece1;
+  border-color: #143a2f;
+}
+
+.ls-doc-tool-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Telegram Preview Drawer */
+.ls-doc-telegram-preview {
+  background: #ffffff;
+  border: 1px solid #d6cebe;
+  padding: 20px 24px;
+  margin-bottom: 24px;
+}
+
+.ls-doc-telegram-preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ls-doc-preview-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 700;
+  color: #1c1917;
+}
+
+.ls-doc-preview-sub {
+  margin: 0;
+  font-size: 13px;
+  color: #5c554c;
+}
+
+.ls-doc-preview-btns {
+  display: flex;
+  gap: 8px;
+}
+
+.ls-doc-telegram-code {
+  margin: 0;
+  padding: 16px 18px;
+  max-height: 360px;
+  overflow: auto;
+  background: #f7f4ee;
+  border: 1px solid #e5dfd3;
+  font-family: 'IBM Plex Mono', 'Noto Sans Ethiopic', monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #1c1917;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Search & Chapter Index Rail */
+.ls-doc-finder {
+  margin-bottom: 26px;
+}
+
+.ls-doc-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.ls-doc-search-wrap {
+  position: relative;
+  flex: 1 1 320px;
+  max-width: 520px;
+}
+
+.ls-doc-search-icon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #6b6359;
+  pointer-events: none;
+}
+
+.ls-doc-search-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 38px 10px 40px;
+  border: 1px solid #d6cebe;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1c1917;
+  font-size: 14.5px;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ls-doc-search-input:focus {
+  outline: none;
+  border-color: #143a2f;
+  box-shadow: 0 0 0 3px rgba(20, 58, 47, 0.12);
+}
+
+.ls-doc-search-clear {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: #6b6359;
+  cursor: pointer;
+  padding: 6px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ls-doc-finder-count {
+  margin: 0;
+  font-size: 13px;
+  color: #5c554c;
+  font-variant-numeric: tabular-nums;
+}
+
+.ls-doc-chapter-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 0 6px;
+  scrollbar-width: thin;
+}
+
+.ls-doc-chapter-btn {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid #dfd8ca;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #524b42;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.ls-doc-chapter-btn:hover {
+  border-color: #143a2f;
+  color: #143a2f;
+}
+
+.ls-doc-chapter-active {
+  background: #143a2f;
+  border-color: #143a2f;
+  color: #fbf9f5;
+}
+
+.ls-doc-chapter-active:hover {
+  color: #ffffff;
+}
+
+/* Family Editorial Spread Cards */
+.ls-doc-families {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.ls-doc-family-card {
+  background: #ffffff;
+  border: 1px solid #dfd8ca;
+  break-inside: avoid;
+}
+
+.ls-doc-family-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+  padding: 16px 22px;
+  background: #143a2f;
+  color: #fbf9f5;
+  border-bottom: 2.5px solid #9a723a;
+}
+
+.ls-doc-family-heading-group {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+}
+
+.ls-doc-family-index {
+  font-family: 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  font-weight: 600;
+  color: #dfc492;
+  letter-spacing: 0.08em;
+}
+
+.ls-doc-family-title {
+  margin: 0;
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #ffffff;
+}
+
+.ls-doc-family-meta {
+  margin: 4px 0 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #d6e3dc;
+}
+
+.ls-doc-family-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ls-doc-head-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px solid rgba(223, 196, 146, 0.42);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fbf9f5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ls-doc-head-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #dfc492;
+}
+
+/* 2-Column Tabular Member Ledger */
+.ls-doc-ledger {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.ls-doc-entry {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 22px;
+  border-bottom: 1px solid #efeae0;
+  transition: background-color 140ms ease;
+}
+
+.ls-doc-entry:nth-child(odd) {
+  border-right: 1px solid #efeae0;
+}
+
+.ls-doc-entry:hover {
+  background: #faf7f1;
+}
+
+.ls-doc-code-plate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #cddbd3;
+  border-radius: 6px;
+  background: #eef4f0;
+  color: #143a2f;
+  font-family: 'IBM Plex Mono', monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.ls-doc-code-plate:hover {
+  background: #143a2f;
+  border-color: #143a2f;
+  color: #fbf9f5;
+}
+
+.ls-doc-code-copied {
+  background: #143a2f;
+  border-color: #143a2f;
+  color: #dfc492;
+}
+
+.ls-doc-entry-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14.5px;
+  line-height: 1.35;
+}
+
+.ls-doc-member-name {
+  font-weight: 600;
+  color: #1c1917;
+}
+
+.ls-doc-parent-role {
+  font-size: 12px;
+  font-weight: 700;
+  color: #8a622a;
+  letter-spacing: 0.03em;
+}
+
+.ls-doc-signin-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid #d6cebe;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #143a2f;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.ls-doc-signin-btn:hover {
+  background: #143a2f;
+  border-color: #143a2f;
+  color: #fbf9f5;
+}
+
+.ls-doc-empty {
+  padding: 40px 24px;
+  text-align: center;
+  background: #ffffff;
+  border: 1px solid #dfd8ca;
+  color: #5c554c;
+}
+
+.ls-doc-footer {
+  margin-top: 32px;
+  padding-top: 16px;
+  border-top: 1px solid #d6cebe;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: #6b6359;
+}
+
+@media (max-width: 900px) {
+  .ls-doc-topbar {
+    padding: 10px 16px;
+    gap: 12px;
+  }
+
+  .ls-doc-topbar-nav {
+    display: none;
+  }
+
+  .ls-doc-canvas {
+    padding: 16px 12px 48px;
+  }
+
+  .ls-doc-sheet {
+    padding: 20px 16px 28px;
+  }
+
+  .ls-doc-masthead {
+    padding: 32px 18px 28px;
+  }
+
+  .ls-doc-masthead-scrim {
+    background: radial-gradient(
+      ellipse 88% 88% at 50% 50%,
+      rgba(251, 249, 245, 0.97) 0%,
+      rgba(251, 249, 245, 0.93) 68%,
+      rgba(251, 249, 245, 0.68) 100%
+    );
+  }
+
+  .ls-doc-ledger {
+    grid-template-columns: 1fr;
+  }
+
+  .ls-doc-entry:nth-child(odd) {
+    border-right: none;
+  }
+
+  .ls-doc-entry {
+    padding: 10px 14px;
+  }
+}
+
+@media print {
+  .ls-doc-no-print {
+    display: none !important;
+  }
+
+  .ls-doc-page {
+    background: #ffffff !important;
+  }
+
+  .ls-doc-canvas {
+    max-width: none;
+    padding: 0;
+  }
+
+  .ls-doc-sheet {
+    border: none;
+    box-shadow: none;
+    background: #ffffff;
+    padding: 0;
+  }
+
+  .ls-doc-masthead {
+    border: 1px solid #143a2f;
+    padding: 24px 20px;
+    margin-bottom: 18px;
+  }
+
+  .ls-doc-family-head {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .ls-doc-code-plate {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .ls-doc-ledger {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+
+  .ls-doc-entry:nth-child(odd) {
+    border-right: 1px solid #efeae0 !important;
+  }
+
+  .ls-doc-fullscreen-layer {
+    position: static !important;
+    overflow: visible !important;
+  }
+
+  body:has(.ls-doc-fullscreen-layer) .ls-shell > aside,
+  body:has(.ls-doc-fullscreen-layer) .ls-shell > .ls-main > header,
+  body:has(.ls-doc-fullscreen-layer) .ls-view-stack > :not(.ls-doc-fullscreen-layer) {
+    display: none !important;
+  }
+}
+
+.ls-doc-fullscreen-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  overflow-y: auto;
+  background: #f3efe6;
+}
+
+
+

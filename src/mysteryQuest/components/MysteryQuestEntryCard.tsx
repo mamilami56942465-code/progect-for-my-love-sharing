@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Coffee, Compass, History, Sparkles } from 'lucide-react'
-import { NATURAL_CATEGORY_LABELS, NATURAL_DIFFICULTY_LABELS } from '../gameFlow'
+import { NATURAL_DIFFICULTY_LABELS } from '../gameFlow'
 import type {
   MysteryCampusCheerDoc,
   MysteryCampusFamilyCardDoc,
@@ -46,7 +46,7 @@ export function MysteryQuestEntryCard({
         {!imgFailed ? (
           <img
             src={backdropSrc}
-            alt="የሳምንቱ የቤተሰብ ሚስጥር ጨዋታ ምስል"
+            alt="የሳምንቱ የቤተሰብ ሚስጥር ጨዋታ"
             referrerPolicy="no-referrer"
             className="mq-entry-bg-img"
             onError={() => setImgFailed(true)}
@@ -62,9 +62,9 @@ export function MysteryQuestEntryCard({
             <span>
               የሳምንቱ ሚስጥር
               {activeSession
-                ? ` · ሳምንት ${activeSession.weekNumber} · ${NATURAL_CATEGORY_LABELS[activeSession.briefingSnapshot.category]} · ${NATURAL_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]}`
+                ? ` · ሳምንት ${activeSession.weekNumber} · ${NATURAL_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]}`
                 : completedCount > 0
-                  ? ` · ${completedCount} ሚስጥሮች ተፈተዋል`
+                  ? ` · 🔥 ${completedCount} ተፈተዋል`
                   : ''}
             </span>
           </div>
@@ -74,15 +74,15 @@ export function MysteryQuestEntryCard({
               <h3 className="mq-entry-title">{activeSession.briefingSnapshot.title}</h3>
               <p className="mq-entry-piece-line">
                 <span>
-                  {activeSession.totalCluesCount} ልዩ ቁራጮች · ሁሉም አባል አስፈላጊ ነው · 5 ደረጃዎች
+                  🧩 {activeSession.totalCluesCount} ልዩ ቁራጮች · ፊት ለፊት የሚፈታ ጨዋታ
                 </span>
               </p>
               <p className="mq-entry-desc">
                 {isDone
-                  ? 'እውነቱ ተገልጧል! የመጽሐፍ ቅዱስ መርሑንና የሕይወት ትምህርት ካርዶቹን ከቤተሰብህ ጋር ክፈቱ።'
+                  ? 'እውነቱ ተገልጧል! የልብ ውይይት ካርዶቹን ከቤተሰብህ ጋር ክፈቱ።'
                   : isTableOpen
-                    ? 'የቤተሰብ የምርመራ ሰሌዳ ተከፍቷል — ሁሉም ቁራጩን እያጋራ ካርዶቹን ገልብጡ!'
-                    : 'የታሸገው ቁራጭህ ደርሷል! ማኅተሙን ስበርና ቡና ወይም ስብሰባ ላይ ፊት ለፊት ከቤተሰብህ ጋር አገናኙ።'}
+                    ? 'ጠረጴዛው ተከፍቷል — ሁላችሁም ፍንጫችሁን እየገለበጣችሁ ተጠርጣሪውን አጣሩ!'
+                    : 'የታሸገው ቁራጭህ ደርሷል! ማኅተሙን ስበርና ቡና ላይ ከቤተሰብህ ጋር ፍታው።'}
               </p>
 
               <div className="mq-entry-footer">
@@ -101,10 +101,10 @@ export function MysteryQuestEntryCard({
                   )}
                   <span>
                     {isDone
-                      ? 'እውነቱንና ትምህርቱን ክፈት'
+                      ? 'እውነቱንና ውይይቱን ክፈት'
                       : isTableOpen
-                        ? 'ወደ ምርመራ ሰሌዳ ግባ'
-                        : 'የታሸገውን ሚስጥር ክፈት'}
+                        ? 'ወደ ጨዋታው ጠረጴዛ ግባ'
+                        : 'ማኅተሙን ክፈት'}
                   </span>
                   <ArrowRight size={16} aria-hidden="true" />
                 </button>
@@ -114,7 +114,7 @@ export function MysteryQuestEntryCard({
             <>
               <h3 className="mq-entry-title">የ{familyName || 'ቤተሰባችሁ'} ሳምንታዊ ሚስጥር</h3>
               <p className="mq-entry-desc">
-                አንድ ሚስጥር፣ የተለያዩ ፍንጮች — ቡና ወይም ስብሰባ ላይ ፊት ለፊት ተገናኝተን የምንፈታው የሕብረት ጨዋታ።
+                አንድ ሚስጥር፣ የተለያዩ ቁራጮች — ቡና ላይ ፊት ለፊት ተገናኝተን የምንፈታው ጨዋታ።
               </p>
 
               <div className="mq-entry-footer">
@@ -125,7 +125,7 @@ export function MysteryQuestEntryCard({
                   data-testid="open-mystery-quest-btn"
                 >
                   <History size={16} aria-hidden="true" />
-                  <span>አጨዋወቱን እይ</span>
+                  <span>ጨዋታውን ክፈት</span>
                   <ArrowRight size={16} aria-hidden="true" />
                 </button>
               </div>

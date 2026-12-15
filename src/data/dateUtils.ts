@@ -66,3 +66,46 @@ export function isValidTimeOfDay(value: string): boolean {
   const minute = Number(match[2])
   return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
 }
+
+function getAddisDateParts(now: Date): {
+  year: string
+  month: string
+  day: string
+  hour: string
+  minute: string
+  second: string
+} {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: DISPLAY_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now)
+
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? '00'
+
+  return {
+    year: pick('year'),
+    month: pick('month'),
+    day: pick('day'),
+    hour: pick('hour'),
+    minute: pick('minute'),
+    second: pick('second'),
+  }
+}
+
+export function formatAddisIssuedDateTime(now: Date = new Date()): string {
+  const p = getAddisDateParts(now)
+  return `${p.year}-${p.month}-${p.day} · ${p.hour}:${p.minute}`
+}
+
+export function formatAddisTimestampForFilename(now: Date = new Date()): string {
+  const p = getAddisDateParts(now)
+  return `${p.year}-${p.month}-${p.day}-${p.hour}${p.minute}${p.second}`
+}
+

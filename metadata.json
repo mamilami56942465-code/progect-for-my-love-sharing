@@ -1,5 +1,8 @@
 {
   "name": "Love Sharing — AMUECSF",
   "description": "Fellowship member, family, parent-responsibility, and participation stewardship application for the Arba Minch University Christian Students Fellowship (AMUECSF) Love Sharing Department.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

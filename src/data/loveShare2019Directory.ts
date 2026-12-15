@@ -32,7 +32,6 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-par-g1-2', familyId: 'ls2019-fam-1', memberId: 'ls2019-mem-p1-2', parentName: 'Tade', role: 'mother', phoneNumber: '0946135704' },
     ],
     members: [
-      { id: 'ls2019-mem-g1-01', familyId: 'ls2019-fam-1', fullName: 'Thoone (Batch 18)', phoneNumber: null },
       { id: 'ls2019-mem-g1-02', familyId: 'ls2019-fam-1', fullName: 'Abeni (Batch 18)', phoneNumber: '0912256511' },
       { id: 'ls2019-mem-g1-03', familyId: 'ls2019-fam-1', fullName: 'Etsub (Batch 18)', phoneNumber: '0904825253' },
       { id: 'ls2019-mem-g1-04', familyId: 'ls2019-fam-1', fullName: 'Nati (Batch 18)', phoneNumber: '0951343770' },
@@ -58,7 +57,6 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g2-02', familyId: 'ls2019-fam-2', fullName: 'Eyob (Batch 18)', phoneNumber: '0927144286' },
       { id: 'ls2019-mem-g2-03', familyId: 'ls2019-fam-2', fullName: 'Nohamin (Batch 18)', phoneNumber: '0967587610' },
       { id: 'ls2019-mem-g2-04', familyId: 'ls2019-fam-2', fullName: 'Thihon (Batch 18)', phoneNumber: '0941108950' },
-      { id: 'ls2019-mem-g2-05', familyId: 'ls2019-fam-2', fullName: 'Mahi (Batch 17)', phoneNumber: '0964520010' },
       { id: 'ls2019-mem-g2-06', familyId: 'ls2019-fam-2', fullName: 'Pawlos (Batch 17)', phoneNumber: '0961496885' },
       { id: 'ls2019-mem-g2-07', familyId: 'ls2019-fam-2', fullName: 'Teshu (Batch 16)', phoneNumber: '0946608949' },
       { id: 'ls2019-mem-g2-08', familyId: 'ls2019-fam-2', fullName: 'Hawwi (Batch 15)', phoneNumber: '0916495144' },
@@ -118,14 +116,14 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-par-g5-2', familyId: 'ls2019-fam-5', memberId: 'ls2019-mem-p5-2', parentName: 'Nardi', role: 'mother', phoneNumber: '0923401600' },
     ],
     members: [
-      { id: 'ls2019-mem-g5-01', familyId: 'ls2019-fam-5', fullName: 'Meron (Batch 18)', phoneNumber: '0980214145' },
+      { id: 'ls2019-mem-g5-01', familyId: 'ls2019-fam-5', fullName: 'Meron (Batch 18)', phoneNumber: '0966892167' },
       { id: 'ls2019-mem-g5-02', familyId: 'ls2019-fam-5', fullName: 'Raqiq (Batch 18)', phoneNumber: '0996964577' },
       { id: 'ls2019-mem-g5-03', familyId: 'ls2019-fam-5', fullName: 'Alemu (Batch 18)', phoneNumber: '0997412088' },
       { id: 'ls2019-mem-g5-04', familyId: 'ls2019-fam-5', fullName: 'Temu (Batch 17)', phoneNumber: '0941792058' },
       { id: 'ls2019-mem-g5-05', familyId: 'ls2019-fam-5', fullName: 'Nahom (Batch 17)', phoneNumber: '0933817231' },
       { id: 'ls2019-mem-g5-06', familyId: 'ls2019-fam-5', fullName: 'Yosef (Yoset) (Batch 16)', phoneNumber: '0945184993' },
       { id: 'ls2019-mem-g5-07', familyId: 'ls2019-fam-5', fullName: 'Aman (Batch 16)', phoneNumber: '0952974733' },
-      { id: 'ls2019-mem-g5-08', familyId: 'ls2019-fam-5', fullName: 'Iyasu (Batch 16)', phoneNumber: '0965925455' },
+      { id: 'ls2019-mem-g5-08', familyId: 'ls2019-fam-5', fullName: 'Iyasu (Batch 16)', phoneNumber: null },
       { id: 'ls2019-mem-g5-09', familyId: 'ls2019-fam-5', fullName: 'Ruhama', phoneNumber: '0972260409' },
       { id: 'ls2019-mem-p5-1', familyId: 'ls2019-fam-5', fullName: 'Asme', phoneNumber: '0910113474', isParent: true, addedOrder: 10 },
       { id: 'ls2019-mem-p5-2', familyId: 'ls2019-fam-5', fullName: 'Nardi', phoneNumber: '0923401600', isParent: true, addedOrder: 11 },
@@ -149,6 +147,7 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g6-08', familyId: 'ls2019-fam-6', fullName: 'Wongel', phoneNumber: '0921811015' },
       { id: 'ls2019-mem-p6-1', familyId: 'ls2019-fam-6', fullName: 'Kute', phoneNumber: '+251707197595 / 0908093897', addedOrder: 12 },
       { id: 'ls2019-mem-p6-2', familyId: 'ls2019-fam-6', fullName: 'Flagot', phoneNumber: '0945358011', isParent: true, addedOrder: 13 },
+      { id: 'ls2019-mem-g6-09', familyId: 'ls2019-fam-6', fullName: 'Bety (Batch 17)', phoneNumber: '0929796359', addedOrder: 20 },
     ],
   },
   {
@@ -184,11 +183,13 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g8-03', familyId: 'ls2019-fam-8', fullName: 'Tamirat (Batch 18)', phoneNumber: '0945152942' },
       { id: 'ls2019-mem-g8-04', familyId: 'ls2019-fam-8', fullName: 'Abinet (Batch 17)', phoneNumber: '0977793834' },
       { id: 'ls2019-mem-g8-05', familyId: 'ls2019-fam-8', fullName: 'Idil (Batch 17)', phoneNumber: '0982410821' },
-      { id: 'ls2019-mem-g8-06', familyId: 'ls2019-fam-8', fullName: 'Takeba (Batch 17)', phoneNumber: '0968895356' },
+      { id: 'ls2019-mem-g8-06', familyId: 'ls2019-fam-8', fullName: 'Takeba (Batch 17)', phoneNumber: null },
       { id: 'ls2019-mem-g8-07', familyId: 'ls2019-fam-8', fullName: 'Dare (Batch 16)', phoneNumber: '0923377346' },
       { id: 'ls2019-mem-g8-08', familyId: 'ls2019-fam-8', fullName: 'Redison', phoneNumber: '0938046302' },
       { id: 'ls2019-mem-p8-1', familyId: 'ls2019-fam-8', fullName: 'Abeni 17', phoneNumber: '0930486514', isParent: true, addedOrder: 16 },
       { id: 'ls2019-mem-p8-2', familyId: 'ls2019-fam-8', fullName: 'Mahi', phoneNumber: '0964520010', isParent: true, addedOrder: 17 },
+      { id: 'ls2019-mem-g8-09', familyId: 'ls2019-fam-8', fullName: 'Mihret Nagesa (Batch 18)', phoneNumber: '0916835568', addedOrder: 22 },
+      { id: 'ls2019-mem-g8-10', familyId: 'ls2019-fam-8', fullName: 'Roben (Batch 16)', phoneNumber: '0953771374', addedOrder: 23 },
     ],
   },
   {
@@ -199,8 +200,7 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-par-g9-2', familyId: 'ls2019-fam-9', memberId: 'ls2019-mem-p9-2', parentName: 'Abigu', role: 'mother', phoneNumber: '0913380801' },
     ],
     members: [
-      { id: 'ls2019-mem-g9-01', familyId: 'ls2019-fam-9', fullName: 'Etsubdink (Ithub dink) (Batch 18)', phoneNumber: '0904825253' },
-      { id: 'ls2019-mem-g9-02', familyId: 'ls2019-fam-9', fullName: 'Minte (Batch 18)', phoneNumber: '0913380801' },
+      { id: 'ls2019-mem-g9-02', familyId: 'ls2019-fam-9', fullName: 'Minte (Batch 18)', phoneNumber: null },
       { id: 'ls2019-mem-g9-03', familyId: 'ls2019-fam-9', fullName: 'Thoone (Batch 18)', phoneNumber: '0912987803' },
       { id: 'ls2019-mem-g9-04', familyId: 'ls2019-fam-9', fullName: 'Asere (Batch 17)', phoneNumber: '0973349398' },
       { id: 'ls2019-mem-g9-05', familyId: 'ls2019-fam-9', fullName: 'Kiyya (Batch 17)', phoneNumber: '0938889384' },
@@ -209,6 +209,7 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g9-08', familyId: 'ls2019-fam-9', fullName: 'Moges (Batch 17)', phoneNumber: '0974598146' },
       { id: 'ls2019-mem-p9-1', familyId: 'ls2019-fam-9', fullName: 'Gize', phoneNumber: '0964953062 / 0994151598', isParent: true, addedOrder: 18 },
       { id: 'ls2019-mem-p9-2', familyId: 'ls2019-fam-9', fullName: 'Abigu', phoneNumber: '0913380801', isParent: true, addedOrder: 19 },
+      { id: 'ls2019-mem-g9-09', familyId: 'ls2019-fam-9', fullName: 'Efrata (Batch 18)', phoneNumber: '0928397729', addedOrder: 24 },
     ],
   },
 ]
@@ -238,6 +239,68 @@ export const LOVE_SHARE_2019_LEGACY_MEMBER_NAMES: Record<string, readonly string
   'ls2019-mem-g8-08': ['Redion (Redson)'],
   'ls2019-mem-g9-02': ['Minte (abis) (Batch 18)'],
   'ls2019-mem-g9-06': ['Thion Tinsae (Tiniso) (Batch 17)'],
+}
+
+/**
+ * Confirmed duplicate canonical records retired from the directory.
+ * Keeping their retired 3-digit code slots listed here guarantees every surviving member
+ * retains their exact original 3-digit login code without shifting.
+ */
+export const LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP: Record<
+  string,
+  { survivingMemberId: string; retiredCode: string; reason: string }
+> = {
+  'ls2019-mem-g1-01': {
+    survivingMemberId: 'ls2019-mem-g9-03',
+    retiredCode: '101',
+    reason: 'Duplicate of Thoone (Batch 18) in Group 9 (had no phone number)',
+  },
+  'ls2019-mem-g2-05': {
+    survivingMemberId: 'ls2019-mem-p8-2',
+    retiredCode: '115',
+    reason: 'Duplicate of Group 8 Mother Mahi (0964520010)',
+  },
+  'ls2019-mem-g9-01': {
+    survivingMemberId: 'ls2019-mem-g1-03',
+    retiredCode: '171',
+    reason: 'Duplicate of Etsub (Batch 18) in Group 1 (0904825253)',
+  },
+  'ls2019-mem-g6-10': {
+    survivingMemberId: 'ls2019-mem-g5-01',
+    retiredCode: '199',
+    reason: 'Duplicate of Meron (Batch 18) in Group 5 (0966892167)',
+  },
+}
+
+/**
+ * One-time phone corrections for canonical members who previously carried a copied
+ * duplicate phone number. Live Firestore sync only applies a correction if the stored
+ * phone still matches the legacy duplicate, preserving any later manual leader edits.
+ */
+export const LOVE_SHARE_2019_PHONE_CORRECTIONS: Record<
+  string,
+  { legacyDuplicatePhone: string; correctedPhone: string | null; reason: string }
+> = {
+  'ls2019-mem-g5-01': {
+    legacyDuplicatePhone: '0980214145',
+    correctedPhone: '0966892167',
+    reason: 'Replaced Mery copied phone with Meron real phone (0966892167)',
+  },
+  'ls2019-mem-g9-02': {
+    legacyDuplicatePhone: '0913380801',
+    correctedPhone: null,
+    reason: 'Cleared Group 9 Mother Abigu phone copied onto Minte (Batch 18)',
+  },
+  'ls2019-mem-g8-06': {
+    legacyDuplicatePhone: '0968895356',
+    correctedPhone: null,
+    reason: 'Cleared Group 3 Tereba phone duplicated onto Takeba (Batch 17)',
+  },
+  'ls2019-mem-g5-08': {
+    legacyDuplicatePhone: '0965925455',
+    correctedPhone: null,
+    reason: 'Cleared Group 3 Kaleb phone duplicated onto Iyasu (Batch 16)',
+  },
 }
 
 export function isLegacyFamilyName(familyId: string, currentName: unknown): boolean {
