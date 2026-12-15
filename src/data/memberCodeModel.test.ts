@@ -13,11 +13,11 @@ import {
 } from './loveShare2019Directory'
 
 describe('3-digit member code model', () => {
-  it('assigns unique 3-digit codes (102–202, skipping retired duplicate slots) to all 98 members without shifting original IDs', () => {
+  it('assigns unique 3-digit codes (102–203, skipping retired duplicate slots) to all 99 members without shifting original IDs', () => {
     const codeMap = getLoveShare2019CodeMap()
     const values = Object.values(codeMap)
-    expect(values.length).toBe(98)
-    expect(new Set(values).size).toBe(98)
+    expect(values.length).toBe(99)
+    expect(new Set(values).size).toBe(99)
     expect(codeMap['ls2019-mem-g1-02']).toBe('102')
     expect(codeMap['ls2019-mem-g1-03']).toBe('103')
     expect(codeMap['ls2019-mem-g2-06']).toBe('116')
@@ -30,6 +30,7 @@ describe('3-digit member code model', () => {
     expect(codeMap['ls2019-mem-g8-09']).toBe('200')
     expect(codeMap['ls2019-mem-g8-10']).toBe('201')
     expect(codeMap['ls2019-mem-g9-09']).toBe('202')
+    expect(codeMap['ls2019-mem-g2-10']).toBe('203')
     for (const code of values) {
       expect(isValidMemberCode(code)).toBe(true)
     }
@@ -39,7 +40,7 @@ describe('3-digit member code model', () => {
     expect(normalizeMemberCode(' 1a0-5b9 ')).toBe('105')
     expect(allocateNextMemberCode(['101', '102', '104'])).toBe('103')
     const retired = Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode)
-    expect(allocateNextMemberCode([...Object.values(getLoveShare2019CodeMap()), ...retired])).toBe('203')
+    expect(allocateNextMemberCode([...Object.values(getLoveShare2019CodeMap()), ...retired])).toBe('204')
   })
 
   it('computes member portal snapshot with only own family, points, evaluation, and activities', () => {

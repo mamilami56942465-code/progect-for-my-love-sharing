@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest'
 import {
   BEKI_TARGET_FAMILY_ID,
   extractNormalizedPhoneKeys,
+  FENU_CANONICAL_MEMBER_ID,
+  FENU_CANONICAL_PHONE,
   isBekiTransferCandidate,
+  isFenuMemberName,
   normalizeEthiopianPhone,
   pickBalancedRandomFamily,
+  pickLeastPopulatedActiveFamily,
   planBalancedRandomAssignments,
   planBekiTransferAndUnassigned,
+  planFenuLeastFamilyAssignment,
   type AssignableFamily,
   type AssignableMember,
 } from './familyAssignmentHelper'
@@ -158,5 +163,101 @@ describe('familyAssignmentHelper', () => {
     })
     expect(secondPass).toEqual([])
   })
+
+  it('places missing Fenu into the active family with the fewest members and clears her phone from Temu', () => {
+    expect(isFenuMemberName('Fenu')).toBe(true)
+    expect(isFenuMemberName('Fenu (Batch 17)')).toBe(true)
+    expect(isFenuMemberName('Temu (Batch 17)')).toBe(false)
+
+    const families: AssignableFamily[] = [
+      { id: 'ls2019-fam-1', name: 'Group 1', status: 'active' },
+      { id: 'ls2019-fam-2', name: 'Group 2', status: 'active' },
+      { id: 'ls2019-fam-9', name: 'Group 9', status: 'active' },
+      { id: 'fam-archived', name: 'Old Group', status: 'archived' },
+    ]
+    const members: AssignableMember[] = [
+      { id: 'm1', fullName: 'Member 1', status: 'active', familyId: 'ls2019-fam-1' },
+      { id: 'm2', fullName: 'Member 2', status: 'active', familyId: 'ls2019-fam-1' },
+      { id: 'm3', fullName: 'Member 3', status: 'active', familyId: 'ls2019-fam-2' },
+      { id: 'm4', fullName: 'Member 4', status: 'active', familyId: 'ls2019-fam-2' },
+      { id: 'ls2019-mem-g5-04', fullName: 'Temu (Batch 17)', status: 'active', familyId: 'ls2019-fam-1' },
+      { id: 'm9', fullName: 'Member 9', status: 'active', familyId: 'ls2019-fam-9' },
+    ]
+
+    const smallest = pickLeastPopulatedActiveFamily(
+      families,
+      new Map([
+        ['ls2019-fam-1', 3],
+        ['ls2019-fam-2', 2],
+        ['ls2019-fam-9', 1],
+        ['fam-archived', 0],
+      ]),
+    )
+    expect(smallest?.id).toBe('ls2019-fam-9')
+
+    const plan = planFenuLeastFamilyAssignment({
+      families,
+      members,
+      memberPrivateById: {
+        'ls2019-mem-g5-04': '0941792058',
+      },
+    })
+
+    expect(plan).toMatchObject({
+      action: 'create',
+      targetMemberId: FENU_CANONICAL_MEMBER_ID,
+      memberName: 'Fenu (Batch 17)',
+      targetFamilyId: 'ls2019-fam-9',
+      targetFamilyName: 'Group 9',
+      setFenuPhone: FENU_CANONICAL_PHONE,
+      clearDuplicatePhoneMemberIds: ['ls2019-mem-g5-04'],
+    })
+  })
+
+  it('assigns an existing unassigned custom Fenu to the least-populated family without creating a duplicate', () => {
+    const families: AssignableFamily[] = [
+      { id: 'ls2019-fam-2', name: 'Group 2', status: 'active' },
+      { id: 'ls2019-fam-7', name: 'Group 7', status: 'active' },
+    ]
+    const members: AssignableMember[] = [
+      { id: 'm1', fullName: 'Member 1', status: 'active', familyId: 'ls2019-fam-2' },
+      { id: 'm2', fullName: 'Member 2', status: 'active', familyId: 'ls2019-fam-2' },
+      { id: 'm3', fullName: 'Member 3', status: 'active', familyId: 'ls2019-fam-7' },
+      { id: 'mem-custom-fenu', fullName: 'Fenu', status: 'active', familyId: null },
+      { id: 'ls2019-mem-g5-04', fullName: 'Temu (Batch 17)', status: 'active', familyId: 'ls2019-fam-2' },
+    ]
+
+    const plan = planFenuLeastFamilyAssignment({
+      families,
+      members,
+      memberPrivateById: {
+        'mem-custom-fenu': '+251941792058',
+        'ls2019-mem-g5-04': '0941792058',
+      },
+    })
+
+    expect(plan).toMatchObject({
+      action: 'assign-existing',
+      targetMemberId: 'mem-custom-fenu',
+      memberName: 'Fenu',
+      previousFamilyId: null,
+      targetFamilyId: 'ls2019-fam-7',
+      setFenuPhone: null,
+      clearDuplicatePhoneMemberIds: ['ls2019-mem-g5-04'],
+    })
+
+    // Once Fenu is assigned and Temu duplicate phone is cleared, planner returns noop
+    const cleanPass = planFenuLeastFamilyAssignment({
+      families,
+      members: members.map((m) =>
+        m.id === 'mem-custom-fenu' ? { ...m, familyId: 'ls2019-fam-7' } : m,
+      ),
+      memberPrivateById: {
+        'mem-custom-fenu': '0941792058',
+      },
+    })
+    expect(cleanPass.action).toBe('noop')
+  })
 })
+
 

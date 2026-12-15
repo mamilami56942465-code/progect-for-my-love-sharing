@@ -227,3 +227,188 @@ export function planBekiTransferAndUnassigned(params: {
   return [...transfers, ...balanced]
 }
 
+export const FENU_CANONICAL_MEMBER_ID = 'ls2019-mem-g2-10'
+export const FENU_CANONICAL_NAME = 'Fenu (Batch 17)'
+export const FENU_CANONICAL_PHONE = '0941792058'
+
+/**
+ * Matches member records named Fenu (e.g. "Fenu", "Fenu (Batch 17)").
+ */
+export function isFenuMemberName(fullName: string | null | undefined): boolean {
+  if (!fullName || typeof fullName !== 'string') return false
+  return /^\s*fenu\b/i.test(fullName)
+}
+
+/**
+ * Deterministically picks the active family with the fewest active members.
+ * Breaks ties by family ID order so canonical groups stay evenly balanced.
+ */
+export function pickLeastPopulatedActiveFamily(
+  families: AssignableFamily[],
+  memberCountByFamilyId: ReadonlyMap<string, number>,
+): AssignableFamily | null {
+  const activeFamilies = families.filter((f) => f.status === 'active')
+  if (activeFamilies.length === 0) return null
+
+  return (
+    activeFamilies
+      .slice()
+      .sort((a, b) => {
+        const diff = (memberCountByFamilyId.get(a.id) ?? 0) - (memberCountByFamilyId.get(b.id) ?? 0)
+        if (diff !== 0) return diff
+        return a.id.localeCompare(b.id)
+      })[0] ?? null
+  )
+}
+
+export type FenuLeastFamilyPlan = {
+  action: 'create' | 'assign-existing' | 'phone-only' | 'noop'
+  targetMemberId: string
+  memberName: string
+  previousFamilyId: string | null
+  targetFamilyId: string | null
+  targetFamilyName: string | null
+  setFenuPhone: string | null
+  clearDuplicatePhoneMemberIds: string[]
+  affectedFamilyIds: string[]
+}
+
+/**
+ * Plans live Firestore placement for Fenu (Batch 17, 0941792058):
+ * - Reuses an existing active Fenu member record if present (never creating a duplicate).
+ * - If Fenu does not exist yet or has no valid active family, assigns her to the active
+ *   family that currently has the strictly fewest active members.
+ * - Ensures Fenu has phone 0941792058 and clears 0941792058 from any other member
+ *   (such as Temu (Batch 17)) so there are zero repeated phone numbers.
+ */
+export function planFenuLeastFamilyAssignment(params: {
+  families: AssignableFamily[]
+  members: AssignableMember[]
+  memberPrivateById: Readonly<Record<string, string | null | undefined>>
+}): FenuLeastFamilyPlan {
+  const activeFamilies = params.families.filter((f) => f.status === 'active')
+  const activeFamilyById = new Map(activeFamilies.map((f) => [f.id, f]))
+
+  const memberCountByFamilyId = new Map<string, number>()
+  for (const fam of activeFamilies) {
+    memberCountByFamilyId.set(fam.id, 0)
+  }
+  for (const member of params.members) {
+    if (member.status === 'active' && member.familyId && activeFamilyById.has(member.familyId)) {
+      memberCountByFamilyId.set(
+        member.familyId,
+        (memberCountByFamilyId.get(member.familyId) ?? 0) + 1,
+      )
+    }
+  }
+
+  const existingFenu =
+    params.members.find((m) => m.id === FENU_CANONICAL_MEMBER_ID) ??
+    params.members.find((m) => m.status === 'active' && isFenuMemberName(m.fullName)) ??
+    params.members.find((m) => isFenuMemberName(m.fullName)) ??
+    null
+
+  const targetMemberId = existingFenu?.id ?? FENU_CANONICAL_MEMBER_ID
+  const memberName = existingFenu?.fullName ?? FENU_CANONICAL_NAME
+
+  const clearDuplicatePhoneMemberIds: string[] = []
+  const affectedFamilyIds = new Set<string>()
+
+  for (const member of params.members) {
+    if (member.id === targetMemberId) continue
+    const rawPhone = params.memberPrivateById[member.id]
+    if (extractNormalizedPhoneKeys(rawPhone).includes(FENU_CANONICAL_PHONE)) {
+      clearDuplicatePhoneMemberIds.push(member.id)
+      if (member.familyId) affectedFamilyIds.add(member.familyId)
+    }
+  }
+
+  const existingFenuPhone = existingFenu ? params.memberPrivateById[existingFenu.id] : null
+  const alreadyHasPhone = extractNormalizedPhoneKeys(existingFenuPhone).includes(FENU_CANONICAL_PHONE)
+  const setFenuPhone = alreadyHasPhone ? null : FENU_CANONICAL_PHONE
+
+  if (!existingFenu) {
+    const smallest = pickLeastPopulatedActiveFamily(activeFamilies, memberCountByFamilyId)
+    if (!smallest) {
+      return {
+        action: 'noop',
+        targetMemberId,
+        memberName,
+        previousFamilyId: null,
+        targetFamilyId: null,
+        targetFamilyName: null,
+        setFenuPhone: null,
+        clearDuplicatePhoneMemberIds: [],
+        affectedFamilyIds: [],
+      }
+    }
+    affectedFamilyIds.add(smallest.id)
+    return {
+      action: 'create',
+      targetMemberId,
+      memberName,
+      previousFamilyId: null,
+      targetFamilyId: smallest.id,
+      targetFamilyName: smallest.name,
+      setFenuPhone: FENU_CANONICAL_PHONE,
+      clearDuplicatePhoneMemberIds,
+      affectedFamilyIds: Array.from(affectedFamilyIds),
+    }
+  }
+
+  const hasValidActiveFamily =
+    existingFenu.status === 'active' &&
+    Boolean(existingFenu.familyId) &&
+    activeFamilyById.has(existingFenu.familyId!)
+
+  if (!hasValidActiveFamily) {
+    const smallest = pickLeastPopulatedActiveFamily(activeFamilies, memberCountByFamilyId)
+    if (smallest) {
+      if (existingFenu.familyId) affectedFamilyIds.add(existingFenu.familyId)
+      affectedFamilyIds.add(smallest.id)
+      return {
+        action: 'assign-existing',
+        targetMemberId: existingFenu.id,
+        memberName: existingFenu.fullName,
+        previousFamilyId: existingFenu.familyId,
+        targetFamilyId: smallest.id,
+        targetFamilyName: smallest.name,
+        setFenuPhone,
+        clearDuplicatePhoneMemberIds,
+        affectedFamilyIds: Array.from(affectedFamilyIds),
+      }
+    }
+  }
+
+  if (setFenuPhone || clearDuplicatePhoneMemberIds.length > 0) {
+    if (existingFenu.familyId) affectedFamilyIds.add(existingFenu.familyId)
+    return {
+      action: 'phone-only',
+      targetMemberId: existingFenu.id,
+      memberName: existingFenu.fullName,
+      previousFamilyId: existingFenu.familyId,
+      targetFamilyId: existingFenu.familyId,
+      targetFamilyName: existingFenu.familyId
+        ? activeFamilyById.get(existingFenu.familyId)?.name ?? null
+        : null,
+      setFenuPhone,
+      clearDuplicatePhoneMemberIds,
+      affectedFamilyIds: Array.from(affectedFamilyIds),
+    }
+  }
+
+  return {
+    action: 'noop',
+    targetMemberId: existingFenu.id,
+    memberName: existingFenu.fullName,
+    previousFamilyId: existingFenu.familyId,
+    targetFamilyId: existingFenu.familyId,
+    targetFamilyName: existingFenu.familyId
+      ? activeFamilyById.get(existingFenu.familyId)?.name ?? null
+      : null,
+    setFenuPhone: null,
+    clearDuplicatePhoneMemberIds: [],
+    affectedFamilyIds: [],
+  }
+}
+

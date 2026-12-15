@@ -13,11 +13,11 @@ const SAFE_ID = /^[a-zA-Z0-9_-]+$/
 const ETHIOPIAN_PHONE_PART = /^(?:0[79]\d{8}|\+251[79]\d{8})$/
 
 describe('Love Share 2019 Family Directory dataset', () => {
-  it('contains all 9 family groups, 18 parents-as-members, Clev, 98 unique members, and 95 unique phone numbers', () => {
+  it('contains all 9 family groups, 18 parents-as-members, Clev, Fenu, 99 unique members, and 95 unique phone numbers', () => {
     const summary = getLoveShare2019Summary()
     expect(summary.familyCount).toBe(9)
     expect(summary.parentCount).toBe(18)
-    expect(summary.memberCount).toBe(98)
+    expect(summary.memberCount).toBe(99)
     expect(summary.phoneCount).toBe(95)
   })
 
@@ -138,6 +138,17 @@ describe('Love Share 2019 Family Directory dataset', () => {
       fullName: 'Efrata (Batch 18)',
       phoneNumber: '0928397729',
       addedOrder: 24,
+    })
+    expect(memberById.get('ls2019-mem-g2-10')).toMatchObject({
+      familyId: 'ls2019-fam-2',
+      fullName: 'Fenu (Batch 17)',
+      phoneNumber: '0941792058',
+      addedOrder: 25,
+    })
+    expect(memberById.get('ls2019-mem-g5-04')).toMatchObject({
+      familyId: 'ls2019-fam-5',
+      fullName: 'Temu (Batch 17)',
+      phoneNumber: null,
     })
 
     // Strictly enforce zero repeated normalized phone numbers and zero repeated exact names

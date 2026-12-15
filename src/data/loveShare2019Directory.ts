@@ -63,6 +63,7 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g2-09', familyId: 'ls2019-fam-2', fullName: 'Clev', phoneNumber: '0967048145', addedOrder: 1 },
       { id: 'ls2019-mem-p2-1', familyId: 'ls2019-fam-2', fullName: 'Lidu', phoneNumber: '0965683100', isParent: true, addedOrder: 4 },
       { id: 'ls2019-mem-p2-2', familyId: 'ls2019-fam-2', fullName: 'Fira', phoneNumber: '0704442433', isParent: true, addedOrder: 5 },
+      { id: 'ls2019-mem-g2-10', familyId: 'ls2019-fam-2', fullName: 'Fenu (Batch 17)', phoneNumber: '0941792058', addedOrder: 25 },
     ],
   },
   {
@@ -119,7 +120,7 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g5-01', familyId: 'ls2019-fam-5', fullName: 'Meron (Batch 18)', phoneNumber: '0966892167' },
       { id: 'ls2019-mem-g5-02', familyId: 'ls2019-fam-5', fullName: 'Raqiq (Batch 18)', phoneNumber: '0996964577' },
       { id: 'ls2019-mem-g5-03', familyId: 'ls2019-fam-5', fullName: 'Alemu (Batch 18)', phoneNumber: '0997412088' },
-      { id: 'ls2019-mem-g5-04', familyId: 'ls2019-fam-5', fullName: 'Temu (Batch 17)', phoneNumber: '0941792058' },
+      { id: 'ls2019-mem-g5-04', familyId: 'ls2019-fam-5', fullName: 'Temu (Batch 17)', phoneNumber: null },
       { id: 'ls2019-mem-g5-05', familyId: 'ls2019-fam-5', fullName: 'Nahom (Batch 17)', phoneNumber: '0933817231' },
       { id: 'ls2019-mem-g5-06', familyId: 'ls2019-fam-5', fullName: 'Yosef (Yoset) (Batch 16)', phoneNumber: '0945184993' },
       { id: 'ls2019-mem-g5-07', familyId: 'ls2019-fam-5', fullName: 'Aman (Batch 16)', phoneNumber: '0952974733' },
@@ -300,6 +301,11 @@ export const LOVE_SHARE_2019_PHONE_CORRECTIONS: Record<
     legacyDuplicatePhone: '0965925455',
     correctedPhone: null,
     reason: 'Cleared Group 3 Kaleb phone duplicated onto Iyasu (Batch 16)',
+  },
+  'ls2019-mem-g5-04': {
+    legacyDuplicatePhone: '0941792058',
+    correctedPhone: null,
+    reason: 'Cleared Fenu phone (0941792058) previously attached to Temu (Batch 17)',
   },
 }
 

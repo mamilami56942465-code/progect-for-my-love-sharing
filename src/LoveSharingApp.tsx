@@ -269,8 +269,15 @@ function AuthenticatedWorkspace() {
     syncTask
       .then((res) => {
         if (cancelled || !res) return
-        if (res.familiesAdded > 0 || res.membersAdded > 0) {
+        if (res.familiesAdded > 0) {
           setFeedback(`Synced ${res.membersAdded} members across ${res.familiesAdded} families.`)
+        } else if (res.autoAssigned && res.autoAssigned.length > 0) {
+          const summary = res.autoAssigned
+            .map((a) => `${a.memberName} → ${a.familyName}`)
+            .join(', ')
+          setFeedback(`Assigned ${summary}.`)
+        } else if (res.membersAdded > 0) {
+          setFeedback(`Synced ${res.membersAdded} member(s) into the directory.`)
         }
       })
       .catch((err) => {

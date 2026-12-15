@@ -62,8 +62,11 @@ import { isValidCalendarDate, todayAddisIsoDate } from '../data/dateUtils'
 import {
   BEKI_TARGET_FAMILY_ID,
   extractNormalizedPhoneKeys,
+  FENU_CANONICAL_MEMBER_ID,
+  isFenuMemberName,
   planBalancedRandomAssignments,
   planBekiTransferAndUnassigned,
+  planFenuLeastFamilyAssignment,
   type PlannedFamilyAssignment,
 } from '../data/familyAssignmentHelper'
 import {
@@ -2909,6 +2912,11 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
         customLivePhoneSet.add(key)
       }
     }
+    const hasExistingFenuMember = membersSnap.docs.some(
+      (d) =>
+        !isSyntheticSeedId(d.id) &&
+        (d.id === FENU_CANONICAL_MEMBER_ID || isFenuMemberName(d.data().fullName)),
+    )
     const usedCodes = new Set<string>(
       Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode),
     )
@@ -3018,6 +3026,9 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
       for (const member of group.members) {
         const existingMember = existingMembersById.get(member.id)
         if (!existingMember) {
+          if (member.id === FENU_CANONICAL_MEMBER_ID && hasExistingFenuMember) {
+            continue
+          }
           const phoneAlreadyOnCustomMember =
             Boolean(member.phoneNumber) &&
             extractNormalizedPhoneKeys(member.phoneNumber).some((k) => customLivePhoneSet.has(k))
@@ -3192,6 +3203,225 @@ export async function ensureOnlyLoveShare2019Directory(
       }
     }
 
+    // One-time placement for Fenu (Batch 17, 0941792058) into whichever active family
+    // currently has the fewest members in live Firestore, clearing 0941792058 from any
+    // other member (such as Group 5 Temu) so there are zero duplicate phone numbers.
+    const fenuSentinelId = 'log_fenu_least_family_v1'
+    let fenuAutoAssigned: PlannedFamilyAssignment[] = []
+    let fenuMembersAdded = 0
+    let fenuPhonesAdded = 0
+    let fenuChanged = false
+
+    if (!isEmpty && !hasSynthetic) {
+      const fenuSentinelSnap = await getDoc(doc(db, 'auditLogs', fenuSentinelId))
+      if (!fenuSentinelSnap.exists()) {
+        const liveFamilies = familiesSnap.docs
+          .filter((d) => !isSyntheticSeedId(d.id))
+          .map((d) => normalizeFamily(d.data()))
+        const liveRawMembers = membersSnap.docs
+          .filter((d) => !isSyntheticSeedId(d.id))
+          .map((d) => ({ id: d.id, raw: d.data(), normalized: normalizeMember(d.data()) }))
+        const livePrivateById: Record<string, string> = {}
+        const livePrivateDocIds = new Set<string>()
+        for (const privDoc of memberPrivateSnap.docs) {
+          if (isSyntheticSeedId(privDoc.id)) continue
+          livePrivateDocIds.add(privDoc.id)
+          const phone = privDoc.data().phoneNumber
+          if (typeof phone === 'string' && phone.trim()) {
+            livePrivateById[privDoc.id] = phone.trim()
+          }
+        }
+
+        const fenuPlan = planFenuLeastFamilyAssignment({
+          families: liveFamilies,
+          members: liveRawMembers.map((r) => r.normalized),
+          memberPrivateById: livePrivateById,
+        })
+
+        const fenuOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+        const rawById = new Map(liveRawMembers.map((r) => [r.id, r]))
+        const familyNameById = new Map(liveFamilies.map((f) => [f.id, f.name]))
+
+        if (fenuPlan.action === 'create' && fenuPlan.targetFamilyId && fenuPlan.targetFamilyName) {
+          const usedCodes = new Set<string>(
+            Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode),
+          )
+          for (const memDoc of membersSnap.docs) {
+            if (isSyntheticSeedId(memDoc.id)) continue
+            const code = memDoc.data().memberCode
+            if (isValidMemberCode(code)) usedCodes.add(code)
+          }
+          for (const portalDoc of portalsSnap.docs) {
+            if (isValidMemberCode(portalDoc.id)) usedCodes.add(portalDoc.id)
+          }
+          const preferredCode = LOVE_SHARE_2019_CODE_MAP[fenuPlan.targetMemberId] ?? null
+          const assignedCode =
+            preferredCode && !usedCodes.has(preferredCode)
+              ? preferredCode
+              : allocateNextMemberCode(usedCodes)
+
+          const newFenuDoc = {
+            id: fenuPlan.targetMemberId,
+            fullName: fenuPlan.memberName,
+            status: 'active',
+            familyId: fenuPlan.targetFamilyId,
+            memberCode: assignedCode,
+            photoDataUrl: null,
+            version: 1,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            updatedBy: actor.uid,
+          }
+          fenuOps.push((b) => b.set(doc(db, 'members', fenuPlan.targetMemberId), newFenuDoc))
+          existingMembersById.set(fenuPlan.targetMemberId, newFenuDoc)
+
+          const histId = makeId('mah')
+          fenuOps.push((b) =>
+            b.set(doc(db, 'memberAssignmentHistory', histId), {
+              id: histId,
+              memberId: fenuPlan.targetMemberId,
+              previousFamilyId: null,
+              newFamilyId: fenuPlan.targetFamilyId,
+              previousFamilyName: null,
+              newFamilyName: fenuPlan.targetFamilyName,
+              changedAt: serverTimestamp(),
+              changedBy: actor.uid,
+              changedByName: actor.displayName,
+            }),
+          )
+
+          fenuMembersAdded = 1
+          fenuChanged = true
+          fenuAutoAssigned.push({
+            memberId: fenuPlan.targetMemberId,
+            memberName: fenuPlan.memberName,
+            previousFamilyId: null,
+            familyId: fenuPlan.targetFamilyId,
+            familyName: fenuPlan.targetFamilyName,
+            reason: 'random-balanced',
+          })
+        } else if (
+          fenuPlan.action === 'assign-existing' &&
+          fenuPlan.targetFamilyId &&
+          fenuPlan.targetFamilyName
+        ) {
+          const entry = rawById.get(fenuPlan.targetMemberId)
+          if (entry) {
+            const nextVersion = (typeof entry.raw.version === 'number' ? entry.raw.version : 1) + 1
+            const prevFamName = fenuPlan.previousFamilyId
+              ? familyNameById.get(fenuPlan.previousFamilyId) ?? null
+              : null
+
+            fenuOps.push((b) =>
+              b.update(doc(db, 'members', fenuPlan.targetMemberId), {
+                status: 'active',
+                familyId: fenuPlan.targetFamilyId,
+                version: nextVersion,
+                updatedAt: serverTimestamp(),
+                updatedBy: actor.uid,
+              }),
+            )
+
+            const histId = makeId('mah')
+            fenuOps.push((b) =>
+              b.set(doc(db, 'memberAssignmentHistory', histId), {
+                id: histId,
+                memberId: fenuPlan.targetMemberId,
+                previousFamilyId: fenuPlan.previousFamilyId,
+                newFamilyId: fenuPlan.targetFamilyId,
+                previousFamilyName: prevFamName,
+                newFamilyName: fenuPlan.targetFamilyName,
+                changedAt: serverTimestamp(),
+                changedBy: actor.uid,
+                changedByName: actor.displayName,
+              }),
+            )
+
+            const usersSnap = await getDocs(collection(db, 'users'))
+            for (const uDoc of usersSnap.docs) {
+              const user = normalizeUser(uDoc.data())
+              if (user.memberId !== fenuPlan.targetMemberId) continue
+              fenuOps.push((b) =>
+                b.update(doc(db, 'users', user.uid), {
+                  memberFamilyId: fenuPlan.targetFamilyId,
+                  parentFamilyIds: user.parentFamilyIds,
+                  updatedAt: serverTimestamp(),
+                }),
+              )
+            }
+
+            fenuChanged = true
+            fenuAutoAssigned.push({
+              memberId: fenuPlan.targetMemberId,
+              memberName: fenuPlan.memberName,
+              previousFamilyId: fenuPlan.previousFamilyId,
+              familyId: fenuPlan.targetFamilyId,
+              familyName: fenuPlan.targetFamilyName,
+              reason: 'random-balanced',
+            })
+          }
+        }
+
+        if (fenuPlan.setFenuPhone) {
+          const cleanPhone = fenuPlan.setFenuPhone.trim().slice(0, 40)
+          fenuOps.push((b) =>
+            b.set(doc(db, 'memberPrivate', fenuPlan.targetMemberId), {
+              memberId: fenuPlan.targetMemberId,
+              phoneNumber: cleanPhone,
+              updatedAt: serverTimestamp(),
+              updatedBy: actor.uid,
+            }),
+          )
+          fenuPhonesAdded = 1
+          fenuChanged = true
+        }
+
+        for (const dupId of fenuPlan.clearDuplicatePhoneMemberIds) {
+          if (livePrivateDocIds.has(dupId)) {
+            fenuOps.push((b) => b.delete(doc(db, 'memberPrivate', dupId)))
+            fenuChanged = true
+          }
+        }
+
+        const fenuSummary =
+          fenuPlan.action === 'create' || fenuPlan.action === 'assign-existing'
+            ? `Assigned ${fenuPlan.memberName} to ${fenuPlan.targetFamilyName ?? 'least-populated family'} (fewest members).`.slice(
+                0,
+                390,
+              )
+            : fenuChanged
+              ? `Updated ${fenuPlan.memberName} phone and cleared duplicate phone.`
+              : `Verified ${fenuPlan.memberName} is assigned to an active family.`
+
+        fenuOps.push((b) =>
+          b.set(doc(db, 'auditLogs', fenuSentinelId), {
+            id: fenuSentinelId,
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            action: 'member.fenu_least_family_v1',
+            targetCollection: 'members',
+            targetId: fenuPlan.targetMemberId,
+            summary: fenuSummary,
+            createdAt: serverTimestamp(),
+          }),
+        )
+
+        await commitOperationsInChunks(fenuOps)
+        if (fenuChanged) {
+          await syncMemberPortalsFromFirestore(actor, {
+            onlyMemberIds: [fenuPlan.targetMemberId, ...fenuPlan.clearDuplicatePhoneMemberIds],
+            onlyFamilyIds: fenuPlan.affectedFamilyIds,
+          })
+        }
+      }
+    }
+
+    const hasExistingFenuMember = Array.from(existingMembersById.entries()).some(
+      ([id, data]) =>
+        !isSyntheticSeedId(id) &&
+        (id === FENU_CANONICAL_MEMBER_ID || isFenuMemberName(data.fullName)),
+    )
+
     const missingDirectoryUpdates = LOVE_SHARE_2019_GROUPS.some((group) => {
       const fam = existingFamiliesById.get(group.id)
       if (!fam) return true
@@ -3200,6 +3430,9 @@ export async function ensureOnlyLoveShare2019Directory(
         group.members.some((m) => {
           const existing = existingMembersById.get(m.id)
           if (!existing) {
+            if (m.id === FENU_CANONICAL_MEMBER_ID && hasExistingFenuMember) {
+              return false
+            }
             const phoneAlreadyOnCustomMember =
               Boolean(m.phoneNumber) &&
               extractNormalizedPhoneKeys(m.phoneNumber).some((k) => customLivePhoneSet.has(k))
@@ -3596,11 +3829,15 @@ export async function ensureOnlyLoveShare2019Directory(
       }
     }
 
+    const allAutoAssigned = [...fenuAutoAssigned, ...autoAssigned]
+
     if (syncResult) {
       return {
         ...syncResult,
         removedCount: syncResult.removedCount + dedupRemovedCount,
-        autoAssigned,
+        membersAdded: syncResult.membersAdded + fenuMembersAdded,
+        phonesAdded: syncResult.phonesAdded + fenuPhonesAdded,
+        autoAssigned: allAutoAssigned,
       }
     }
 
@@ -3651,15 +3888,15 @@ export async function ensureOnlyLoveShare2019Directory(
       }
     }
 
-    if (autoAssigned.length > 0 || dedupChanged) {
+    if (allAutoAssigned.length > 0 || dedupChanged || fenuChanged) {
       return {
         removedCount: dedupRemovedCount,
         familiesAdded: 0,
-        membersAdded: 0,
+        membersAdded: fenuMembersAdded,
         parentsAdded: 0,
-        phonesAdded: 0,
+        phonesAdded: fenuPhonesAdded,
         semesterCreated: false,
-        autoAssigned,
+        autoAssigned: allAutoAssigned,
       }
     }
 
