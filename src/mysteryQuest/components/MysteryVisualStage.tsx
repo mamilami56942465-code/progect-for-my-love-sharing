@@ -42,6 +42,8 @@ type MysteryVisualStageProps = {
   leads: MysteryInvestigationLead[]
   soundEnabled: boolean
   overrideTheme?: GameSceneTheme
+  initialInspectedIds?: string[]
+  onInspectLead?: (leadId: string) => void
 }
 
 type Ember = {
@@ -67,12 +69,16 @@ export function MysteryVisualStage({
   leads,
   soundEnabled,
   overrideTheme,
+  initialInspectedIds = [],
+  onInspectLead,
 }: MysteryVisualStageProps) {
   const theme = overrideTheme ?? pickSceneTheme(category)
   const asset = SCENE_ASSETS[theme]
   const [imgFailed, setImgFailed] = useState(false)
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null)
-  const [inspectedIds, setInspectedIds] = useState<Record<string, boolean>>({})
+  const [inspectedIds, setInspectedIds] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(initialInspectedIds.map((id) => [id, true])),
+  )
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   const hotspots = useMemo(() => computeHotspotPositions(leads.length), [leads.length])
@@ -171,6 +177,7 @@ export function MysteryVisualStage({
     playHotspotPing(soundEnabled)
     setSelectedLeadId((prev) => (prev === lead.id ? null : lead.id))
     setInspectedIds((prev) => ({ ...prev, [lead.id]: true }))
+    onInspectLead?.(lead.id)
   }
 
   return (

@@ -84,6 +84,11 @@ export function MysteryQuestEntryCard({
                     ? 'ጠረጴዛው ተከፍቷል — ሁላችሁም ፍንጫችሁን እየገለበጣችሁ ተጠርጣሪውን አጣሩ!'
                     : 'የታሸገው ቁራጭህ ደርሷል! ማኅተሙን ስበርና ቡና ላይ ከቤተሰብህ ጋር ፍታው።'}
               </p>
+              {!isDone && (
+                <p className="mq-entry-guide-hint">
+                  ደረጃ-በደረጃ መመሪያ አለው · 1. ፍንጭህን እይ · 2. ቡና ላይ አገናኙ · 3. እውነቱን ግለጡ
+                </p>
+              )}
 
               <div className="mq-entry-footer">
                 <button

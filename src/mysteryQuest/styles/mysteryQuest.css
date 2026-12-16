@@ -3812,6 +3812,9 @@
   font-size: 0.72rem;
   font-weight: 700;
   color: #f0cf82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mq-topbar-title h1 {
@@ -4931,6 +4934,269 @@
   gap: 4px;
 }
 
+/* ============================================================================
+   GUIDED FIRST-TIME COACH, WHY-IT-MATTERS & READINESS COMPASS
+   ============================================================================ */
 
+.mq-entry-guide-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #f3d284;
+  line-height: 1.4;
+}
 
+.mq-coach-bar {
+  background: linear-gradient(155deg, #fffdf7 0%, #f7eed6 100%);
+  border: 1.5px solid #d4af5a;
+  border-radius: 14px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 6px 18px rgba(15, 30, 54, 0.06);
+}
 
+.mq-coach-bar.is-celebration {
+  background: linear-gradient(155deg, #effaf4 0%, #fbf4dc 100%);
+  border-color: #2f855a;
+}
+
+.mq-coach-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mq-coach-badge-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mq-coach-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #0f1e36;
+  background: rgba(200, 155, 60, 0.22);
+  border: 1px solid rgba(180, 130, 32, 0.35);
+  border-radius: 7px;
+  padding: 3px 8px;
+}
+
+.mq-coach-bar.is-celebration .mq-coach-tag {
+  background: rgba(36, 106, 85, 0.16);
+  border-color: rgba(36, 106, 85, 0.35);
+  color: #144d3b;
+}
+
+.mq-coach-pct {
+  font-size: 0.76rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #55637a;
+}
+
+.mq-coach-min-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  border: 1px solid #d5c5a1;
+  background: #ffffff;
+  color: #2c3b52;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mq-coach-progress-track {
+  width: 100%;
+  height: 5px;
+  border-radius: 4px;
+  background: #e6dac0;
+  overflow: hidden;
+}
+
+.mq-coach-progress-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #c89b3c 0%, #246a55 100%);
+  transition: width 0.22s ease;
+}
+
+.mq-coach-headline {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 800;
+  color: #0f1e36;
+}
+
+.mq-coach-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mq-coach-instruction {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.5;
+  color: #24344d;
+}
+
+.mq-coach-tip {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #5d4616;
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 8px;
+  padding: 7px 10px;
+}
+
+.mq-coach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.mq-letter-why {
+  margin: 8px 0 0;
+  font-size: 0.83rem;
+  line-height: 1.48;
+  color: #4a3710;
+  background: #f8f0da;
+  border: 1px solid #e2cc92;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.mq-pocket-why {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: #4a3710;
+  background: #f8f0da;
+  padding: 7px 9px;
+  border-radius: 8px;
+}
+
+.mq-pocket-why svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.mq-piece-tile-compact.is-selected .mq-piece-face {
+  outline: 2px solid #0f1e36;
+  outline-offset: 1px;
+}
+
+.mq-piece-focus {
+  background: #fcf8ee;
+  border: 1.5px solid #d4af5a;
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mq-piece-focus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: #0f1e36;
+}
+
+.mq-piece-role {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #6b4e13;
+  background: #f4e6c2;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.mq-piece-focus-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #0f1e36;
+}
+
+.mq-piece-focus-body {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: #24344d;
+}
+
+.mq-piece-focus-why {
+  margin: 2px 0 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: #5b4312;
+  background: #f6ebd0;
+  padding: 6px 9px;
+  border-radius: 8px;
+}
+
+.mq-piece-focus-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: #46536b;
+}
+
+.mq-readiness-line {
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: #f3ead4;
+  color: #6b4e13;
+}
+
+.mq-readiness-line.is-narrowing {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.mq-readiness-line.is-ready {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.mq-heart-sub {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: #55637a;
+}
+
+.mq-complete-wrap {
+  display: flex;
+  justify-content: center;
+  padding-top: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mq-coach-progress-fill {
+    transition: none !important;
+  }
+}

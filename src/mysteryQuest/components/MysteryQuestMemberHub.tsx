@@ -2,24 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Coffee,
-  Eye,
-  Flame,
-  HeartHandshake,
   HelpCircle,
   History,
   KeyRound,
-  Lightbulb,
   Lock,
-  Pause,
-  Play,
-  Puzzle,
-  RefreshCw,
-  RotateCcw,
   Sparkles,
   Unlock,
   Users,
@@ -38,25 +25,23 @@ import { computeMemberHandshakeCode, verifyTableHandshakeCodes } from '../engine
 import {
   playCardFlipSound,
   playHotspotPing,
-  playPieceLockSound,
   playSuspenseBuild,
   playTableUnlockChord,
   playTruthRevealChime,
-  readSoundEnabled,
-  saveSoundEnabled,
 } from '../gameAudio'
-import {
-  buildMeaningfulLessonDeck,
-  NATURAL_DIFFICULTY_LABELS,
-} from '../gameFlow'
+import { buildMeaningfulLessonDeck, NATURAL_DIFFICULTY_LABELS } from '../gameFlow'
 import {
   computeFamilyStreak,
-  cycleSuspectStatus,
   getMemberPlayfulSpark,
   getNextWeekTeaser,
   SUSPECT_STATUS_META,
-  type SuspectTokenStatus,
 } from '../gamePsychology'
+import { useMysteryBoardState } from '../hooks/useMysteryBoardState'
+import {
+  computeQuestGuideState,
+  type QuestGuideActionKind,
+  type QuestPhase,
+} from '../questGuide'
 import type {
   InvestigationStage,
   MysteryCampusCheerDoc,
@@ -70,7 +55,10 @@ import type {
   MysterySessionDoc,
   MysterySolutionDoc,
 } from '../types'
+import { MysteryTableBoard, type MysteryPieceEntry } from './MysteryTableBoard'
+import { MysteryTruthDeck } from './MysteryTruthDeck'
 import { MysteryVisualStage } from './MysteryVisualStage'
+import { QuestCoachBar } from './QuestCoachBar'
 import { SecretClueEnvelope } from './SecretClueEnvelope'
 
 export type HubTab =
@@ -82,8 +70,6 @@ export type HubTab =
   | 'reveal'
   | 'campus'
   | 'history'
-
-type SimplePhase = 'clue' | 'table' | 'truth' | 'history'
 
 export type MysteryQuestMemberHubProps = {
   familyId?: string
@@ -129,15 +115,6 @@ export type MysteryQuestMemberHubProps = {
   }) => Promise<void>
 }
 
-const TIMER_DEFAULT_SECONDS = 5 * 60
-
-function formatTimerClock(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds))
-  const m = Math.floor(safe / 60)
-  const s = safe % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
-
 export function MysteryQuestMemberHub({
   familyName,
   viewerMemberId,
@@ -156,8 +133,25 @@ export function MysteryQuestMemberHub({
   onSubmitOfficialAnswer,
   onCompleteSession,
 }: MysteryQuestMemberHubProps) {
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readSoundEnabled())
   const [showQuickGuide, setShowQuickGuide] = useState(false)
+
+  const {
+    soundEnabled,
+    toggleSound,
+    boardState,
+    suspectMarks,
+    timerSeconds,
+    timerRunning,
+    setTimerRunning,
+    resetTimer,
+    markClueUnsealed,
+    recordInspectedLead,
+    togglePiece,
+    toggleSuspect,
+    toggleRescuedClue,
+    toggleHeartCard,
+    toggleGuideMinimized,
+  } = useMysteryBoardState(session?.id, viewerMemberId)
 
   const isRevealed = Boolean(
     session &&
@@ -167,7 +161,7 @@ export function MysteryQuestMemberHub({
   )
   const isTableUnlocked = Boolean(session && (session.currentStage >= 2 || isRevealed))
 
-  const [phase, setPhase] = useState<SimplePhase>(() => {
+  const [phase, setPhase] = useState<QuestPhase>(() => {
     if (initialTab === 'history') return 'history'
     if (!session) return 'history'
     if (isRevealed) return 'truth'
@@ -175,7 +169,7 @@ export function MysteryQuestMemberHub({
     return 'clue'
   })
 
-  // Physical Table Unlock Ceremony (compact drawer)
+  // Physical Table Unlock Ceremony
   const [showGatePanel, setShowGatePanel] = useState(false)
   const [codeOneInput, setCodeOneInput] = useState<string | null>(null)
   const [codeTwo, setCodeTwo] = useState('')
@@ -183,38 +177,31 @@ export function MysteryQuestMemberHub({
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionNotice, setActionNotice] = useState<string | null>(null)
 
-  // Phase 2: Tabletop Game Board (100% physical companion — zero online solving!)
-  const [timerSeconds, setTimerSeconds] = useState<number>(TIMER_DEFAULT_SECONDS)
-  const [timerRunning, setTimerRunning] = useState<boolean>(false)
-  const [assembledPieces, setAssembledPieces] = useState<Record<string, boolean>>({})
-  const [suspectMarks, setSuspectMarks] = useState<Record<string, SuspectTokenStatus>>({})
-  const [showMyClueAtTable, setShowMyClueAtTable] = useState(false)
-  const [showAbsentRescue, setShowAbsentRescue] = useState(false)
-  const [rescuedClueIds, setRescuedClueIds] = useState<Record<string, boolean>>({})
+  // Phase 2 & 3 AI & Curtain states
   const [showStandardHints, setShowStandardHints] = useState(false)
-  const [confirmTruthSeal, setConfirmTruthSeal] = useState(false)
   const [showUnsealCurtain, setShowUnsealCurtain] = useState(false)
   const curtainTimerRef = useRef<number | null>(null)
 
-  // Live Gemini AI Game Master Socratic Nudge
   const [aiNudge, setAiNudge] = useState<AiNudgeResponse | null>(null)
   const [aiNudgeCount, setAiNudgeCount] = useState(0)
   const [aiNudgeLoading, setAiNudgeLoading] = useState(false)
   const [aiNudgeError, setAiNudgeError] = useState<string | null>(null)
 
-  // Phase 3: Truth Reveal & Heart Deck + Gemini AI Heart Customizer
-  const [showClueConnections, setShowClueConnections] = useState(false)
-  const [flippedCards, setFlippedCards] = useState<Record<string, boolean>>({
-    scripture: true,
-    life: true,
-    prayer: false,
-  })
   const [bonusQuestionIndex, setBonusQuestionIndex] = useState(0)
   const [aiReflection, setAiReflection] = useState<AiHeartReflectionResponse | null>(null)
   const [aiReflectionLoading, setAiReflectionLoading] = useState(false)
   const [aiReflectionError, setAiReflectionError] = useState<string | null>(null)
 
+  // Section refs for smooth Guided Coach scroll-to-target
   const gameShellRef = useRef<HTMLDivElement | null>(null)
+  const sceneSectionRef = useRef<HTMLDivElement | null>(null)
+  const envelopeSectionRef = useRef<HTMLDivElement | null>(null)
+  const gateSectionRef = useRef<HTMLElement | null>(null)
+  const piecesSectionRef = useRef<HTMLElement | null>(null)
+  const suspectsSectionRef = useRef<HTMLElement | null>(null)
+  const hintsSectionRef = useRef<HTMLElement | null>(null)
+  const truthSealRef = useRef<HTMLElement | null>(null)
+  const heartDeckRef = useRef<HTMLElement | null>(null)
   const hasMountedRef = useRef(false)
 
   useEffect(() => {
@@ -241,20 +228,6 @@ export function MysteryQuestMemberHub({
     prevRevealedRef.current = isRevealed
   }, [isRevealed, showUnsealCurtain])
 
-  useEffect(() => {
-    if (!timerRunning) return
-    const id = window.setInterval(() => {
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [timerRunning])
-
   const myClues = useMemo(() => {
     if (!viewerMemberId) return []
     return clues.filter((c) => c.assignedMemberId === viewerMemberId)
@@ -275,11 +248,8 @@ export function MysteryQuestMemberHub({
     return Array.from(ids)
   }, [familyMembers, clues, viewerMemberId])
 
-  const mysteryPieces = useMemo(() => {
-    const byMember = new Map<
-      string,
-      { pieceNumber: number; memberId: string; name: string; clue: MysteryClueAssignmentDoc | null }
-    >()
+  const mysteryPieces = useMemo<MysteryPieceEntry[]>(() => {
+    const byMember = new Map<string, MysteryPieceEntry>()
     let idx = 1
     for (const c of clues) {
       if (!c.assignedMemberId || byMember.has(c.assignedMemberId)) continue
@@ -310,11 +280,7 @@ export function MysteryQuestMemberHub({
   )
 
   const mySpark = useMemo(
-    () =>
-      getMemberPlayfulSpark(
-        viewerMemberId ?? viewerName ?? 'member',
-        session?.weekNumber ?? 1,
-      ),
+    () => getMemberPlayfulSpark(viewerMemberId ?? viewerName ?? 'member', session?.weekNumber ?? 1),
     [viewerMemberId, viewerName, session?.weekNumber],
   )
 
@@ -336,7 +302,6 @@ export function MysteryQuestMemberHub({
     [solution, session?.briefingSnapshot.category, session?.weekNumber, bonusQuestionIndex],
   )
 
-  // Compact 3-Card Heart Deck (Scripture, Life Question, Action & Prayer)
   const heartCards = useMemo(() => {
     const scripture = lessonDeck.find((c) => c.kind === 'scripture')
     const life = lessonDeck.find((c) => c.kind === 'life')
@@ -350,18 +315,59 @@ export function MysteryQuestMemberHub({
   }, [lessonDeck])
 
   const canFacilitate = viewerIsFamilyParent || viewerIsLeader
-  const assembledCount = mysteryPieces.filter((p) => Boolean(assembledPieces[p.memberId])).length
+  const assembledCount = mysteryPieces.filter((p) => Boolean(boardState.assembledPieces[p.memberId])).length
   const totalPieces = mysteryPieces.length
-  const allAssembled = totalPieces > 0 && assembledCount === totalPieces
   const suspects = session?.briefingSnapshot.investigationLeads ?? []
   const unlockedHints = session?.unlockedHintLevel ?? 0
 
-  const handleToggleSound = () => {
-    const next = !soundEnabled
-    setSoundEnabled(next)
-    saveSoundEnabled(next)
-    if (next) playHotspotPing(true)
-  }
+  const suspectDecisions = suspects.filter((s) => {
+    const st = suspectMarks[s.id] ?? 'unknown'
+    return st !== 'unknown'
+  })
+  const suspectFocusCount = suspects.filter((s) => suspectMarks[s.id] === 'suspect').length
+  const clearedCount = suspects.filter((s) => suspectMarks[s.id] === 'cleared').length
+  const openedHeartCardsCount = heartCards.filter((c) => Boolean(boardState.flippedCards[c.id])).length
+
+  const questGuide = useMemo(() => {
+    if (!session || phase === 'history') return null
+    return computeQuestGuideState({
+      phase,
+      sessionStatus: session.status,
+      isTableUnlocked,
+      isRevealed,
+      hasUnsealedClue: boardState.hasUnsealedClue,
+      hasPersonalClues: myClues.length > 0,
+      inspectedHotspotCount: boardState.inspectedLeadIds.length,
+      totalHotspots: Math.min(5, suspects.length),
+      assembledCount,
+      totalPieces,
+      markedSuspectsCount: suspectDecisions.length,
+      suspectFocusCount,
+      clearedCount,
+      unlockedHints,
+      hasAiNudge: Boolean(aiNudge),
+      openedHeartCardsCount,
+      totalHeartCards: heartCards.length,
+    })
+  }, [
+    aiNudge,
+    assembledCount,
+    boardState.hasUnsealedClue,
+    boardState.inspectedLeadIds.length,
+    clearedCount,
+    heartCards.length,
+    isRevealed,
+    isTableUnlocked,
+    myClues.length,
+    openedHeartCardsCount,
+    phase,
+    session,
+    suspectDecisions.length,
+    suspectFocusCount,
+    suspects.length,
+    totalPieces,
+    unlockedHints,
+  ])
 
   const handleOpenTableAsFacilitator = async () => {
     if (!session) return
@@ -409,23 +415,6 @@ export function MysteryQuestMemberHub({
     }
   }
 
-  const handleTogglePiece = (memberId: string) => {
-    setAssembledPieces((prev) => {
-      const nextVal = !prev[memberId]
-      if (nextVal) playPieceLockSound(soundEnabled)
-      else playCardFlipSound(soundEnabled)
-      return { ...prev, [memberId]: nextVal }
-    })
-  }
-
-  const handleToggleSuspect = (leadId: string) => {
-    playHotspotPing(soundEnabled)
-    setSuspectMarks((prev) => ({
-      ...prev,
-      [leadId]: cycleSuspectStatus(prev[leadId] ?? 'unknown'),
-    }))
-  }
-
   const handleRequestAiNudge = async () => {
     if (!session || aiNudgeLoading) return
     setAiNudgeLoading(true)
@@ -433,7 +422,7 @@ export function MysteryQuestMemberHub({
     playSuspenseBuild(soundEnabled)
     try {
       const flippedClues = mysteryPieces
-        .filter((p) => assembledPieces[p.memberId] && p.clue)
+        .filter((p) => boardState.assembledPieces[p.memberId] && p.clue)
         .map((p) => ({
           label: p.clue!.title,
           text: p.clue!.content,
@@ -445,7 +434,9 @@ export function MysteryQuestMemberHub({
         setting: session.briefingSnapshot.setting,
         centralQuestion: session.briefingSnapshot.centralQuestion,
         revealedClues: flippedClues,
-        suspects: suspects.map((s) => `${s.name} (${SUSPECT_STATUS_META[suspectMarks[s.id] ?? 'unknown'].label})`),
+        suspects: suspects.map(
+          (s) => `${s.name} (${SUSPECT_STATUS_META[suspectMarks[s.id] ?? 'unknown'].label})`,
+        ),
         nudgeNumber: nextNum,
       })
       setAiNudge(res)
@@ -499,12 +490,26 @@ export function MysteryQuestMemberHub({
       curtainTimerRef.current = window.setTimeout(() => {
         playTruthRevealChime(soundEnabled)
         setShowUnsealCurtain(false)
-        setConfirmTruthSeal(false)
         setPhase('truth')
       }, remaining)
     } catch (err) {
       setShowUnsealCurtain(false)
       setActionNotice(err instanceof Error ? err.message : 'እውነቱን መግለጥ አልተቻለም።')
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleFinalizeSession = async () => {
+    if (!onCompleteSession || !session || session.status === 'completed') return
+    setBusyAction('complete-session')
+    setActionNotice(null)
+    try {
+      await onCompleteSession()
+      playTruthRevealChime(soundEnabled)
+      setActionNotice('የሳምንቱ ሚስጥር በቤተሰብ ታሪክ ውስጥ በተሳካ ሁኔታ ተመዝግቧል!')
+    } catch (err) {
+      setActionNotice(err instanceof Error ? err.message : 'ሚስጥሩን መመዝገብ አልተቻለም።')
     } finally {
       setBusyAction(null)
     }
@@ -530,15 +535,60 @@ export function MysteryQuestMemberHub({
     }
   }
 
-  const handleNavPhase = (target: SimplePhase) => {
+  const handleNavPhase = (target: QuestPhase) => {
     if (target === 'table' && !isTableUnlocked) {
       playHotspotPing(soundEnabled)
       setShowGatePanel(true)
+      window.setTimeout(() => {
+        gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }, 60)
       return
     }
     if (target === 'truth' && !isRevealed) return
     playHotspotPing(soundEnabled)
     setPhase(target)
+  }
+
+  const handleCoachAction = (kind: QuestGuideActionKind) => {
+    playHotspotPing(soundEnabled)
+    switch (kind) {
+      case 'scroll-clue':
+        envelopeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        break
+      case 'scroll-scene':
+        sceneSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        break
+      case 'open-gate':
+        setShowGatePanel(true)
+        window.setTimeout(() => {
+          gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }, 60)
+        break
+      case 'enter-table':
+        setPhase('table')
+        break
+      case 'scroll-pieces':
+        piecesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        break
+      case 'scroll-suspects':
+        suspectsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        break
+      case 'open-hints':
+        setShowStandardHints(true)
+        hintsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        break
+      case 'scroll-truth-seal':
+        truthSealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        break
+      case 'scroll-heart-deck':
+        heartDeckRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        break
+      case 'complete-session':
+        void handleFinalizeSession()
+        break
+      default:
+        break
+    }
   }
 
   return (
@@ -604,7 +654,11 @@ export function MysteryQuestMemberHub({
           <button
             type="button"
             className={`mq-icon-btn ${phase === 'history' ? 'is-active' : ''}`}
-            onClick={() => setPhase(phase === 'history' ? (isRevealed ? 'truth' : isTableUnlocked ? 'table' : 'clue') : 'history')}
+            onClick={() =>
+              setPhase(
+                phase === 'history' ? (isRevealed ? 'truth' : isTableUnlocked ? 'table' : 'clue') : 'history',
+              )
+            }
             aria-label="ያለፉ ሚስጥሮች"
             title="ያለፉ ሚስጥሮች"
             data-testid="mq-history-btn"
@@ -614,7 +668,7 @@ export function MysteryQuestMemberHub({
           <button
             type="button"
             className="mq-icon-btn"
-            onClick={handleToggleSound}
+            onClick={toggleSound}
             aria-label={soundEnabled ? 'ድምፅ ዝጋ' : 'ድምፅ ክፈት'}
             data-testid="mq-sound-toggle"
           >
@@ -623,7 +677,7 @@ export function MysteryQuestMemberHub({
         </div>
       </header>
 
-      {/* Instant 10-Second Visual Quick Guide Popover (No blocking intro wall!) */}
+      {/* Instant 10-Second Visual Quick Guide Popover */}
       {showQuickGuide && (
         <section className="mq-quick-guide" data-testid="mq-quick-guide">
           <div className="mq-quick-guide-head">
@@ -690,49 +744,66 @@ export function MysteryQuestMemberHub({
         </nav>
       )}
 
+      {/* Live Contextual Guided Quest Coach (Always knows where the player is!) */}
+      {questGuide && (
+        <QuestCoachBar
+          guide={questGuide}
+          minimized={boardState.guideMinimized}
+          onToggleMinimize={toggleGuideMinimized}
+          onTriggerAction={handleCoachAction}
+        />
+      )}
+
       {actionNotice && (
         <div className="mq-notice-bar" role="status">
           {actionNotice}
         </div>
       )}
 
-      {/* =================================================================
-          PHASE 1: ፍንጭህ — Visual Hook + Your 3D Wax-Sealed Card (1 Screen!)
-          ================================================================= */}
+      {/* PHASE 1: Clue & Scene Discovery */}
       {session && phase === 'clue' && (
         <div className="mq-view-stack" data-testid="mq-discovery-view">
-          <MysteryVisualStage
-            category={session.briefingSnapshot.category}
-            title={session.briefingSnapshot.title}
-            setting={`${session.briefingSnapshot.setting} · ${NATURAL_DIFFICULTY_LABELS[session.briefingSnapshot.difficulty]}`}
-            briefing={session.briefingSnapshot.briefing}
-            centralQuestion={session.briefingSnapshot.centralQuestion}
-            leads={suspects}
-            soundEnabled={soundEnabled}
-          />
+          <div ref={sceneSectionRef}>
+            <MysteryVisualStage
+              category={session.briefingSnapshot.category}
+              title={session.briefingSnapshot.title}
+              setting={`${session.briefingSnapshot.setting} · ${NATURAL_DIFFICULTY_LABELS[session.briefingSnapshot.difficulty]}`}
+              briefing={session.briefingSnapshot.briefing}
+              centralQuestion={session.briefingSnapshot.centralQuestion}
+              leads={suspects}
+              soundEnabled={soundEnabled}
+              initialInspectedIds={boardState.inspectedLeadIds}
+              onInspectLead={recordInspectedLead}
+            />
+          </div>
 
-          <SecretClueEnvelope
-            viewerName={viewerName}
-            familyName={familyName}
-            clues={myClues}
-            tableCode={myTableCode}
-            soundEnabled={soundEnabled}
-            pieceIndex={myPieceEntry?.pieceNumber ?? null}
-            totalPieces={totalPieces}
-            spark={mySpark}
-            onProceedToTable={() => {
-              if (isTableUnlocked) {
+          <div ref={envelopeSectionRef}>
+            <SecretClueEnvelope
+              viewerName={viewerName}
+              familyName={familyName}
+              clues={myClues}
+              tableCode={myTableCode}
+              soundEnabled={soundEnabled}
+              pieceIndex={myPieceEntry?.pieceNumber ?? null}
+              totalPieces={totalPieces}
+              spark={mySpark}
+              persistedUnsealed={boardState.hasUnsealedClue}
+              onOpened={markClueUnsealed}
+              onProceedToTable={() => {
                 playHotspotPing(soundEnabled)
-                setPhase('table')
-              } else {
-                playHotspotPing(soundEnabled)
-                setShowGatePanel(true)
-              }
-            }}
-          />
+                if (isTableUnlocked) {
+                  setPhase('table')
+                } else {
+                  setShowGatePanel(true)
+                  window.setTimeout(() => {
+                    gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  }, 60)
+                }
+              }}
+            />
+          </div>
 
-          {/* Compact Meetup Gate Trigger & Drawer */}
-          <section className="mq-meetup-door" data-testid="mq-meetup-door">
+          <section className="mq-meetup-door" ref={gateSectionRef} data-testid="mq-meetup-door">
             <div className="mq-meetup-door-copy">
               <span className="mq-meetup-icon" aria-hidden="true">
                 <Coffee size={20} />
@@ -852,508 +923,72 @@ export function MysteryQuestMemberHub({
         </div>
       )}
 
-      {/* =================================================================
-          PHASE 2: ጠረጴዛ — Cluedo Suspect Board + 3D Flips + AI Game Master
-          ================================================================= */}
-      {session && phase === 'table' && (
-        <div className="mq-view-stack" data-testid="mq-table-view">
-          {/* Compact Question + Quick Controls Bar */}
-          <section className="mq-table-compact-head">
-            <div className="mq-table-q-block">
-              <span className="mq-table-live-pill">☕ የቤተሰብ ጠረጴዛ</span>
-              <h2>{session.briefingSnapshot.centralQuestion}</h2>
-            </div>
-
-            <div className="mq-table-tools-row">
-              <div className="mq-mini-timer" data-testid="mq-timer-clock">
-                <span>{formatTimerClock(timerSeconds)}</span>
-                <button
-                  type="button"
-                  className="mq-mini-btn"
-                  onClick={() => setTimerRunning((v) => !v)}
-                  aria-label={timerRunning ? 'አቁም' : 'ጀምር'}
-                  data-testid="mq-timer-toggle"
-                >
-                  {timerRunning ? <Pause size={14} /> : <Play size={14} />}
-                </button>
-                <button
-                  type="button"
-                  className="mq-mini-btn"
-                  onClick={() => {
-                    setTimerRunning(false)
-                    setTimerSeconds(TIMER_DEFAULT_SECONDS)
-                  }}
-                  aria-label="ዳግም አስጀምር"
-                >
-                  <RotateCcw size={13} />
-                </button>
-              </div>
-
-              {myClues.length > 0 && (
-                <button
-                  type="button"
-                  className="mq-mini-pill-btn"
-                  onClick={() => setShowMyClueAtTable((v) => !v)}
-                  data-testid="mq-pocket-clue-toggle"
-                >
-                  <Eye size={14} />
-                  <span>{showMyClueAtTable ? 'ፍንጬን ደብቅ' : 'ፍንጬን እይ'}</span>
-                </button>
-              )}
-            </div>
-
-            {showMyClueAtTable && myClues.length > 0 && (
-              <div className="mq-pocket-clue-body mq-pocket-inline">
-                {myClues.map((c) => (
-                  <div key={c.id} className="mq-pocket-item">
-                    <strong>{c.title}</strong>
-                    <p>{c.content}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Cluedo-Style Tactile Suspect / Lead Deduction Board */}
-          {suspects.length > 0 && (
-            <section className="mq-suspect-board" data-testid="mq-suspect-board">
-              <div className="mq-section-mini-head">
-                <h3>🎯 ተጠርጣሪዎችን አጣሩ</h3>
-                <span>በንኪ ምልክት አድርጉ</span>
-              </div>
-              <div className="mq-suspect-grid">
-                {suspects.map((lead, idx) => {
-                  const status = suspectMarks[lead.id] ?? 'unknown'
-                  const meta = SUSPECT_STATUS_META[status]
-                  return (
-                    <button
-                      key={lead.id}
-                      type="button"
-                      className={`mq-suspect-chip is-${status}`}
-                      onClick={() => handleToggleSuspect(lead.id)}
-                      data-testid={`mq-suspect-chip-${idx}`}
-                    >
-                      <div className="mq-suspect-top">
-                        <span className="mq-suspect-name">{lead.name}</span>
-                        <span className="mq-suspect-stamp">
-                          {meta.icon} {meta.label}
-                        </span>
-                      </div>
-                      <p className="mq-suspect-summary">{lead.summary}</p>
-                    </button>
-                  )
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Compact 3D Family Piece Flip Grid */}
-          <section className="mq-board-card" data-testid="mq-assembly-board">
-            <div className="mq-board-head">
-              <div className="mq-board-head-text">
-                <h3>
-                  <Puzzle size={17} /> ፍንጮችን አገናኙ ({assembledCount}/{totalPieces})
-                </h3>
-                <p>እያንዳንዱ አባል ፍንጩን ሲናገር ካርዱን ገልብጡት!</p>
-              </div>
-              <span className={`mq-board-counter ${allAssembled ? 'is-complete' : ''}`}>
-                {assembledCount}/{totalPieces}
-              </span>
-            </div>
-
-            <div className="mq-progress-track" aria-hidden="true">
-              <div
-                className="mq-progress-fill"
-                style={{
-                  width: `${totalPieces > 0 ? Math.round((assembledCount / totalPieces) * 100) : 0}%`,
-                }}
-              />
-            </div>
-
-            <div className="mq-piece-grid mq-piece-grid-compact">
-              {mysteryPieces.map((piece) => {
-                const isFlipped = Boolean(assembledPieces[piece.memberId])
-                const firstName = piece.name.trim().split(/\s+/)[0] || piece.name
-                return (
-                  <button
-                    key={piece.memberId}
-                    type="button"
-                    className={`mq-piece-tile mq-piece-tile-compact ${isFlipped ? 'is-flipped' : ''}`}
-                    onClick={() => handleTogglePiece(piece.memberId)}
-                    aria-pressed={isFlipped}
-                    data-testid={`mq-piece-tile-${piece.pieceNumber}`}
-                  >
-                    <span className="mq-piece-tile-inner">
-                      <span className="mq-piece-face mq-piece-front">
-                        <span className="mq-piece-num">#{piece.pieceNumber}</span>
-                        <span className="mq-piece-name">{firstName}</span>
-                        <span className="mq-piece-state">🔒 ንካ</span>
-                      </span>
-                      <span className="mq-piece-face mq-piece-back">
-                        <span className="mq-piece-num">
-                          <CheckCircle2 size={13} /> #{piece.pieceNumber}
-                        </span>
-                        <span className="mq-piece-name">{firstName}</span>
-                        <span className="mq-piece-state">
-                          {piece.clue?.title ? piece.clue.title.slice(0, 18) : 'ተጋርቷል'}
-                        </span>
-                      </span>
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-
-            {/* Absent Member Rescue Drawer (Compact & Pressure-Free) */}
-            {clues.length > 0 && (
-              <div className="mq-absent-box">
-                <button
-                  type="button"
-                  className="mq-text-toggle"
-                  onClick={() => setShowAbsentRescue((v) => !v)}
-                  data-testid="mq-absent-rescue-toggle"
-                >
-                  <Users size={15} />
-                  <span>ዛሬ ያልተገኘ አባል ፍንጭ ክፈት</span>
-                  {showAbsentRescue ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                </button>
-
-                {showAbsentRescue && (
-                  <div className="mq-absent-list">
-                    {clues.map((c) => {
-                      const isRescued = Boolean(rescuedClueIds[c.id])
-                      return (
-                        <div key={c.id} className="mq-absent-item">
-                          <div className="mq-absent-item-head">
-                            <strong>{c.assignedMemberName}</strong>
-                            <button
-                              type="button"
-                              className="mq-mini-reveal-btn"
-                              onClick={() => {
-                                playCardFlipSound(soundEnabled)
-                                setRescuedClueIds((prev) => ({ ...prev, [c.id]: !prev[c.id] }))
-                              }}
-                              data-testid={`mq-rescue-clue-${c.id}`}
-                            >
-                              {isRescued ? 'ደብቅ' : 'ክፈት'}
-                            </button>
-                          </div>
-                          {isRescued && (
-                            <div className="mq-absent-clue-text">
-                              <p className="mq-absent-clue-title">{c.title}</p>
-                              <p>{c.content}</p>
-                            </div>
-                          )}
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* LIVE GEMINI AI GAME MASTER — Socratic Tabletop Nudge (Spoiler-Free!) */}
-          <section className="mq-ai-gm-card" data-testid="mq-ai-gm-card">
-            <div className="mq-ai-gm-head">
-              <div>
-                <span className="mq-ai-badge">✨ AI ጠረጴዛ አስተባባሪ</span>
-                <h3>ተቸገራችሁ ወይም ተከራከራችሁ?</h3>
-                <p>መልሱን ሳይነግራችሁ ትክክለኛውን ጥያቄ ይጠይቃችኋል!</p>
-              </div>
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold"
-                onClick={() => void handleRequestAiNudge()}
-                disabled={aiNudgeLoading}
-                data-testid="mq-ai-nudge-btn"
-              >
-                <Sparkles size={16} />
-                <span>
-                  {aiNudgeLoading
-                    ? 'እያሰበ ነው...'
-                    : aiNudge
-                      ? 'ሌላ የAI ጥያቄ'
-                      : 'የAI ፍንጭ ጠይቅ'}
-                </span>
-              </button>
-            </div>
-
-            {aiNudgeError && (
-              <p className="mq-ai-error" role="alert" data-testid="mq-ai-nudge-error">
-                {aiNudgeError}
-              </p>
-            )}
-
-            {aiNudge && (
-              <div className="mq-ai-nudge-result" data-testid="mq-ai-nudge-result">
-                <span className="mq-ai-vibe">{aiNudge.vibeTag}</span>
-                <p className="mq-ai-question">«{aiNudge.nudgeQuestion}»</p>
-                {aiNudge.focusTip && <p className="mq-ai-tip">💡 {aiNudge.focusTip}</p>}
-              </div>
-            )}
-
-            {/* Collapsible Standard 3-Lantern Fallback */}
-            <div className="mq-standard-hints-wrap">
-              <button
-                type="button"
-                className="mq-text-toggle"
-                onClick={() => setShowStandardHints((v) => !v)}
-                data-testid="mq-standard-hints-toggle"
-              >
-                <Lightbulb size={15} />
-                <span>መደበኛ ፍንጮች ({unlockedHints}/3)</span>
-                {showStandardHints ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-              </button>
-
-              {showStandardHints && (
-                <div className="mq-lantern-list">
-                  {session.briefingSnapshot.hints.map((hint) => {
-                    const isOpen = unlockedHints >= hint.level
-                    const canOpenNow = hint.level === unlockedHints + 1 && Boolean(onUnlockHint)
-                    return (
-                      <div key={hint.level} className={`mq-lantern ${isOpen ? 'is-lit' : ''}`}>
-                        {isOpen ? (
-                          <div className="mq-lantern-open">
-                            <span className="mq-lantern-num">ፍንጭ {hint.level}</span>
-                            <p>{hint.text}</p>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            className="mq-lantern-locked"
-                            disabled={!canOpenNow || busyAction !== null}
-                            onClick={() => void handleRevealHint(hint.level)}
-                            data-testid={`mq-unlock-hint-${hint.level}`}
-                          >
-                            <Lightbulb size={15} />
-                            <span>
-                              {canOpenNow
-                                ? `ፍንጭ ${hint.level} ክፈት`
-                                : `ፍንጭ ${hint.level} (ዝግ)`}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Dramatic Truth Seal */}
-          <section className="mq-truth-seal" data-testid="mq-truth-seal">
-            <h3>ሁላችሁም በአንድ መልስ ተስማማችሁ?</h3>
-            <p>መልሳችሁን በድምፅ ተናግራችሁ ማኅተሙን ስበሩ!</p>
-
-            {isRevealed ? (
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold"
-                onClick={() => setPhase('truth')}
-                data-testid="mq-go-revelation-btn"
-              >
-                <Sparkles size={17} />
-                <span>እውነቱን እይ</span>
-                <ArrowRight size={17} />
-              </button>
-            ) : !confirmTruthSeal ? (
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold"
-                onClick={() => {
-                  playHotspotPing(soundEnabled)
-                  setConfirmTruthSeal(true)
-                }}
-                data-testid="mq-reveal-truth-prompt-btn"
-              >
-                <Sparkles size={17} />
-                <span>እውነቱን ግለጥ!</span>
-              </button>
-            ) : (
-              <div className="mq-confirm-box" data-testid="mq-confirm-reveal-box">
-                <p>ሁላችሁም ዝግጁ ናችሁ? አሁን መልሱ ይገለጣል!</p>
-                <div className="mq-confirm-actions">
-                  <button
-                    type="button"
-                    className="mq-game-btn mq-game-btn-gold"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleRevealTruthTogether()}
-                    data-testid="mq-confirm-reveal-btn"
-                  >
-                    <CheckCircle2 size={17} />
-                    <span>{busyAction === 'reveal-truth' ? 'እየተገለጠ...' : 'አዎ — ክፈቱት!'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="mq-game-btn mq-game-btn-ghost"
-                    onClick={() => setConfirmTruthSeal(false)}
-                  >
-                    ቆይ ትንሽ
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-        </div>
+      {/* PHASE 2: Cooperative Tabletop Deduction */}
+      {session && phase === 'table' && questGuide && (
+        <MysteryTableBoard
+          session={session}
+          myClues={myClues}
+          clues={clues}
+          mysteryPieces={mysteryPieces}
+          viewerMemberId={viewerMemberId}
+          assembledPieces={boardState.assembledPieces}
+          suspectMarks={suspectMarks}
+          rescuedClueIds={boardState.rescuedClueIds}
+          readiness={questGuide.readiness}
+          timerSeconds={timerSeconds}
+          timerRunning={timerRunning}
+          isRevealed={isRevealed}
+          unlockedHints={unlockedHints}
+          busyAction={busyAction}
+          aiNudge={aiNudge}
+          aiNudgeLoading={aiNudgeLoading}
+          aiNudgeError={aiNudgeError}
+          showStandardHints={showStandardHints}
+          setShowStandardHints={setShowStandardHints}
+          onToggleTimer={() => setTimerRunning((v) => !v)}
+          onResetTimer={resetTimer}
+          onTogglePiece={togglePiece}
+          onToggleSuspect={toggleSuspect}
+          onToggleRescuedClue={toggleRescuedClue}
+          onRequestAiNudge={() => void handleRequestAiNudge()}
+          onUnlockHint={onUnlockHint}
+          onRevealHint={(lvl) => void handleRevealHint(lvl)}
+          onRevealTruthTogether={() => void handleRevealTruthTogether()}
+          onGoToTruth={() => setPhase('truth')}
+          onPlayPing={() => playHotspotPing(soundEnabled)}
+          piecesSectionRef={piecesSectionRef}
+          suspectsSectionRef={suspectsSectionRef}
+          hintsSectionRef={hintsSectionRef}
+          truthSealRef={truthSealRef}
+        />
       )}
 
-      {/* =================================================================
-          PHASE 3: እውነት — Climax Reveal + 3-Card Heart Deck + AI Question + Next-Week Teaser
-          ================================================================= */}
+      {/* PHASE 3: Truth Reveal & Heart Deck */}
       {session && phase === 'truth' && (
-        <div className="mq-view-stack" data-testid="mq-revelation-view">
-          <section className="mq-reveal-banner mq-reveal-dramatic">
-            <span className="mq-reveal-kicker">
-              <Sparkles size={15} />
-              <span>ሚስጥሩ ተፈታ!</span>
-            </span>
-            <h2 className="mq-reveal-answer" data-testid="mq-revealed-answer">
-              {solution?.solution.correctAnswerDisplay ?? 'እውነቱ ተገልጧል!'}
-            </h2>
-            {solution?.solution.fullReasoning && (
-              <p className="mq-reveal-story">{solution.solution.fullReasoning}</p>
-            )}
-
-            {solution && solution.solution.clueConnections.length > 0 && (
-              <div className="mq-connections-wrap">
-                <button
-                  type="button"
-                  className="mq-text-toggle"
-                  onClick={() => setShowClueConnections((v) => !v)}
-                  data-testid="mq-connections-toggle"
-                >
-                  <Puzzle size={15} />
-                  <span>ፍንጮቹ እንዴት ተገጣጠሙ?</span>
-                  {showClueConnections ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                </button>
-
-                {showClueConnections && (
-                  <ul className="mq-connections-list">
-                    {solution.solution.clueConnections.map((conn) => (
-                      <li key={conn.clueId}>
-                        <strong>{conn.clueTitle}</strong>
-                        <span>{conn.howItConnects}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Compact 3-Card Heart Deck (Scripture · Campus Life · Prayer) */}
-          <section className="mq-heart-deck" data-testid="mq-lesson-deck">
-            <div className="mq-heart-deck-head">
-              <h3>
-                <HeartHandshake size={18} /> የልብ ውይይት ካርዶች
-              </h3>
-              <div className="mq-deck-actions">
-                <button
-                  type="button"
-                  className="mq-shuffle-btn"
-                  onClick={() => {
-                    playCardFlipSound(soundEnabled)
-                    setBonusQuestionIndex((i) => i + 1)
-                  }}
-                  data-testid="mq-next-question-btn"
-                >
-                  <RefreshCw size={14} />
-                  <span>ቀጣይ ጥያቄ</span>
-                </button>
-                <button
-                  type="button"
-                  className="mq-shuffle-btn mq-shuffle-btn-ai"
-                  disabled={aiReflectionLoading}
-                  onClick={() => void handleRequestAiReflection()}
-                  data-testid="mq-ai-reflection-btn"
-                >
-                  <Sparkles size={14} />
-                  <span>{aiReflectionLoading ? 'እየፈጠረ...' : 'አዲስ የAI ጥያቄ'}</span>
-                </button>
-              </div>
-            </div>
-
-            {aiReflectionError && (
-              <p className="mq-ai-error" role="alert">
-                {aiReflectionError}
-              </p>
-            )}
-
-            {aiReflection && (
-              <div className="mq-ai-reflection-card" data-testid="mq-ai-reflection-result">
-                <span className="mq-ai-badge">✨ ለ{familyName} የተዘጋጀ የAI ውይይት</span>
-                <p className="mq-ai-question">«{aiReflection.reflectionQuestion}»</p>
-                <p className="mq-ai-tip">🎯 የሳምንቱ እርምጃ፦ {aiReflection.dailyChallenge}</p>
-                <p className="mq-ai-prayer">🙏 ጸሎት፦ {aiReflection.prayerPrompt}</p>
-              </div>
-            )}
-
-            <div className="mq-lesson-grid">
-              {heartCards.map((card) => {
-                const isOpen = Boolean(flippedCards[card.id])
-                return (
-                  <button
-                    key={card.id}
-                    type="button"
-                    className={`mq-lesson-card mq-lesson-${card.kind} ${isOpen ? 'is-open' : ''}`}
-                    onClick={() => {
-                      playCardFlipSound(soundEnabled)
-                      setFlippedCards((prev) => ({ ...prev, [card.id]: !prev[card.id] }))
-                    }}
-                    aria-expanded={isOpen}
-                    data-testid={`mq-lesson-card-${card.id}`}
-                  >
-                    <div className="mq-lesson-card-top">
-                      <span className="mq-lesson-badge">{card.badge}</span>
-                      <span className="mq-lesson-flip-hint">{isOpen ? 'ተከፍቷል' : 'ንካና ክፈት'}</span>
-                    </div>
-
-                    {isOpen ? (
-                      <div className="mq-lesson-card-body">
-                        <h4>
-                          {card.kind === 'scripture' && <BookOpen size={15} />}
-                          {card.kind === 'life' && <HeartHandshake size={15} />}
-                          {card.kind === 'prayer' && <Flame size={15} />}
-                          <span>{card.title}</span>
-                        </h4>
-                        <p className="mq-lesson-main">{card.body}</p>
-                        {card.highlight && <p className="mq-lesson-extra">{card.highlight}</p>}
-                      </div>
-                    ) : (
-                      <div className="mq-lesson-card-closed">
-                        <span className="mq-lesson-closed-title">{card.title}</span>
-                        <span className="mq-lesson-closed-sub">ካርዱን ለመገልበጥ ንካ</span>
-                      </div>
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          </section>
-
-          {/* Zeigarnik Cliffhanger: Next Week Locked Teaser + Family Streak */}
-          {nextWeekTeaser && (
-            <section className="mq-next-teaser" data-testid="mq-next-week-teaser">
-              <div className="mq-next-teaser-top">
-                <span className="mq-next-lock">
-                  <Lock size={14} /> የሚቀጥለው ሳምንት ሚስጥር · ሳምንት {nextWeekTeaser.weekNumber}
-                </span>
-                <span className="mq-streak-pill">
-                  {streak.badgeEmoji} {streak.badgeLabel} ({streak.solvedCount})
-                </span>
-              </div>
-              <h4>{nextWeekTeaser.title}</h4>
-              <p>{nextWeekTeaser.subtitle}</p>
-            </section>
-          )}
-        </div>
+        <MysteryTruthDeck
+          familyName={familyName}
+          session={session}
+          solution={solution}
+          heartCards={heartCards}
+          flippedCards={boardState.flippedCards}
+          streak={streak}
+          nextWeekTeaser={nextWeekTeaser}
+          aiReflection={aiReflection}
+          aiReflectionLoading={aiReflectionLoading}
+          aiReflectionError={aiReflectionError}
+          busyAction={busyAction}
+          onToggleCard={toggleHeartCard}
+          onNextQuestion={() => {
+            playCardFlipSound(soundEnabled)
+            setBonusQuestionIndex((i) => i + 1)
+          }}
+          onRequestAiReflection={() => void handleRequestAiReflection()}
+          onCompleteSession={onCompleteSession ? handleFinalizeSession : undefined}
+          heartDeckRef={heartDeckRef}
+        />
       )}
 
-      {/* =================================================================
-          HISTORY ARCHIVE
-          ================================================================= */}
+      {/* HISTORY ARCHIVE */}
       {phase === 'history' && (
         <div className="mq-view-stack" data-testid="mq-history-view">
           <section className="mq-history-panel">

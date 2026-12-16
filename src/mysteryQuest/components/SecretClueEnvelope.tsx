@@ -14,6 +14,7 @@ type SecretClueEnvelopeProps = {
   pieceIndex?: number | null
   totalPieces?: number
   spark?: MemberPlayfulSpark | null
+  persistedUnsealed?: boolean
   onOpened?: () => void
   onProceedToTable?: () => void
 }
@@ -29,10 +30,11 @@ export function SecretClueEnvelope({
   pieceIndex,
   totalPieces,
   spark,
+  persistedUnsealed = false,
   onOpened,
   onProceedToTable,
 }: SecretClueEnvelopeProps) {
-  const [phase, setPhase] = useState<SealPhase>('sealed')
+  const [phase, setPhase] = useState<SealPhase>(persistedUnsealed ? 'revealed' : 'sealed')
   const [sealImgFailed, setSealImgFailed] = useState(false)
   const timerRef = useRef<number | null>(null)
 
@@ -44,8 +46,10 @@ export function SecretClueEnvelope({
     }
   }, [])
 
+  const effectivePhase: SealPhase = persistedUnsealed && phase === 'sealed' ? 'revealed' : phase
+
   const handleBreakSeal = () => {
-    if (phase !== 'sealed') return
+    if (effectivePhase !== 'sealed') return
     playSuspenseBuild(soundEnabled)
     setPhase('cracking')
     timerRef.current = window.setTimeout(() => {
@@ -96,8 +100,8 @@ export function SecretClueEnvelope({
     )
   }
 
-  const isFlipped = phase === 'revealed'
-  const isCracking = phase === 'cracking'
+  const isFlipped = effectivePhase === 'revealed'
+  const isCracking = effectivePhase === 'cracking'
 
   return (
     <section
@@ -199,6 +203,11 @@ export function SecretClueEnvelope({
                 <div key={clue.id} className="mq-clue-slip">
                   <h3 className="mq-letter-title">{clue.title}</h3>
                   <p className="mq-letter-body">{clue.content}</p>
+                  {clue.whyItMatters && (
+                    <p className="mq-letter-why" data-testid={`mq-clue-why-${clue.id}`}>
+                      <strong>🧭 ቡና ላይ ለምን ይጠቅማል?</strong> {clue.whyItMatters}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>

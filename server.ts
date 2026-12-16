@@ -78,6 +78,7 @@ export class ErrorOverlay extends HTMLElement {}
       server: {
         middlewareMode: true,
         hmr: false,
+        allowedHosts: true,
       },
       appType: 'spa',
     })
