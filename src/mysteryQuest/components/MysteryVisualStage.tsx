@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { Compass, Eye, MapPin, Package, Sparkles, User, X } from 'lucide-react'
 import campusNightImg from '../../assets/images/mq_scene_campus_night_1797235715553.jpg'
 import biblicalLanternImg from '../../assets/images/mq_scene_biblical_lantern_1797235717295.jpg'
@@ -9,7 +9,9 @@ import {
   type GameSceneTheme,
 } from '../gameFlow'
 import { playHotspotPing } from '../gameAudio'
+import type { SpotlightStep } from '../questGuide'
 import type { MysteryCategory, MysteryInvestigationLead } from '../types'
+import { SpotlightBeacon } from './SpotlightBeacon'
 
 const SCENE_ASSETS: Record<GameSceneTheme, { src: string; alt: string }> = {
   campus: {
@@ -44,6 +46,9 @@ type MysteryVisualStageProps = {
   overrideTheme?: GameSceneTheme
   initialInspectedIds?: string[]
   onInspectLead?: (leadId: string) => void
+  spotlightStep?: SpotlightStep | null
+  onDismissSpotlight?: () => void
+  hotspotSpotlightRef?: RefObject<HTMLButtonElement | null>
 }
 
 type Ember = {
@@ -71,6 +76,9 @@ export function MysteryVisualStage({
   overrideTheme,
   initialInspectedIds = [],
   onInspectLead,
+  spotlightStep = null,
+  onDismissSpotlight,
+  hotspotSpotlightRef,
 }: MysteryVisualStageProps) {
   const theme = overrideTheme ?? pickSceneTheme(category)
   const asset = SCENE_ASSETS[theme]
@@ -87,6 +95,7 @@ export function MysteryVisualStage({
     [leads, selectedLeadId],
   )
   const inspectedCount = Object.keys(inspectedIds).length
+  const isHotspotTourActive = spotlightStep?.targetId === 'hotspot-0'
 
   // Lightweight 2D animated floating lantern embers (pauses for prefers-reduced-motion)
   useEffect(() => {
@@ -205,13 +214,15 @@ export function MysteryVisualStage({
               const pos = hotspots[idx] ?? { xPct: 50, yPct: 50 }
               const isSelected = selectedLeadId === lead.id
               const isSeen = Boolean(inspectedIds[lead.id])
+              const isTourTarget = isHotspotTourActive && idx === 0
               return (
                 <button
                   key={lead.id}
+                  ref={idx === 0 ? hotspotSpotlightRef : undefined}
                   type="button"
                   className={`mq-hotspot ${isSelected ? 'mq-hotspot-active' : ''} ${
                     isSeen ? 'mq-hotspot-seen' : ''
-                  }`}
+                  } ${isTourTarget ? 'mq-tour-target-active' : ''}`}
                   style={{ left: `${pos.xPct}%`, top: `${pos.yPct}%` }}
                   aria-label={`መርምር፡ ${lead.name}`}
                   aria-pressed={isSelected}
@@ -246,13 +257,20 @@ export function MysteryVisualStage({
           {leads.length > 0 && (
             <p className="mq-stage-tip">
               <Eye size={14} aria-hidden="true" />
-              <span>
-                ምስሉ ላይ ያሉትን የሚያበሩ ነጥቦች ነካ አድርገህ ታሪኩን መርምር ({inspectedCount}/{leads.length})
-              </span>
+              <span>ነጥቦቹን ንካ ({inspectedCount}/{leads.length})</span>
             </p>
           )}
         </div>
       </div>
+
+      {onDismissSpotlight && (
+        <SpotlightBeacon
+          step={spotlightStep}
+          targetId="hotspot-0"
+          direction="up"
+          onDismiss={onDismissSpotlight}
+        />
+      )}
 
       {/* Magnifying-glass popup when a hotspot is tapped */}
       {selectedLead && (

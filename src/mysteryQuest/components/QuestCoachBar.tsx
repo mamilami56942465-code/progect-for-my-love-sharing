@@ -1,76 +1,75 @@
-import { ArrowRight, CheckCircle2, ChevronDown, ChevronUp, Compass } from 'lucide-react'
+import { CheckCircle2, Compass } from 'lucide-react'
 import type { QuestGuideActionKind, QuestGuideSnapshot } from '../questGuide'
 
 export type QuestCoachBarProps = {
   guide: QuestGuideSnapshot
-  minimized: boolean
-  onToggleMinimize: () => void
+  tutorialCompleted: boolean
   onTriggerAction: (actionKind: QuestGuideActionKind) => void
+  onRestartTutorial: () => void
 }
 
+/**
+ * Slim single-row live quest HUD strip (~44px tall).
+ * Replaces long instructional paragraphs so 85%+ of the viewport stays pure gameplay.
+ */
 export function QuestCoachBar({
   guide,
-  minimized,
-  onToggleMinimize,
+  tutorialCompleted,
   onTriggerAction,
+  onRestartTutorial,
 }: QuestCoachBarProps) {
+  const showDirectCta =
+    guide.actionLabel &&
+    (guide.actionKind === 'complete-session' || guide.actionKind === 'enter-table')
+
   return (
     <section
-      className={`mq-coach-bar ${guide.isCelebration ? 'is-celebration' : ''} ${
-        minimized ? 'is-minimized' : ''
-      }`}
+      className={`mq-hud-strip ${guide.isCelebration ? 'is-celebration' : ''}`}
       aria-label="የቀጥታ መመሪያ"
       data-testid="mq-quest-coach"
     >
-      <div className="mq-coach-top">
-        <div className="mq-coach-badge-row">
-          <span className="mq-coach-tag" data-testid="mq-coach-step-badge">
-            {guide.isCelebration ? <CheckCircle2 size={14} /> : <Compass size={14} />}
-            <span>{guide.badgeLabel}</span>
-          </span>
-          <span className="mq-coach-pct">{guide.progressPct}%</span>
-        </div>
-
-        <button
-          type="button"
-          className="mq-coach-min-btn"
-          onClick={onToggleMinimize}
-          aria-expanded={!minimized}
-          data-testid="mq-coach-toggle-btn"
-        >
-          <span>{minimized ? 'መመሪያ ክፈት' : 'አሳጥር'}</span>
-          {minimized ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-        </button>
+      <div className="mq-hud-left">
+        <span className="mq-hud-badge" data-testid="mq-coach-step-badge">
+          {guide.isCelebration ? <CheckCircle2 size={14} /> : <Compass size={14} />}
+          <span>{guide.badgeLabel}</span>
+        </span>
+        <span className="mq-hud-headline" data-testid="mq-coach-headline">
+          {guide.headline}
+        </span>
       </div>
 
-      <div className="mq-coach-progress-track" aria-hidden="true">
-        <div className="mq-coach-progress-fill" style={{ width: `${guide.progressPct}%` }} />
-      </div>
-
-      <h3 className="mq-coach-headline" data-testid="mq-coach-headline">
-        {guide.headline}
-      </h3>
-
-      {!minimized && (
-        <div className="mq-coach-body">
-          <p className="mq-coach-instruction">{guide.instruction}</p>
-          <p className="mq-coach-tip">💡 {guide.whyTip}</p>
-
-          {guide.actionLabel && guide.actionKind !== 'none' && (
-            <div className="mq-coach-actions">
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold mq-game-btn-sm"
-                onClick={() => onTriggerAction(guide.actionKind)}
-                data-testid="mq-coach-action-btn"
-              >
-                <span>{guide.actionLabel}</span>
-                <ArrowRight size={15} />
-              </button>
-            </div>
-          )}
+      <div className="mq-hud-right">
+        <div className="mq-hud-meter" aria-hidden="true">
+          <div className="mq-hud-meter-fill" style={{ width: `${guide.progressPct}%` }} />
         </div>
-      )}
+        <span className="mq-hud-pct">{guide.progressPct}%</span>
+
+        {showDirectCta ? (
+          <button
+            type="button"
+            className="mq-hud-btn is-gold"
+            onClick={() => onTriggerAction(guide.actionKind)}
+            data-testid="mq-coach-action-btn"
+          >
+            {guide.actionLabel}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="mq-hud-btn"
+            onClick={() => {
+              if (tutorialCompleted) {
+                onRestartTutorial()
+              } else {
+                onTriggerAction(guide.actionKind)
+              }
+            }}
+            data-testid="mq-coach-action-btn"
+          >
+            {tutorialCompleted ? 'መመሪያ አሳይ' : 'ወደ ቁልፉ'}
+          </button>
+        )}
+      </div>
     </section>
   )
 }

@@ -62,7 +62,7 @@ export function MysteryQuestEntryCard({
             <span>
               የሳምንቱ ሚስጥር
               {activeSession
-                ? ` · ሳምንት ${activeSession.weekNumber} · ${NATURAL_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]}`
+                ? ` · ሳምንት ${activeSession.weekNumber} · ${NATURAL_DIFFICULTY_LABELS[activeSession.briefingSnapshot.difficulty]} · ${activeSession.totalCluesCount} ቁራጮች`
                 : completedCount > 0
                   ? ` · 🔥 ${completedCount} ተፈተዋል`
                   : ''}
@@ -72,23 +72,13 @@ export function MysteryQuestEntryCard({
           {activeSession ? (
             <>
               <h3 className="mq-entry-title">{activeSession.briefingSnapshot.title}</h3>
-              <p className="mq-entry-piece-line">
-                <span>
-                  🧩 {activeSession.totalCluesCount} ልዩ ቁራጮች · ፊት ለፊት የሚፈታ ጨዋታ
-                </span>
-              </p>
               <p className="mq-entry-desc">
                 {isDone
-                  ? 'እውነቱ ተገልጧል! የልብ ውይይት ካርዶቹን ከቤተሰብህ ጋር ክፈቱ።'
+                  ? 'እውነቱ ተገልጧል — የልብ ውይይት ካርዶቹን ከቤተሰብህ ጋር ክፈቱ።'
                   : isTableOpen
-                    ? 'ጠረጴዛው ተከፍቷል — ሁላችሁም ፍንጫችሁን እየገለበጣችሁ ተጠርጣሪውን አጣሩ!'
-                    : 'የታሸገው ቁራጭህ ደርሷል! ማኅተሙን ስበርና ቡና ላይ ከቤተሰብህ ጋር ፍታው።'}
+                    ? 'ጠረጴዛው ተከፍቷል — ፍንጮቻችሁን እየገለበጣችሁ አብራችሁ ፍቱ!'
+                    : 'የታሸገው ቁራጭህ ደርሷል — ቡና ላይ ከቤተሰብህ ጋር ፍታው።'}
               </p>
-              {!isDone && (
-                <p className="mq-entry-guide-hint">
-                  ደረጃ-በደረጃ መመሪያ አለው · 1. ፍንጭህን እይ · 2. ቡና ላይ አገናኙ · 3. እውነቱን ግለጡ
-                </p>
-              )}
 
               <div className="mq-entry-footer">
                 <button

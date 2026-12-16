@@ -39,6 +39,7 @@ import {
 import { useMysteryBoardState } from '../hooks/useMysteryBoardState'
 import {
   computeQuestGuideState,
+  computeSpotlightStep,
   type QuestGuideActionKind,
   type QuestPhase,
 } from '../questGuide'
@@ -60,6 +61,7 @@ import { MysteryTruthDeck } from './MysteryTruthDeck'
 import { MysteryVisualStage } from './MysteryVisualStage'
 import { QuestCoachBar } from './QuestCoachBar'
 import { SecretClueEnvelope } from './SecretClueEnvelope'
+import { SpotlightBeacon } from './SpotlightBeacon'
 
 export type HubTab =
   | 'play'
@@ -150,7 +152,8 @@ export function MysteryQuestMemberHub({
     toggleSuspect,
     toggleRescuedClue,
     toggleHeartCard,
-    toggleGuideMinimized,
+    completeTutorial,
+    restartTutorial,
   } = useMysteryBoardState(session?.id, viewerMemberId)
 
   const isRevealed = Boolean(
@@ -202,6 +205,12 @@ export function MysteryQuestMemberHub({
   const hintsSectionRef = useRef<HTMLElement | null>(null)
   const truthSealRef = useRef<HTMLElement | null>(null)
   const heartDeckRef = useRef<HTMLElement | null>(null)
+  const waxSealRef = useRef<HTMLButtonElement | null>(null)
+  const hotspotSpotlightRef = useRef<HTMLButtonElement | null>(null)
+  const openGateBtnRef = useRef<HTMLButtonElement | null>(null)
+  const firstPieceRef = useRef<HTMLButtonElement | null>(null)
+  const firstSuspectRef = useRef<HTMLButtonElement | null>(null)
+  const truthSealBtnRef = useRef<HTMLButtonElement | null>(null)
   const hasMountedRef = useRef(false)
 
   useEffect(() => {
@@ -369,6 +378,74 @@ export function MysteryQuestMemberHub({
     unlockedHints,
   ])
 
+  const spotlightStep = useMemo(() => {
+    if (!session || phase === 'history') return null
+    return computeSpotlightStep({
+      phase,
+      tutorialCompleted: boardState.completedTutorial,
+      isTableUnlocked,
+      isRevealed,
+      hasPersonalClues: myClues.length > 0,
+      hasUnsealedClue: boardState.hasUnsealedClue,
+      inspectedHotspotCount: boardState.inspectedLeadIds.length,
+      totalHotspots: Math.min(5, suspects.length),
+      assembledCount,
+      totalPieces,
+      markedSuspectsCount: suspectDecisions.length,
+      openedHeartCardsCount,
+      totalHeartCards: heartCards.length,
+    })
+  }, [
+    assembledCount,
+    boardState.completedTutorial,
+    boardState.hasUnsealedClue,
+    boardState.inspectedLeadIds.length,
+    heartCards.length,
+    isRevealed,
+    isTableUnlocked,
+    myClues.length,
+    openedHeartCardsCount,
+    phase,
+    session,
+    suspectDecisions.length,
+    suspects.length,
+    totalPieces,
+  ])
+
+  const prevSpotlightRef = useRef(spotlightStep?.targetId ?? null)
+  useEffect(() => {
+    const nextId = spotlightStep?.targetId ?? null
+    const prevId = prevSpotlightRef.current
+    prevSpotlightRef.current = nextId
+    if (!nextId || nextId === prevId) return
+    const timer = window.setTimeout(() => {
+      switch (nextId) {
+        case 'wax-seal':
+          waxSealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        case 'hotspot-0':
+          sceneSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        case 'open-table':
+          openGateBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        case 'first-piece':
+          firstPieceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        case 'first-suspect':
+          firstSuspectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        case 'truth-seal':
+          truthSealBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+        case 'heart-card':
+          heartDeckRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          break
+      }
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [spotlightStep?.targetId])
+
   const handleOpenTableAsFacilitator = async () => {
     if (!session) return
     setGateError(null)
@@ -506,6 +583,7 @@ export function MysteryQuestMemberHub({
     setActionNotice(null)
     try {
       await onCompleteSession()
+      completeTutorial()
       playTruthRevealChime(soundEnabled)
       setActionNotice('የሳምንቱ ሚስጥር በቤተሰብ ታሪክ ውስጥ በተሳካ ሁኔታ ተመዝግቧል!')
     } catch (err) {
@@ -705,6 +783,20 @@ export function MysteryQuestMemberHub({
               <p>መልሱን እዩና የልብ ውይይት አድርጉ!</p>
             </div>
           </div>
+          {session && phase !== 'history' && (
+            <button
+              type="button"
+              className="mq-replay-tour-btn"
+              onClick={() => {
+                restartTutorial()
+                setShowQuickGuide(false)
+              }}
+              data-testid="mq-replay-tour-btn"
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>የደረጃ-በደረጃ መመሪያውን አሳይ</span>
+            </button>
+          )}
         </section>
       )}
 
@@ -744,13 +836,16 @@ export function MysteryQuestMemberHub({
         </nav>
       )}
 
-      {/* Live Contextual Guided Quest Coach (Always knows where the player is!) */}
+      {/* Slim Single-Row Live Quest HUD */}
       {questGuide && (
         <QuestCoachBar
           guide={questGuide}
-          minimized={boardState.guideMinimized}
-          onToggleMinimize={toggleGuideMinimized}
+          tutorialCompleted={boardState.completedTutorial}
           onTriggerAction={handleCoachAction}
+          onRestartTutorial={() => {
+            restartTutorial()
+            window.setTimeout(() => handleCoachAction(questGuide.actionKind), 60)
+          }}
         />
       )}
 
@@ -774,6 +869,9 @@ export function MysteryQuestMemberHub({
               soundEnabled={soundEnabled}
               initialInspectedIds={boardState.inspectedLeadIds}
               onInspectLead={recordInspectedLead}
+              spotlightStep={spotlightStep}
+              onDismissSpotlight={completeTutorial}
+              hotspotSpotlightRef={hotspotSpotlightRef}
             />
           </div>
 
@@ -789,6 +887,9 @@ export function MysteryQuestMemberHub({
               spark={mySpark}
               persistedUnsealed={boardState.hasUnsealedClue}
               onOpened={markClueUnsealed}
+              spotlightStep={spotlightStep}
+              onDismissSpotlight={completeTutorial}
+              waxSealRef={waxSealRef}
               onProceedToTable={() => {
                 playHotspotPing(soundEnabled)
                 if (isTableUnlocked) {
@@ -803,53 +904,67 @@ export function MysteryQuestMemberHub({
             />
           </div>
 
-          <section className="mq-meetup-door" ref={gateSectionRef} data-testid="mq-meetup-door">
-            <div className="mq-meetup-door-copy">
-              <span className="mq-meetup-icon" aria-hidden="true">
-                <Coffee size={20} />
-              </span>
-              <div>
-                <h3>
-                  {isTableUnlocked
-                    ? 'የቤተሰብ ጠረጴዛው ክፍት ነው!'
-                    : `🧩 ${totalPieces} ቁራጮች ተከፋፍለዋል — ቡና ላይ ተሰባሰባችሁ?`}
-                </h3>
-                <p>
-                  {isTableUnlocked
-                    ? 'ሁላችሁም ተቀምጣችሁ ፍንጮቻችሁን አገናኙ።'
-                    : 'በአካል ስትገናኙ ጠረጴዛውን ክፈቱና አብራችሁ ፍቱ!'}
-                </p>
+          <section className="mq-meetup-door-wrap" ref={gateSectionRef} data-testid="mq-meetup-door">
+            <SpotlightBeacon
+              step={spotlightStep}
+              targetId="open-table"
+              direction="down"
+              onDismiss={completeTutorial}
+            />
+            <div className="mq-meetup-door">
+              <div className="mq-meetup-door-copy">
+                <span className="mq-meetup-icon" aria-hidden="true">
+                  <Coffee size={20} />
+                </span>
+                <div>
+                  <h3>
+                    {isTableUnlocked
+                      ? 'የቤተሰብ ጠረጴዛው ክፍት ነው!'
+                      : `🧩 ${totalPieces} ቁራጮች — ቡና ላይ ተሰባሰባችሁ?`}
+                  </h3>
+                  <p>
+                    {isTableUnlocked
+                      ? 'ሁላችሁም ተቀምጣችሁ ፍንጮቻችሁን አገናኙ።'
+                      : 'በአካል ስትገናኙ ጠረጴዛውን ክፈቱና አብራችሁ ፍቱ!'}
+                  </p>
+                </div>
               </div>
-            </div>
 
-            {isTableUnlocked ? (
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold"
-                onClick={() => {
-                  playHotspotPing(soundEnabled)
-                  setPhase('table')
-                }}
-                data-testid="mq-enter-table-btn"
-              >
-                <span>ወደ ጠረጴዛው ግባ</span>
-                <ArrowRight size={17} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold"
-                onClick={() => {
-                  playHotspotPing(soundEnabled)
-                  setShowGatePanel((prev) => !prev)
-                  setGateError(null)
-                }}
-                data-testid="mq-open-gate-btn"
-              >
-                <Unlock size={17} />
-                <span>{showGatePanel ? 'ዝጋ' : 'ጠረጴዛውን ክፈት'}</span>
-              </button>
-            )}
+              {isTableUnlocked ? (
+                <button
+                  ref={openGateBtnRef}
+                  type="button"
+                  className={`mq-game-btn mq-game-btn-gold ${
+                    spotlightStep?.targetId === 'open-table' ? 'mq-tour-target-active' : ''
+                  }`}
+                  onClick={() => {
+                    playHotspotPing(soundEnabled)
+                    setPhase('table')
+                  }}
+                  data-testid="mq-enter-table-btn"
+                >
+                  <span>ወደ ጠረጴዛው ግባ</span>
+                  <ArrowRight size={17} />
+                </button>
+              ) : (
+                <button
+                  ref={openGateBtnRef}
+                  type="button"
+                  className={`mq-game-btn mq-game-btn-gold ${
+                    spotlightStep?.targetId === 'open-table' ? 'mq-tour-target-active' : ''
+                  }`}
+                  onClick={() => {
+                    playHotspotPing(soundEnabled)
+                    setShowGatePanel((prev) => !prev)
+                    setGateError(null)
+                  }}
+                  data-testid="mq-open-gate-btn"
+                >
+                  <Unlock size={17} />
+                  <span>{showGatePanel ? 'ዝጋ' : 'ጠረጴዛውን ክፈት'}</span>
+                </button>
+              )}
+            </div>
           </section>
 
           {showGatePanel && !isTableUnlocked && (
@@ -928,7 +1043,6 @@ export function MysteryQuestMemberHub({
         <MysteryTableBoard
           session={session}
           myClues={myClues}
-          clues={clues}
           mysteryPieces={mysteryPieces}
           viewerMemberId={viewerMemberId}
           assembledPieces={boardState.assembledPieces}
@@ -956,10 +1070,15 @@ export function MysteryQuestMemberHub({
           onRevealTruthTogether={() => void handleRevealTruthTogether()}
           onGoToTruth={() => setPhase('truth')}
           onPlayPing={() => playHotspotPing(soundEnabled)}
+          spotlightStep={spotlightStep}
+          onDismissSpotlight={completeTutorial}
           piecesSectionRef={piecesSectionRef}
           suspectsSectionRef={suspectsSectionRef}
           hintsSectionRef={hintsSectionRef}
           truthSealRef={truthSealRef}
+          firstPieceRef={firstPieceRef}
+          firstSuspectRef={firstSuspectRef}
+          truthSealBtnRef={truthSealBtnRef}
         />
       )}
 
@@ -977,6 +1096,8 @@ export function MysteryQuestMemberHub({
           aiReflectionLoading={aiReflectionLoading}
           aiReflectionError={aiReflectionError}
           busyAction={busyAction}
+          spotlightStep={spotlightStep}
+          onDismissSpotlight={completeTutorial}
           onToggleCard={toggleHeartCard}
           onNextQuestion={() => {
             playCardFlipSound(soundEnabled)

@@ -2,8 +2,6 @@ import { useState, type RefObject } from 'react'
 import {
   ArrowRight,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Eye,
   Lightbulb,
@@ -17,8 +15,9 @@ import {
 import type { AiNudgeResponse } from '../aiMysteryClient'
 import { SUSPECT_STATUS_META, type SuspectTokenStatus } from '../gamePsychology'
 import { formatTimerClock } from '../hooks/useMysteryBoardState'
-import type { EvidenceReadiness } from '../questGuide'
+import type { EvidenceReadiness, SpotlightStep } from '../questGuide'
 import { SUPPORT_ROLE_META, type MysteryClueAssignmentDoc, type MysterySessionDoc } from '../types'
+import { SpotlightBeacon } from './SpotlightBeacon'
 
 export type MysteryPieceEntry = {
   pieceNumber: number
@@ -30,7 +29,6 @@ export type MysteryPieceEntry = {
 export type MysteryTableBoardProps = {
   session: MysterySessionDoc
   myClues: MysteryClueAssignmentDoc[]
-  clues: MysteryClueAssignmentDoc[]
   mysteryPieces: MysteryPieceEntry[]
   viewerMemberId: string | null
   assembledPieces: Record<string, boolean>
@@ -58,16 +56,20 @@ export type MysteryTableBoardProps = {
   onRevealTruthTogether: () => void
   onGoToTruth: () => void
   onPlayPing: () => void
+  spotlightStep?: SpotlightStep | null
+  onDismissSpotlight?: () => void
   piecesSectionRef?: RefObject<HTMLElement | null>
   suspectsSectionRef?: RefObject<HTMLElement | null>
   hintsSectionRef?: RefObject<HTMLElement | null>
   truthSealRef?: RefObject<HTMLElement | null>
+  firstPieceRef?: RefObject<HTMLButtonElement | null>
+  firstSuspectRef?: RefObject<HTMLButtonElement | null>
+  truthSealBtnRef?: RefObject<HTMLButtonElement | null>
 }
 
 export function MysteryTableBoard({
   session,
   myClues,
-  clues,
   mysteryPieces,
   viewerMemberId,
   assembledPieces,
@@ -95,13 +97,17 @@ export function MysteryTableBoard({
   onRevealTruthTogether,
   onGoToTruth,
   onPlayPing,
+  spotlightStep = null,
+  onDismissSpotlight,
   piecesSectionRef,
   suspectsSectionRef,
   hintsSectionRef,
   truthSealRef,
+  firstPieceRef,
+  firstSuspectRef,
+  truthSealBtnRef,
 }: MysteryTableBoardProps) {
   const [showMyClueAtTable, setShowMyClueAtTable] = useState(false)
-  const [showAbsentRescue, setShowAbsentRescue] = useState(false)
   const [confirmTruthSeal, setConfirmTruthSeal] = useState(false)
   const [inspectedPieceMemberId, setInspectedPieceMemberId] = useState<string | null>(null)
 
@@ -119,6 +125,12 @@ export function MysteryTableBoard({
         inspectedPiece.clue.isSharedWithFamily ||
         rescuedClueIds[inspectedPiece.clue.id]),
   )
+
+  const isInspectedRescued = Boolean(
+    inspectedPiece?.clue && rescuedClueIds[inspectedPiece.clue.id],
+  )
+
+  const dismiss = onDismissSpotlight ?? (() => {})
 
   return (
     <div className="mq-view-stack" data-testid="mq-table-view">
@@ -192,15 +204,28 @@ export function MysteryTableBoard({
             <h3>🎯 ተጠርጣሪዎችን አጣሩ</h3>
             <span>ንካ: ገና → ተጠርጣሪ → ነፃ</span>
           </div>
+
+          <SpotlightBeacon
+            step={spotlightStep}
+            targetId="first-suspect"
+            direction="down"
+            onDismiss={dismiss}
+          />
+
           <div className="mq-suspect-grid">
             {suspects.map((lead, idx) => {
               const status = suspectMarks[lead.id] ?? 'unknown'
               const meta = SUSPECT_STATUS_META[status]
+              const isTourTarget =
+                spotlightStep?.targetId === 'first-suspect' && idx === 0
               return (
                 <button
                   key={lead.id}
+                  ref={idx === 0 ? firstSuspectRef : undefined}
                   type="button"
-                  className={`mq-suspect-chip is-${status}`}
+                  className={`mq-suspect-chip is-${status} ${
+                    isTourTarget ? 'mq-tour-target-active' : ''
+                  }`}
                   onClick={() => onToggleSuspect(lead.id)}
                   data-testid={`mq-suspect-chip-${idx}`}
                 >
@@ -229,7 +254,6 @@ export function MysteryTableBoard({
             <h3>
               <Puzzle size={17} /> ፍንጮችን አገናኙ ({assembledCount}/{totalPieces})
             </h3>
-            <p>እያንዳንዱ አባል ፍንጩን ሲናገር ስሙን ንኩት — ዝርዝሩንም ከታች ይመልከቱ!</p>
           </div>
           <span className={`mq-board-counter ${allAssembled ? 'is-complete' : ''}`}>
             {assembledCount}/{totalPieces}
@@ -245,18 +269,28 @@ export function MysteryTableBoard({
           />
         </div>
 
+        <SpotlightBeacon
+          step={spotlightStep}
+          targetId="first-piece"
+          direction="down"
+          onDismiss={dismiss}
+        />
+
         <div className="mq-piece-grid mq-piece-grid-compact">
-          {mysteryPieces.map((piece) => {
+          {mysteryPieces.map((piece, idx) => {
             const isFlipped = Boolean(assembledPieces[piece.memberId])
             const firstName = piece.name.trim().split(/\s+/)[0] || piece.name
             const isSelected = inspectedPieceMemberId === piece.memberId
+            const isTourTarget =
+              spotlightStep?.targetId === 'first-piece' && idx === 0
             return (
               <button
                 key={piece.memberId}
+                ref={idx === 0 ? firstPieceRef : undefined}
                 type="button"
                 className={`mq-piece-tile mq-piece-tile-compact ${isFlipped ? 'is-flipped' : ''} ${
                   isSelected ? 'is-selected' : ''
-                }`}
+                } ${isTourTarget ? 'mq-tour-target-active' : ''}`}
                 onClick={() => {
                   onTogglePiece(piece.memberId)
                   setInspectedPieceMemberId(piece.memberId)
@@ -285,7 +319,7 @@ export function MysteryTableBoard({
           })}
         </div>
 
-        {/* Full Readable Piece Focus Card (Prevents Amharic truncation) */}
+        {/* Full Readable Piece Focus Card (Includes Absent-Member Rescue right in context!) */}
         {inspectedPiece && (
           <div className="mq-piece-focus" data-testid="mq-piece-focus-card">
             <div className="mq-piece-focus-head">
@@ -309,11 +343,33 @@ export function MysteryTableBoard({
                         🧭 {inspectedPiece.clue.whyItMatters}
                       </p>
                     )}
+                    {isInspectedRescued && (
+                      <button
+                        type="button"
+                        className="mq-focus-rescue-btn is-hide"
+                        onClick={() => onToggleRescuedClue(inspectedPiece.clue!.id)}
+                        data-testid="mq-focus-rescue-btn"
+                      >
+                        <Users size={14} />
+                        <span>ፍንጩን መልሰህ ደብቅ</span>
+                      </button>
+                    )}
                   </>
                 ) : (
-                  <p className="mq-piece-focus-hint">
-                    ይህ ጓደኛህ ፍንጩን በድምፅ እንዲያነብላችሁ ጠይቁት፤ ካልተገኘ ከታች ያለውን "ዛሬ ያልተገኘ አባል ፍንጭ ክፈት" ተጠቀሙ።
-                  </p>
+                  <div className="mq-piece-focus-absent">
+                    <p className="mq-piece-focus-hint">
+                      ጓደኛህ በድምፅ እንዲያነብላችሁ ጠይቁት፤ ዛሬ ካልተገኘ/ች ግን እዚህ ክፈቱት፦
+                    </p>
+                    <button
+                      type="button"
+                      className="mq-focus-rescue-btn"
+                      onClick={() => onToggleRescuedClue(inspectedPiece.clue!.id)}
+                      data-testid="mq-focus-rescue-btn"
+                    >
+                      <Users size={14} />
+                      <span>ዛሬ አልመጣም/ችም? ፍንጩን አሳይ</span>
+                    </button>
+                  </div>
                 )}
               </>
             ) : (
@@ -321,81 +377,44 @@ export function MysteryTableBoard({
             )}
           </div>
         )}
-
-        {/* Absent Member Rescue Drawer */}
-        {clues.length > 0 && (
-          <div className="mq-absent-box">
-            <button
-              type="button"
-              className="mq-text-toggle"
-              onClick={() => setShowAbsentRescue((v) => !v)}
-              data-testid="mq-absent-rescue-toggle"
-            >
-              <Users size={15} />
-              <span>ዛሬ ያልተገኘ አባል ፍንጭ ክፈት</span>
-              {showAbsentRescue ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-            </button>
-
-            {showAbsentRescue && (
-              <div className="mq-absent-list">
-                {clues.map((c) => {
-                  const isRescued = Boolean(rescuedClueIds[c.id])
-                  return (
-                    <div key={c.id} className="mq-absent-item">
-                      <div className="mq-absent-item-head">
-                        <strong>{c.assignedMemberName}</strong>
-                        <button
-                          type="button"
-                          className="mq-mini-reveal-btn"
-                          onClick={() => onToggleRescuedClue(c.id)}
-                          data-testid={`mq-rescue-clue-${c.id}`}
-                        >
-                          {isRescued ? 'ደብቅ' : 'ክፈት'}
-                        </button>
-                      </div>
-                      {isRescued && (
-                        <div className="mq-absent-clue-text">
-                          <p className="mq-absent-clue-title">{c.title}</p>
-                          <p>{c.content}</p>
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
       </section>
 
-      {/* LIVE GEMINI AI GAME MASTER — Socratic Tabletop Nudge (Spoiler-Free!) */}
+      {/* Sleek 1-Row Hints & AI Helper Bar (Expands only when tapped) */}
       <section
-        className="mq-ai-gm-card"
+        className="mq-ai-gm-card mq-help-compact"
         ref={hintsSectionRef}
         data-testid="mq-ai-gm-card"
       >
-        <div className="mq-ai-gm-head">
-          <div>
-            <span className="mq-ai-badge">✨ AI ጠረጴዛ አስተባባሪ</span>
-            <h3>ተቸገራችሁ ወይም ተከራከራችሁ?</h3>
-            <p>መልሱን ሳይነግራችሁ ትክክለኛውን ጥያቄ ይጠይቃችኋል!</p>
+        <div className="mq-help-compact-bar">
+          <span className="mq-help-compact-label">
+            <Sparkles size={15} aria-hidden="true" />
+            <span>ተቸገራችሁ?</span>
+          </span>
+
+          <div className="mq-help-compact-actions">
+            <button
+              type="button"
+              className="mq-compact-btn is-gold"
+              onClick={onRequestAiNudge}
+              disabled={aiNudgeLoading}
+              data-testid="mq-ai-nudge-btn"
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>
+                {aiNudgeLoading ? 'እያሰበ...' : aiNudge ? 'ሌላ AI ፍንጭ' : 'AI ፍንጭ'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`mq-compact-btn ${showStandardHints ? 'is-active' : ''}`}
+              onClick={() => setShowStandardHints((v) => !v)}
+              data-testid="mq-standard-hints-toggle"
+            >
+              <Lightbulb size={14} aria-hidden="true" />
+              <span>ፍንጭ ({unlockedHints}/3)</span>
+            </button>
           </div>
-          <button
-            type="button"
-            className="mq-game-btn mq-game-btn-gold"
-            onClick={onRequestAiNudge}
-            disabled={aiNudgeLoading}
-            data-testid="mq-ai-nudge-btn"
-          >
-            <Sparkles size={16} />
-            <span>
-              {aiNudgeLoading
-                ? 'እያሰበ ነው...'
-                : aiNudge
-                  ? 'ሌላ የAI ጥያቄ'
-                  : 'የAI ፍንጭ ጠይቅ'}
-            </span>
-          </button>
         </div>
 
         {aiNudgeError && (
@@ -412,51 +431,37 @@ export function MysteryTableBoard({
           </div>
         )}
 
-        {/* Collapsible Standard 3-Lantern Fallback */}
-        <div className="mq-standard-hints-wrap">
-          <button
-            type="button"
-            className="mq-text-toggle"
-            onClick={() => setShowStandardHints((v) => !v)}
-            data-testid="mq-standard-hints-toggle"
-          >
-            <Lightbulb size={15} />
-            <span>መደበኛ ፍንጮች ({unlockedHints}/3)</span>
-            {showStandardHints ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-          </button>
-
-          {showStandardHints && (
-            <div className="mq-lantern-list">
-              {session.briefingSnapshot.hints.map((hint) => {
-                const isOpen = unlockedHints >= hint.level
-                const canOpenNow = hint.level === unlockedHints + 1 && Boolean(onUnlockHint)
-                return (
-                  <div key={hint.level} className={`mq-lantern ${isOpen ? 'is-lit' : ''}`}>
-                    {isOpen ? (
-                      <div className="mq-lantern-open">
-                        <span className="mq-lantern-num">ፍንጭ {hint.level}</span>
-                        <p>{hint.text}</p>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="mq-lantern-locked"
-                        disabled={!canOpenNow || busyAction !== null}
-                        onClick={() => onRevealHint(hint.level)}
-                        data-testid={`mq-unlock-hint-${hint.level}`}
-                      >
-                        <Lightbulb size={15} />
-                        <span>
-                          {canOpenNow ? `ፍንጭ ${hint.level} ክፈት` : `ፍንጭ ${hint.level} (ዝግ)`}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
+        {showStandardHints && (
+          <div className="mq-lantern-list">
+            {session.briefingSnapshot.hints.map((hint) => {
+              const isOpen = unlockedHints >= hint.level
+              const canOpenNow = hint.level === unlockedHints + 1 && Boolean(onUnlockHint)
+              return (
+                <div key={hint.level} className={`mq-lantern ${isOpen ? 'is-lit' : ''}`}>
+                  {isOpen ? (
+                    <div className="mq-lantern-open">
+                      <span className="mq-lantern-num">ፍንጭ {hint.level}</span>
+                      <p>{hint.text}</p>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="mq-lantern-locked"
+                      disabled={!canOpenNow || busyAction !== null}
+                      onClick={() => onRevealHint(hint.level)}
+                      data-testid={`mq-unlock-hint-${hint.level}`}
+                    >
+                      <Lightbulb size={15} />
+                      <span>
+                        {canOpenNow ? `ፍንጭ ${hint.level} ክፈት` : `ፍንጭ ${hint.level} (ዝግ)`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
       </section>
 
       {/* Dramatic Truth Seal with Readiness Check */}
@@ -469,7 +474,14 @@ export function MysteryTableBoard({
         </div>
 
         <h3>ሁላችሁም በአንድ መልስ ተስማማችሁ?</h3>
-        <p>መልሳችሁን በድምፅ ተናግራችሁ ማኅተሙን ስበሩ!</p>
+        <p>መልሳችሁን በድምፅ ከተናገራችሁ በኋላ ማኅተሙን ስበሩ!</p>
+
+        <SpotlightBeacon
+          step={spotlightStep}
+          targetId="truth-seal"
+          direction="down"
+          onDismiss={dismiss}
+        />
 
         {isRevealed ? (
           <button
@@ -484,8 +496,11 @@ export function MysteryTableBoard({
           </button>
         ) : !confirmTruthSeal ? (
           <button
+            ref={truthSealBtnRef}
             type="button"
-            className="mq-game-btn mq-game-btn-gold"
+            className={`mq-game-btn mq-game-btn-gold ${
+              spotlightStep?.targetId === 'truth-seal' ? 'mq-tour-target-active' : ''
+            }`}
             onClick={() => {
               onPlayPing()
               setConfirmTruthSeal(true)

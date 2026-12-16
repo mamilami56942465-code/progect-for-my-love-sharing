@@ -4535,7 +4535,7 @@
   color: #0f1e36;
 }
 
-.mq-truth-seal p {
+.mq-truth-seal > p {
   margin: 0;
   font-size: 0.86rem;
   color: #46536b;
@@ -4935,140 +4935,359 @@
 }
 
 /* ============================================================================
-   GUIDED FIRST-TIME COACH, WHY-IT-MATTERS & READINESS COMPASS
+   SLIM LIVE HUD, INTERACTIVE SPOTLIGHT TOUR & COMPACT CONTROLS
    ============================================================================ */
 
-.mq-entry-guide-hint {
-  margin: 0;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #f3d284;
-  line-height: 1.4;
-}
-
-.mq-coach-bar {
-  background: linear-gradient(155deg, #fffdf7 0%, #f7eed6 100%);
-  border: 1.5px solid #d4af5a;
-  border-radius: 14px;
-  padding: 13px 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  box-shadow: 0 6px 18px rgba(15, 30, 54, 0.06);
-}
-
-.mq-coach-bar.is-celebration {
-  background: linear-gradient(155deg, #effaf4 0%, #fbf4dc 100%);
-  border-color: #2f855a;
-}
-
-.mq-coach-top {
+.mq-hud-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-}
-
-.mq-coach-badge-row {
-  display: inline-flex;
-  align-items: center;
   gap: 10px;
-  min-width: 0;
+  min-height: 46px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #fdf9ee 0%, #f5ebd1 100%);
+  border: 1.5px solid #d4af5a;
+  box-shadow: 0 4px 12px rgba(15, 30, 54, 0.05);
 }
 
-.mq-coach-tag {
+.mq-hud-strip.is-celebration {
+  background: linear-gradient(135deg, #eefaf3 0%, #f9f1da 100%);
+  border-color: #2f855a;
+}
+
+.mq-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mq-hud-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.76rem;
-  font-weight: 800;
-  color: #0f1e36;
+  padding: 3px 8px;
+  border-radius: 7px;
   background: rgba(200, 155, 60, 0.22);
   border: 1px solid rgba(180, 130, 32, 0.35);
-  border-radius: 7px;
-  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #0f1e36;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.mq-coach-bar.is-celebration .mq-coach-tag {
+.mq-hud-strip.is-celebration .mq-hud-badge {
   background: rgba(36, 106, 85, 0.16);
   border-color: rgba(36, 106, 85, 0.35);
   color: #144d3b;
 }
 
-.mq-coach-pct {
-  font-size: 0.76rem;
+.mq-hud-headline {
+  font-size: 0.84rem;
   font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  color: #55637a;
+  color: #0f1e36;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.mq-coach-min-btn {
+.mq-hud-right {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-height: 44px;
-  padding: 6px 11px;
-  border-radius: 8px;
-  border: 1px solid #d5c5a1;
-  background: #ffffff;
-  color: #2c3b52;
-  font-size: 0.78rem;
-  font-weight: 700;
-  cursor: pointer;
+  gap: 8px;
   flex-shrink: 0;
 }
 
-.mq-coach-progress-track {
-  width: 100%;
+.mq-hud-meter {
+  width: 52px;
   height: 5px;
   border-radius: 4px;
-  background: #e6dac0;
+  background: #e2d4b5;
   overflow: hidden;
 }
 
-.mq-coach-progress-fill {
+.mq-hud-meter-fill {
   height: 100%;
   border-radius: 4px;
   background: linear-gradient(90deg, #c89b3c 0%, #246a55 100%);
   transition: width 0.22s ease;
 }
 
-.mq-coach-headline {
-  margin: 0;
-  font-size: 1rem;
-  line-height: 1.35;
+.mq-hud-pct {
+  font-size: 0.74rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: #46556e;
+}
+
+.mq-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid #cfae62;
+  background: #ffffff;
+  color: #0f1e36;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mq-hud-btn.is-gold {
+  background: linear-gradient(135deg, #d7a645 0%, #ba8323 100%);
+  border-color: #a8741c;
   color: #0f1e36;
 }
 
-.mq-coach-body {
+/* Interactive "Tap-Here" Spotlight Callout */
+.mq-spotlight-bubble {
+  position: relative;
+  z-index: 12;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto 8px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #0f1e36 0%, #172d50 100%);
+  border: 1.5px solid rgba(244, 198, 99, 0.78);
+  color: #fcfaf4;
+  box-shadow: 0 12px 28px rgba(9, 19, 36, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  animation: mqSpotlightIn 0.22s ease-out;
+}
+
+.mq-spotlight-bubble.is-dir-up {
+  margin: 10px auto 0;
+}
+
+.mq-spotlight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mq-spotlight-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #f4d382;
+  background: rgba(244, 198, 99, 0.14);
+  border: 1px solid rgba(244, 198, 99, 0.35);
+  border-radius: 7px;
+  padding: 2px 8px;
+}
+
+.mq-spotlight-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 4px 10px;
+  margin: -6px -4px -6px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mq-spotlight-skip:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mq-spotlight-bubble .mq-spotlight-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.3;
+}
+
+.mq-spotlight-bubble .mq-spotlight-body {
+  margin: 0;
+  font-size: 0.81rem;
+  line-height: 1.45;
+  color: #dde6f4;
+}
+
+.mq-spotlight-pointer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #f5cd6d;
+}
+
+.mq-spotlight-arrow {
+  animation: mqArrowBounce 1.1s ease-in-out infinite;
+}
+
+/* Pulsing Spotlight Ring on Active Real Control */
+.mq-tour-target-active {
+  position: relative;
+  z-index: 6;
+  outline: 3px solid #eab308 !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(234, 179, 8, 0.3), 0 10px 24px rgba(15, 30, 54, 0.22) !important;
+  animation: mqTourPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes mqSpotlightIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes mqArrowBounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(3px);
+  }
+}
+
+@keyframes mqTourPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 4px rgba(234, 179, 8, 0.28), 0 8px 20px rgba(15, 30, 54, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 10px rgba(234, 179, 8, 0.1), 0 12px 26px rgba(15, 30, 54, 0.25);
+  }
+}
+
+.mq-meetup-door-wrap {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-.mq-coach-instruction {
-  margin: 0;
-  font-size: 0.87rem;
-  line-height: 1.5;
-  color: #24344d;
-}
-
-.mq-coach-tip {
-  margin: 0;
+.mq-replay-tour-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid #d4af5a;
+  background: #fff9ea;
+  color: #0f1e36;
   font-size: 0.8rem;
-  line-height: 1.45;
-  color: #5d4616;
-  background: rgba(255, 255, 255, 0.72);
-  border-radius: 8px;
-  padding: 7px 10px;
+  font-weight: 800;
+  cursor: pointer;
 }
 
-.mq-coach-actions {
+/* Compact 1-Row Hints & AI Helper Bar */
+.mq-help-compact {
+  padding: 10px 14px;
+  gap: 10px;
+}
+
+.mq-help-compact-bar {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding-top: 2px;
+}
+
+.mq-help-compact-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: #f4d382;
+}
+
+.mq-help-compact-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mq-compact-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 13px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.mq-compact-btn.is-gold {
+  background: linear-gradient(135deg, #ecc25b 0%, #c8942d 100%);
+  border-color: #f6d57a;
+  color: #0f1e36;
+}
+
+.mq-compact-btn.is-active {
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(244, 198, 99, 0.65);
+}
+
+/* Integrated Absent-Member Rescue Button inside Piece Focus Drawer */
+.mq-piece-focus-absent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mq-focus-rescue-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 7px 13px;
+  border-radius: 9px;
+  border: 1px solid #cfae62;
+  background: #ffffff;
+  color: #0f1e36;
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mq-focus-rescue-btn.is-hide {
+  background: #f5f0e2;
+  color: #46536b;
 }
 
 .mq-letter-why {
@@ -5195,8 +5414,33 @@
   padding-top: 6px;
 }
 
+@media (max-width: 640px) {
+  .mq-hud-strip {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .mq-hud-meter {
+    display: none;
+  }
+
+  .mq-hud-headline {
+    font-size: 0.79rem;
+  }
+
+  .mq-spotlight-bubble {
+    padding: 10px 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .mq-coach-progress-fill {
+  .mq-hud-meter-fill {
     transition: none !important;
+  }
+
+  .mq-spotlight-bubble,
+  .mq-spotlight-arrow,
+  .mq-tour-target-active {
+    animation: none !important;
   }
 }

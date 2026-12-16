@@ -146,6 +146,14 @@ export function useMysteryBoardState(
     setBoardState((prev) => ({ ...prev, guideMinimized: !prev.guideMinimized }))
   }, [])
 
+  const completeTutorial = useCallback(() => {
+    setBoardState((prev) => (prev.completedTutorial ? prev : { ...prev, completedTutorial: true }))
+  }, [])
+
+  const restartTutorial = useCallback(() => {
+    setBoardState((prev) => ({ ...prev, completedTutorial: false }))
+  }, [])
+
   const resetTimer = useCallback(() => {
     setTimerRunning(false)
     setTimerSeconds(TIMER_DEFAULT_SECONDS)
@@ -169,5 +177,7 @@ export function useMysteryBoardState(
     toggleRescuedClue,
     toggleHeartCard,
     toggleGuideMinimized,
+    completeTutorial,
+    restartTutorial,
   }
 }

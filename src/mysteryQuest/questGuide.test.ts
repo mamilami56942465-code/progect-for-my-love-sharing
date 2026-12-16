@@ -3,6 +3,7 @@ import {
   buildBoardStorageKey,
   computeEvidenceReadiness,
   computeQuestGuideState,
+  computeSpotlightStep,
   createDefaultBoardState,
   loadPersistedBoardState,
   savePersistedBoardState,
@@ -190,5 +191,61 @@ describe('Family Mystery Quest — Guided First-Time Player Coach Engine', () =>
     const otherMember = loadPersistedBoardState('sess-1', 'mem-99')
     expect(otherMember.hasUnsealedClue).toBe(false)
     expect(otherMember.assembledPieces).toEqual({})
+  })
+
+  it('targets each exact button during interactive first-time spotlight tour and hides when dismissed', () => {
+    const base = {
+      phase: 'clue' as const,
+      tutorialCompleted: false,
+      isTableUnlocked: false,
+      isRevealed: false,
+      hasPersonalClues: true,
+      hasUnsealedClue: false,
+      inspectedHotspotCount: 0,
+      totalHotspots: 4,
+      assembledCount: 0,
+      totalPieces: 11,
+      markedSuspectsCount: 0,
+      openedHeartCardsCount: 1,
+      totalHeartCards: 3,
+    }
+
+    expect(computeSpotlightStep(base)?.targetId).toBe('wax-seal')
+    expect(computeSpotlightStep({ ...base, hasUnsealedClue: true })?.targetId).toBe('hotspot-0')
+    expect(
+      computeSpotlightStep({ ...base, hasUnsealedClue: true, inspectedHotspotCount: 1 })?.targetId,
+    ).toBe('open-table')
+
+    expect(
+      computeSpotlightStep({ ...base, phase: 'table', isTableUnlocked: true })?.targetId,
+    ).toBe('first-piece')
+    expect(
+      computeSpotlightStep({
+        ...base,
+        phase: 'table',
+        isTableUnlocked: true,
+        assembledCount: 1,
+      })?.targetId,
+    ).toBe('first-suspect')
+    expect(
+      computeSpotlightStep({
+        ...base,
+        phase: 'table',
+        isTableUnlocked: true,
+        assembledCount: 2,
+        markedSuspectsCount: 1,
+      })?.targetId,
+    ).toBe('truth-seal')
+
+    expect(
+      computeSpotlightStep({
+        ...base,
+        phase: 'truth',
+        isTableUnlocked: true,
+        isRevealed: true,
+      })?.targetId,
+    ).toBe('heart-card')
+
+    expect(computeSpotlightStep({ ...base, tutorialCompleted: true })).toBeNull()
   })
 })
