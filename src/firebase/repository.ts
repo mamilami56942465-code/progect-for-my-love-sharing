@@ -76,7 +76,12 @@ import {
   LOVE_SHARE_2019_GROUPS,
   LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP,
 } from '../data/loveShare2019Directory'
-import { planLiveRosterDeduplication } from '../data/rosterDeduplication'
+import {
+  CLEV_CANONICAL_MEMBER_ID,
+  isClevMemberName,
+  planLiveRosterDeduplication,
+  planRemoveUnassignedThree,
+} from '../data/rosterDeduplication'
 import {
   allocateNextMemberCode,
   computeMemberPortalSnapshot,
@@ -2917,6 +2922,13 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
         !isSyntheticSeedId(d.id) &&
         (d.id === FENU_CANONICAL_MEMBER_ID || isFenuMemberName(d.data().fullName)),
     )
+    const hasExistingClevMember = membersSnap.docs.some(
+      (d) =>
+        !isSyntheticSeedId(d.id) &&
+        (d.id === CLEV_CANONICAL_MEMBER_ID || isClevMemberName(d.data().fullName)),
+    )
+    const removeThreeSentinelSnap = await getDoc(doc(db, 'auditLogs', 'log_remove_unassigned_three_v1'))
+    const skipClevImport = hasExistingClevMember || removeThreeSentinelSnap.exists()
     const usedCodes = new Set<string>(
       Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode),
     )
@@ -3027,6 +3039,9 @@ export async function purgeSyntheticSeedAndSyncLoveShare2019(
         const existingMember = existingMembersById.get(member.id)
         if (!existingMember) {
           if (member.id === FENU_CANONICAL_MEMBER_ID && hasExistingFenuMember) {
+            continue
+          }
+          if (member.id === CLEV_CANONICAL_MEMBER_ID && skipClevImport) {
             continue
           }
           const phoneAlreadyOnCustomMember =
@@ -3203,6 +3218,108 @@ export async function ensureOnlyLoveShare2019Directory(
       }
     }
 
+    // One-time cleanup: permanently remove absent Thoone (Batch 18) and #124 Yalew Belete (Batch 17),
+    // and remove unassigned/duplicate #179 Clev without touching any already-assigned Clev record.
+    const removeThreeSentinelId = 'log_remove_unassigned_three_v1'
+    let removeThreeRemovedCount = 0
+    let removeThreeDone = false
+
+    if (!isEmpty && !hasSynthetic) {
+      const removeThreeSnap = await getDoc(doc(db, 'auditLogs', removeThreeSentinelId))
+      removeThreeDone = removeThreeSnap.exists()
+      if (!removeThreeDone) {
+        const activeFamilyIds = familiesSnap.docs
+          .filter((d) => !isSyntheticSeedId(d.id) && d.data().status === 'active')
+          .map((d) => d.id)
+        const currentParentMemberIds = new Set<string>()
+        for (const pDoc of parentsSnap.docs) {
+          const pData = pDoc.data()
+          if (pData.status === 'current' && typeof pData.memberId === 'string' && pData.memberId) {
+            currentParentMemberIds.add(pData.memberId)
+          }
+        }
+        const liveMembersForRemoval = membersSnap.docs
+          .filter((d) => !isSyntheticSeedId(d.id))
+          .map((d) => normalizeMember(d.data()))
+        const livePortalsForRemoval = portalsSnap.docs.map((d) => ({
+          code: d.id,
+          memberId: typeof d.data().memberId === 'string' ? d.data().memberId : '',
+        }))
+        const livePrivateDocIds = new Set(memberPrivateSnap.docs.map((d) => d.id))
+
+        const removePlan = planRemoveUnassignedThree({
+          activeFamilyIds,
+          members: liveMembersForRemoval,
+          currentParentMemberIds,
+          portals: livePortalsForRemoval,
+        })
+
+        const removeOps: Array<(batch: ReturnType<typeof writeBatch>) => void> = []
+        const deletedIdSet = new Set<string>()
+
+        for (const item of removePlan.membersToDelete) {
+          deletedIdSet.add(item.memberId)
+          existingMembersById.delete(item.memberId)
+          removeOps.push((b) => b.delete(doc(db, 'members', item.memberId)))
+          if (livePrivateDocIds.has(item.memberId)) {
+            removeOps.push((b) => b.delete(doc(db, 'memberPrivate', item.memberId)))
+          }
+        }
+
+        for (const code of removePlan.portalCodesToDelete) {
+          if (isValidMemberCode(code)) {
+            removeOps.push((b) => b.delete(doc(db, 'memberPortals', code)))
+          }
+        }
+
+        if (deletedIdSet.size > 0) {
+          const usersSnap = await getDocs(collection(db, 'users'))
+          for (const uDoc of usersSnap.docs) {
+            const user = normalizeUser(uDoc.data())
+            if (!user.memberId || !deletedIdSet.has(user.memberId)) continue
+            removeOps.push((b) =>
+              b.update(doc(db, 'users', user.uid), {
+                memberId: null,
+                memberFamilyId: null,
+                parentFamilyIds: user.parentFamilyIds,
+                updatedAt: serverTimestamp(),
+              }),
+            )
+          }
+        }
+
+        const removeSummary =
+          removePlan.membersToDelete.length > 0
+            ? `Removed ${removePlan.membersToDelete.length} member(s): ${removePlan.membersToDelete
+                .map((m) => m.memberName)
+                .join(', ')}.`.slice(0, 390)
+            : 'Verified absent Thoone, Yalew Belete, and unassigned Clev records are already removed.'
+
+        removeOps.push((b) =>
+          b.set(doc(db, 'auditLogs', removeThreeSentinelId), {
+            id: removeThreeSentinelId,
+            actorUid: actor.uid,
+            actorEmail: actor.email,
+            action: 'member.remove_unassigned_three_v1',
+            targetCollection: 'members',
+            targetId: 'remove-unassigned-three',
+            summary: removeSummary,
+            createdAt: serverTimestamp(),
+          }),
+        )
+
+        await commitOperationsInChunks(removeOps)
+        removeThreeDone = true
+        removeThreeRemovedCount = removePlan.membersToDelete.length
+
+        if (removePlan.affectedFamilyIds.length > 0) {
+          await syncMemberPortalsFromFirestore(actor, {
+            onlyFamilyIds: removePlan.affectedFamilyIds,
+          })
+        }
+      }
+    }
+
     // One-time placement for Fenu (Batch 17, 0941792058) into whichever active family
     // currently has the fewest members in live Firestore, clearing 0941792058 from any
     // other member (such as Group 5 Temu) so there are zero duplicate phone numbers.
@@ -3219,7 +3336,7 @@ export async function ensureOnlyLoveShare2019Directory(
           .filter((d) => !isSyntheticSeedId(d.id))
           .map((d) => normalizeFamily(d.data()))
         const liveRawMembers = membersSnap.docs
-          .filter((d) => !isSyntheticSeedId(d.id))
+          .filter((d) => !isSyntheticSeedId(d.id) && existingMembersById.has(d.id))
           .map((d) => ({ id: d.id, raw: d.data(), normalized: normalizeMember(d.data()) }))
         const livePrivateById: Record<string, string> = {}
         const livePrivateDocIds = new Set<string>()
@@ -3421,6 +3538,11 @@ export async function ensureOnlyLoveShare2019Directory(
         !isSyntheticSeedId(id) &&
         (id === FENU_CANONICAL_MEMBER_ID || isFenuMemberName(data.fullName)),
     )
+    const hasExistingClevMember = Array.from(existingMembersById.entries()).some(
+      ([id, data]) =>
+        !isSyntheticSeedId(id) &&
+        (id === CLEV_CANONICAL_MEMBER_ID || isClevMemberName(data.fullName)),
+    )
 
     const missingDirectoryUpdates = LOVE_SHARE_2019_GROUPS.some((group) => {
       const fam = existingFamiliesById.get(group.id)
@@ -3431,6 +3553,9 @@ export async function ensureOnlyLoveShare2019Directory(
           const existing = existingMembersById.get(m.id)
           if (!existing) {
             if (m.id === FENU_CANONICAL_MEMBER_ID && hasExistingFenuMember) {
+              return false
+            }
+            if (m.id === CLEV_CANONICAL_MEMBER_ID && (removeThreeDone || hasExistingClevMember)) {
               return false
             }
             const phoneAlreadyOnCustomMember =
@@ -3830,11 +3955,12 @@ export async function ensureOnlyLoveShare2019Directory(
     }
 
     const allAutoAssigned = [...fenuAutoAssigned, ...autoAssigned]
+    const totalRemovedCount = dedupRemovedCount + removeThreeRemovedCount
 
     if (syncResult) {
       return {
         ...syncResult,
-        removedCount: syncResult.removedCount + dedupRemovedCount,
+        removedCount: syncResult.removedCount + totalRemovedCount,
         membersAdded: syncResult.membersAdded + fenuMembersAdded,
         phonesAdded: syncResult.phonesAdded + fenuPhonesAdded,
         autoAssigned: allAutoAssigned,
@@ -3888,9 +4014,9 @@ export async function ensureOnlyLoveShare2019Directory(
       }
     }
 
-    if (allAutoAssigned.length > 0 || dedupChanged || fenuChanged) {
+    if (allAutoAssigned.length > 0 || dedupChanged || fenuChanged || removeThreeRemovedCount > 0) {
       return {
-        removedCount: dedupRemovedCount,
+        removedCount: totalRemovedCount,
         familiesAdded: 0,
         membersAdded: fenuMembersAdded,
         parentsAdded: 0,

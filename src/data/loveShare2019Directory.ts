@@ -79,7 +79,6 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
       { id: 'ls2019-mem-g3-03', familyId: 'ls2019-fam-3', fullName: 'Paul (Batch 18)', phoneNumber: '0976690770' },
       { id: 'ls2019-mem-g3-04', familyId: 'ls2019-fam-3', fullName: 'Tsigereda (Batch 18)', phoneNumber: '0947051918' },
       { id: 'ls2019-mem-g3-05', familyId: 'ls2019-fam-3', fullName: 'Misgana (Batch 17)', phoneNumber: '0962731353' },
-      { id: 'ls2019-mem-g3-06', familyId: 'ls2019-fam-3', fullName: 'Yalew Belete (Batch 17)', phoneNumber: '0964771052' },
       { id: 'ls2019-mem-g3-07', familyId: 'ls2019-fam-3', fullName: 'Kaleb (Batch 16)', phoneNumber: '0965925455' },
       { id: 'ls2019-mem-g3-08', familyId: 'ls2019-fam-3', fullName: 'Tereba (Batch 16)', phoneNumber: '0968895356' },
       { id: 'ls2019-mem-g3-09', familyId: 'ls2019-fam-3', fullName: 'Temu Civil (Batch 15)', phoneNumber: '0916876447' },
@@ -202,7 +201,6 @@ export const LOVE_SHARE_2019_GROUPS: DirectoryFamilyEntry[] = [
     ],
     members: [
       { id: 'ls2019-mem-g9-02', familyId: 'ls2019-fam-9', fullName: 'Minte (Batch 18)', phoneNumber: null },
-      { id: 'ls2019-mem-g9-03', familyId: 'ls2019-fam-9', fullName: 'Thoone (Batch 18)', phoneNumber: '0912987803' },
       { id: 'ls2019-mem-g9-04', familyId: 'ls2019-fam-9', fullName: 'Asere (Batch 17)', phoneNumber: '0973349398' },
       { id: 'ls2019-mem-g9-05', familyId: 'ls2019-fam-9', fullName: 'Kiyya (Batch 17)', phoneNumber: '0938889384' },
       { id: 'ls2019-mem-g9-06', familyId: 'ls2019-fam-9', fullName: 'Thion (Tinishua) (Batch 17)', phoneNumber: '0935954982' },
@@ -249,22 +247,32 @@ export const LOVE_SHARE_2019_LEGACY_MEMBER_NAMES: Record<string, readonly string
  */
 export const LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP: Record<
   string,
-  { survivingMemberId: string; retiredCode: string; reason: string }
+  { survivingMemberId: string | null; retiredCode: string; reason: string }
 > = {
   'ls2019-mem-g1-01': {
-    survivingMemberId: 'ls2019-mem-g9-03',
+    survivingMemberId: null,
     retiredCode: '101',
-    reason: 'Duplicate of Thoone (Batch 18) in Group 9 (had no phone number)',
+    reason: 'Duplicate of Thoone (Batch 18) (removed as not present)',
   },
   'ls2019-mem-g2-05': {
     survivingMemberId: 'ls2019-mem-p8-2',
     retiredCode: '115',
     reason: 'Duplicate of Group 8 Mother Mahi (0964520010)',
   },
+  'ls2019-mem-g3-06': {
+    survivingMemberId: null,
+    retiredCode: '124',
+    reason: 'Removed: Yalew Belete (Batch 17) is not present',
+  },
   'ls2019-mem-g9-01': {
     survivingMemberId: 'ls2019-mem-g1-03',
     retiredCode: '171',
     reason: 'Duplicate of Etsub (Batch 18) in Group 1 (0904825253)',
+  },
+  'ls2019-mem-g9-03': {
+    survivingMemberId: null,
+    retiredCode: '173',
+    reason: 'Removed: Thoone (Batch 18) is not present',
   },
   'ls2019-mem-g6-10': {
     survivingMemberId: 'ls2019-mem-g5-01',

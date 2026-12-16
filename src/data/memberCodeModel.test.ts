@@ -13,15 +13,18 @@ import {
 } from './loveShare2019Directory'
 
 describe('3-digit member code model', () => {
-  it('assigns unique 3-digit codes (102–203, skipping retired duplicate slots) to all 99 members without shifting original IDs', () => {
+  it('assigns unique 3-digit codes (102–203, skipping retired slots) to all 97 members without shifting original IDs', () => {
     const codeMap = getLoveShare2019CodeMap()
     const values = Object.values(codeMap)
-    expect(values.length).toBe(99)
-    expect(new Set(values).size).toBe(99)
+    expect(values.length).toBe(97)
+    expect(new Set(values).size).toBe(97)
     expect(codeMap['ls2019-mem-g1-02']).toBe('102')
     expect(codeMap['ls2019-mem-g1-03']).toBe('103')
     expect(codeMap['ls2019-mem-g2-06']).toBe('116')
+    expect(codeMap['ls2019-mem-g3-05']).toBe('123')
+    expect(codeMap['ls2019-mem-g3-07']).toBe('125')
     expect(codeMap['ls2019-mem-g9-02']).toBe('172')
+    expect(codeMap['ls2019-mem-g9-04']).toBe('174')
     expect(codeMap['ls2019-mem-g9-08']).toBe('178')
     expect(codeMap['ls2019-mem-g2-09']).toBe('179')
     expect(codeMap['ls2019-mem-p1-1']).toBe('180')
@@ -31,6 +34,8 @@ describe('3-digit member code model', () => {
     expect(codeMap['ls2019-mem-g8-10']).toBe('201')
     expect(codeMap['ls2019-mem-g9-09']).toBe('202')
     expect(codeMap['ls2019-mem-g2-10']).toBe('203')
+    expect(values).not.toContain('124')
+    expect(values).not.toContain('173')
     for (const code of values) {
       expect(isValidMemberCode(code)).toBe(true)
     }

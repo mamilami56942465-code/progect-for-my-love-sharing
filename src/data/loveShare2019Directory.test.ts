@@ -13,12 +13,12 @@ const SAFE_ID = /^[a-zA-Z0-9_-]+$/
 const ETHIOPIAN_PHONE_PART = /^(?:0[79]\d{8}|\+251[79]\d{8})$/
 
 describe('Love Share 2019 Family Directory dataset', () => {
-  it('contains all 9 family groups, 18 parents-as-members, Clev, Fenu, 99 unique members, and 95 unique phone numbers', () => {
+  it('contains all 9 family groups, 18 parents-as-members, Clev, Fenu, 97 unique members, and 93 unique phone numbers', () => {
     const summary = getLoveShare2019Summary()
     expect(summary.familyCount).toBe(9)
     expect(summary.parentCount).toBe(18)
-    expect(summary.memberCount).toBe(99)
-    expect(summary.phoneCount).toBe(95)
+    expect(summary.memberCount).toBe(97)
+    expect(summary.phoneCount).toBe(93)
   })
 
   it('uses unique Firestore-safe document IDs and links every parent to their own member record', () => {
@@ -150,6 +150,8 @@ describe('Love Share 2019 Family Directory dataset', () => {
       fullName: 'Temu (Batch 17)',
       phoneNumber: null,
     })
+    expect(memberById.has('ls2019-mem-g3-06')).toBe(false)
+    expect(memberById.has('ls2019-mem-g9-03')).toBe(false)
 
     // Strictly enforce zero repeated normalized phone numbers and zero repeated exact names
     const seenPhones = new Map<string, string>()

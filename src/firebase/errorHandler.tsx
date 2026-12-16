@@ -71,8 +71,24 @@ export function extractUserFacingError(error: unknown): string {
     const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain'
     return `Domain "${host}" is not authorized in Firebase Auth yet. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`
   }
-  if (raw.includes('auth/popup-closed-by-user') || raw.includes('auth/cancelled-popup-request')) {
-    return 'Google sign-in window closed before finishing. Try again or use full-page sign-in below.'
+  if (raw.includes('auth/account-exists-with-different-credential') || raw.includes('auth/credential-already-in-use')) {
+    return 'This email already exists with Google. Tap Continue with Google (instead of creating or adding a new account), or open this page in Chrome/Safari.'
+  }
+  if (raw.includes('auth/disallowed-useragent') || raw.includes('disallowed_useragent')) {
+    return 'Google blocks Admin sign-in inside in-app browsers. Open this page in Chrome or Safari and tap Continue with Google.'
+  }
+  if (
+    raw.includes('auth/web-storage-unsupported') ||
+    raw.includes('auth/operation-not-supported-in-this-environment')
+  ) {
+    return 'This browser view blocks Google sign-in storage. Open this page in Chrome or Safari and try again.'
+  }
+  if (
+    raw.includes('auth/popup-closed-by-user') ||
+    raw.includes('auth/cancelled-popup-request') ||
+    raw.includes('auth/user-cancelled')
+  ) {
+    return 'Google sign-in closed before finishing. If your phone asked for email/password or said "this account already exists on your device", open this link in regular Chrome (signed into your Google account) or tap Full-page Google sign-in below.'
   }
   if (raw.includes('auth/popup-blocked')) {
     return 'Popup was blocked by your browser. Tap full-page sign-in below.'

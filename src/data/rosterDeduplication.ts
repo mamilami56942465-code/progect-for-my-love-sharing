@@ -105,7 +105,10 @@ export function planLiveRosterDeduplication(params: {
     const dup = memberById.get(dupId)
     if (!dup || parentIds.has(dupId)) continue
     deletedIds.add(dupId)
-    const surviving = memberById.has(meta.survivingMemberId) ? meta.survivingMemberId : null
+    const surviving =
+      meta.survivingMemberId && memberById.has(meta.survivingMemberId)
+        ? meta.survivingMemberId
+        : null
     membersToDelete.push({
       memberId: dup.id,
       memberName: dup.fullName,
@@ -246,3 +249,151 @@ export function planLiveRosterDeduplication(params: {
     affectedFamilyIds: Array.from(affectedFamilyIds),
   }
 }
+
+export const CLEV_CANONICAL_MEMBER_ID = 'ls2019-mem-g2-09'
+
+export function isClevMemberName(fullName: string | null | undefined): boolean {
+  if (!fullName || typeof fullName !== 'string') return false
+  return /^\s*clev(e)?\b/i.test(fullName)
+}
+
+function isThooneMember(member: DedupMemberInput): boolean {
+  return (
+    member.id === 'ls2019-mem-g9-03' ||
+    member.id === 'ls2019-mem-g1-01' ||
+    /^\s*thoone\b/i.test(member.fullName)
+  )
+}
+
+function isYalewBeleteMember(member: DedupMemberInput): boolean {
+  return (
+    member.id === 'ls2019-mem-g3-06' ||
+    member.memberCode === '124' ||
+    /^\s*yalew\s+belete\b/i.test(member.fullName)
+  )
+}
+
+function isTargetClevRecord(member: DedupMemberInput): boolean {
+  return (
+    member.id === CLEV_CANONICAL_MEMBER_ID ||
+    member.memberCode === '179' ||
+    isClevMemberName(member.fullName)
+  )
+}
+
+export type RemoveUnassignedThreePlan = {
+  membersToDelete: PlannedMemberDeletion[]
+  portalCodesToDelete: string[]
+  affectedFamilyIds: string[]
+}
+
+/**
+ * Pure planner for removing the 3 requested records:
+ * 1. Thoone (Batch 18) — not present: always delete (non-parent) and retire portal.
+ * 2. #124 Yalew Belete (Batch 17) — not present: always delete (non-parent) and retire portal.
+ * 3. #179 Clev — Clev is already assigned elsewhere: delete any unassigned Clev record
+ *    (or duplicate #179 / ls2019-mem-g2-09 when another Clev/Cleve is already assigned to
+ *    an active family), while NEVER deleting an already-assigned Clev/Cleve record.
+ */
+export function planRemoveUnassignedThree(params: {
+  activeFamilyIds: Iterable<string>
+  members: DedupMemberInput[]
+  currentParentMemberIds: Iterable<string>
+  portals: DedupPortalInput[]
+}): RemoveUnassignedThreePlan {
+  const activeFamSet = new Set(params.activeFamilyIds)
+  const parentIds = new Set(params.currentParentMemberIds)
+  const membersToDelete: PlannedMemberDeletion[] = []
+  const deletedIds = new Set<string>()
+  const affectedFamilyIds = new Set<string>()
+
+  const hasAnotherAssignedClev = params.members.some(
+    (m) =>
+      m.id !== CLEV_CANONICAL_MEMBER_ID &&
+      m.memberCode !== '179' &&
+      m.status === 'active' &&
+      Boolean(m.familyId) &&
+      activeFamSet.has(m.familyId!) &&
+      isClevMemberName(m.fullName),
+  )
+
+  for (const member of params.members) {
+    if (parentIds.has(member.id)) continue
+
+    if (isThooneMember(member)) {
+      deletedIds.add(member.id)
+      membersToDelete.push({
+        memberId: member.id,
+        memberName: member.fullName,
+        familyId: member.familyId,
+        survivingMemberId: null,
+        reason: 'Removed Thoone (Batch 18) (not present)',
+      })
+      if (member.familyId && activeFamSet.has(member.familyId)) {
+        affectedFamilyIds.add(member.familyId)
+      }
+      continue
+    }
+
+    if (isYalewBeleteMember(member)) {
+      deletedIds.add(member.id)
+      membersToDelete.push({
+        memberId: member.id,
+        memberName: member.fullName,
+        familyId: member.familyId,
+        survivingMemberId: null,
+        reason: 'Removed #124 Yalew Belete (Batch 17) (not present)',
+      })
+      if (member.familyId && activeFamSet.has(member.familyId)) {
+        affectedFamilyIds.add(member.familyId)
+      }
+      continue
+    }
+
+    if (isTargetClevRecord(member)) {
+      const isUnassigned = !member.familyId || !activeFamSet.has(member.familyId)
+      const isDuplicate179 =
+        (member.id === CLEV_CANONICAL_MEMBER_ID || member.memberCode === '179') &&
+        hasAnotherAssignedClev
+
+      if (isUnassigned || isDuplicate179) {
+        deletedIds.add(member.id)
+        membersToDelete.push({
+          memberId: member.id,
+          memberName: member.fullName,
+          familyId: member.familyId,
+          survivingMemberId: null,
+          reason: isUnassigned
+            ? 'Removed unassigned #179 Clev (Clev is already assigned)'
+            : 'Removed duplicate #179 Clev (another Clev is already assigned)',
+        })
+        if (member.familyId && activeFamSet.has(member.familyId)) {
+          affectedFamilyIds.add(member.familyId)
+        }
+      }
+    }
+  }
+
+  const keptMemberIds = new Set(
+    params.members.filter((m) => !deletedIds.has(m.id)).map((m) => m.id),
+  )
+
+  const portalCodes = new Set<string>()
+  for (const portal of params.portals) {
+    if (deletedIds.has(portal.memberId)) {
+      portalCodes.add(portal.code)
+    } else if (
+      (portal.code === '124' || portal.code === '173' || portal.code === '101') &&
+      !keptMemberIds.has(portal.memberId)
+    ) {
+      portalCodes.add(portal.code)
+    }
+  }
+
+  return {
+    membersToDelete,
+    portalCodesToDelete: Array.from(portalCodes),
+    affectedFamilyIds: Array.from(affectedFamilyIds),
+  }
+}
+

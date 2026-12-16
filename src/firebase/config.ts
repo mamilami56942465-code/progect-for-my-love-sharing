@@ -53,9 +53,30 @@ function createResilientFirestore(): Firestore {
 
 export const db = createResilientFirestore()
 export const auth = getAuth(app)
+auth.useDeviceLanguage()
 
-export const GOOGLE_PROVIDER = new GoogleAuthProvider()
-GOOGLE_PROVIDER.setCustomParameters({ prompt: 'select_account' })
+export function createGoogleAuthProvider(options?: {
+  promptSelectAccount?: boolean
+  loginHint?: string
+}): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider()
+  const params: Record<string, string> = {}
+  if (options?.promptSelectAccount) {
+    params.prompt = 'select_account'
+  } else if (options?.loginHint) {
+    params.login_hint = options.loginHint
+  }
+  if (Object.keys(params).length > 0) {
+    provider.setCustomParameters(params)
+  }
+  return provider
+}
+
+export const GOOGLE_PROVIDER = createGoogleAuthProvider()
+
+export const GOOGLE_SWITCH_ACCOUNT_PROVIDER = createGoogleAuthProvider({
+  promptSelectAccount: true,
+})
 
 if (import.meta.env.VITE_USE_FIREBASE_EMULATORS === 'true') {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })

@@ -145,12 +145,12 @@ import {
 } from '../src/data/memberCodeModel.ts'
 import { LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP } from '../src/data/loveShare2019Directory.ts'
 
-test('3-digit member codes are unique across all 99 directory members and exclude phones in printable ID sheet', () => {
+test('3-digit member codes are unique across all 97 directory members and exclude phones in printable ID sheet', () => {
   const codeMap = getLoveShare2019CodeMap()
   const codes = Object.values(codeMap)
   const retired = Object.values(LOVE_SHARE_2019_RETIRED_DUPLICATE_MAP).map((r) => r.retiredCode)
-  assert.equal(codes.length, 99)
-  assert.equal(new Set(codes).size, 99)
+  assert.equal(codes.length, 97)
+  assert.equal(new Set(codes).size, 97)
   assert.equal(codeMap['ls2019-mem-g2-09'], '179')
   assert.equal(codeMap['ls2019-mem-g9-09'], '202')
   assert.equal(codeMap['ls2019-mem-g2-10'], '203')

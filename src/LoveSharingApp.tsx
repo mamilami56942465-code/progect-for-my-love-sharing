@@ -276,6 +276,8 @@ function AuthenticatedWorkspace() {
             .map((a) => `${a.memberName} → ${a.familyName}`)
             .join(', ')
           setFeedback(`Assigned ${summary}.`)
+        } else if (res.removedCount > 0) {
+          setFeedback(`Removed ${res.removedCount} member record(s) from the directory.`)
         } else if (res.membersAdded > 0) {
           setFeedback(`Synced ${res.membersAdded} member(s) into the directory.`)
         }

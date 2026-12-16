@@ -445,6 +445,74 @@ a:focus-visible {
   font-weight: 500;
 }
 
+.ls-auth-notice {
+  margin: 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--ink-primary);
+  font-size: 13px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ls-auth-notice p {
+  margin: 0;
+}
+
+.ls-auth-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ls-auth-link-btn {
+  text-decoration: none;
+}
+
+.ls-auth-secondary-btn {
+  justify-content: center;
+  width: 100%;
+  color: var(--ink-secondary);
+}
+
+.ls-auth-help-box {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ls-auth-help-box p {
+  margin: 0;
+}
+
+.ls-auth-hint-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ls-auth-hint-input {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font-size: 14px;
+}
+
 .ls-actions-end {
   display: flex;
   justify-content: flex-end;

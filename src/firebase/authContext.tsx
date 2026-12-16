@@ -26,12 +26,46 @@ import {
 import {
   auth,
   BOOTSTRAPPED_LEADER_EMAIL,
+  createGoogleAuthProvider,
   db,
-  GOOGLE_PROVIDER,
 } from './config'
 import type { UserProfileDoc } from './types'
 import { extractUserFacingError } from './errorHandler'
+import { normalizeLoginHint, shouldFallbackToRedirect } from './mobileAuthHelper'
 import { sha256StringHex } from '../data/backupCrypto'
+
+const LAST_GOOGLE_EMAIL_KEY = 'ls_last_google_email_v1'
+
+function readSavedGoogleLoginHint(): string | undefined {
+  try {
+    return normalizeLoginHint(localStorage.getItem(LAST_GOOGLE_EMAIL_KEY))
+  } catch {
+    return undefined
+  }
+}
+
+function saveGoogleLoginHint(email?: string | null) {
+  const normalized = normalizeLoginHint(email)
+  if (!normalized) return
+  try {
+    localStorage.setItem(LAST_GOOGLE_EMAIL_KEY, normalized)
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function clearGoogleLoginHint() {
+  try {
+    localStorage.removeItem(LAST_GOOGLE_EMAIL_KEY)
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export type GoogleSignInOptions = {
+  promptSelectAccount?: boolean
+  loginHint?: string
+}
 
 type AuthContextValue = {
   firebaseUser: User | null
@@ -40,8 +74,8 @@ type AuthContextValue = {
   authError: string
   canInitializeFirstLeader: boolean
   clearAuthError: () => void
-  signInWithGoogle: () => Promise<void>
-  signInWithGoogleRedirect: () => Promise<void>
+  signInWithGoogle: (options?: GoogleSignInOptions) => Promise<void>
+  signInWithGoogleRedirect: (options?: GoogleSignInOptions) => Promise<void>
   initializeAsFirstLeader: () => Promise<void>
   claimInvitationCode: (rawCode: string) => Promise<void>
   signOut: () => Promise<void>
@@ -65,25 +99,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearAuthError = useCallback(() => setAuthError(''), [])
 
   useEffect(() => {
+    let cancelled = false
     let unsubProfile: (() => void) | null = null
+    let redirectCheckSettled = false
+    let pendingRedirectError: string | null = null
 
-    void getRedirectResult(auth).catch((err) => {
-      setAuthError(extractUserFacingError(err))
-    })
+    void getRedirectResult(auth)
+      .catch((err) => {
+        if (cancelled) return
+        const msg = extractUserFacingError(err)
+        pendingRedirectError = msg
+        setAuthError(msg)
+      })
+      .finally(() => {
+        redirectCheckSettled = true
+        if (!cancelled && !auth.currentUser) {
+          setLoading(false)
+        }
+      })
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (cancelled) return
       if (unsubProfile) {
         unsubProfile()
         unsubProfile = null
       }
 
       setFirebaseUser(user)
-      setAuthError('')
+      if (user) {
+        pendingRedirectError = null
+        setAuthError('')
+      } else if (!pendingRedirectError) {
+        setAuthError('')
+      }
 
       if (!user) {
         setProfile(null)
         setCanInitializeFirstLeader(false)
-        setLoading(false)
+        if (redirectCheckSettled) {
+          setLoading(false)
+        }
         return
       }
 
@@ -95,6 +150,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const emailLower = (user.email ?? '').trim().toLowerCase()
+      saveGoogleLoginHint(emailLower)
       const displayName = (user.displayName ?? emailLower.split('@')[0] ?? 'Fellowship Member')
         .trim()
         .slice(0, 160)
@@ -225,7 +281,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               uid: String(data.uid ?? user.uid),
               email: String(data.email ?? emailLower),
               displayName: String(data.displayName ?? displayName),
-              status: (data.status as UserProfileDoc['status']) ?? 'pending',
+              status: isBootstrapOwner
+                ? 'active'
+                : ((data.status as UserProfileDoc['status']) ?? 'pending'),
               isLeader: Boolean(data.isLeader) || isBootstrapOwner,
               memberId: typeof data.memberId === 'string' ? data.memberId : null,
               memberFamilyId: typeof data.memberFamilyId === 'string' ? data.memberFamilyId : null,
@@ -249,45 +307,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
 
     return () => {
+      cancelled = true
       unsubAuth()
       if (unsubProfile) unsubProfile()
     }
   }, [])
 
-  const signInWithGoogleRedirect = useCallback(async () => {
-    setAuthError('')
-    try {
-      await signInWithRedirect(auth, GOOGLE_PROVIDER)
-    } catch (err) {
-      setAuthError(extractUserFacingError(err))
+  const buildProvider = useCallback((options?: GoogleSignInOptions) => {
+    const explicitHint = normalizeLoginHint(options?.loginHint)
+    if (options?.promptSelectAccount) {
+      return createGoogleAuthProvider({ promptSelectAccount: true })
     }
+    return createGoogleAuthProvider({
+      loginHint: explicitHint ?? readSavedGoogleLoginHint(),
+    })
   }, [])
 
-  const signInWithGoogle = useCallback(async () => {
-    setAuthError('')
-    try {
-      await signInWithPopup(auth, GOOGLE_PROVIDER)
-    } catch (err) {
-      const code =
-        typeof (err as { code?: unknown })?.code === 'string'
-          ? (err as { code: string }).code
-          : ''
-      if (
-        code === 'auth/popup-blocked' ||
-        code === 'auth/operation-not-supported-in-this-environment' ||
-        code === 'auth/web-storage-unsupported'
-      ) {
-        try {
-          await signInWithRedirect(auth, GOOGLE_PROVIDER)
-          return
-        } catch (redirectErr) {
-          setAuthError(extractUserFacingError(redirectErr))
-          return
-        }
+  const signInWithGoogleRedirect = useCallback(
+    async (options?: GoogleSignInOptions) => {
+      setAuthError('')
+      const provider = buildProvider(options)
+      try {
+        await signInWithRedirect(auth, provider)
+      } catch (err) {
+        setAuthError(extractUserFacingError(err))
       }
-      setAuthError(extractUserFacingError(err))
-    }
-  }, [])
+    },
+    [buildProvider],
+  )
+
+  const signInWithGoogle = useCallback(
+    async (options?: GoogleSignInOptions) => {
+      setAuthError('')
+      const provider = buildProvider(options)
+      try {
+        await signInWithPopup(auth, provider)
+      } catch (err) {
+        const code =
+          typeof (err as { code?: unknown })?.code === 'string'
+            ? (err as { code: string }).code
+            : ''
+        const isInsideIframe = typeof window !== 'undefined' && window.self !== window.top
+        if (shouldFallbackToRedirect(code, isInsideIframe)) {
+          try {
+            await signInWithRedirect(auth, provider)
+            return
+          } catch (redirectErr) {
+            setAuthError(extractUserFacingError(redirectErr))
+            return
+          }
+        }
+        setAuthError(extractUserFacingError(err))
+      }
+    },
+    [buildProvider],
+  )
 
   const initializeAsFirstLeader = useCallback(async () => {
     setAuthError('')
@@ -436,6 +510,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError('')
+    clearGoogleLoginHint()
     await firebaseSignOut(auth)
   }, [])
 

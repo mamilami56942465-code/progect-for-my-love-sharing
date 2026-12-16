@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { planLiveRosterDeduplication } from './rosterDeduplication'
+import {
+  planLiveRosterDeduplication,
+  planRemoveUnassignedThree,
+} from './rosterDeduplication'
 
 describe('planLiveRosterDeduplication', () => {
-  it('removes the 4 confirmed canonical duplicates, deletes their portals, and applies the 4 duplicate-phone fixes', () => {
+  it('removes confirmed retired canonical records, deletes their portals, and applies duplicate-phone fixes', () => {
     const plan = planLiveRosterDeduplication({
       members: [
         { id: 'ls2019-mem-g1-01', fullName: 'Thoone (Batch 18)', status: 'active', familyId: 'ls2019-fam-1', memberCode: '101' },
@@ -48,6 +51,7 @@ describe('planLiveRosterDeduplication', () => {
       'ls2019-mem-g2-05',
       'ls2019-mem-g6-10',
       'ls2019-mem-g9-01',
+      'ls2019-mem-g9-03',
     ])
     expect(plan.portalCodesToDelete.sort()).toEqual(['101', '115', '171', '199'])
 
@@ -116,3 +120,58 @@ describe('planLiveRosterDeduplication', () => {
     expect(plan.phoneUpdates).toEqual([])
   })
 })
+
+describe('planRemoveUnassignedThree', () => {
+  it('removes unassigned Thoone, #124 Yalew Belete, and #179 Clev while preserving an already-assigned Clev', () => {
+    const plan = planRemoveUnassignedThree({
+      activeFamilyIds: ['ls2019-fam-2', 'ls2019-fam-3', 'ls2019-fam-6', 'ls2019-fam-9'],
+      members: [
+        { id: 'ls2019-mem-g9-03', fullName: 'Thoone (Batch 18)', status: 'active', familyId: null, memberCode: '173' },
+        { id: 'ls2019-mem-g3-06', fullName: 'Yalew Belete (Batch 17)', status: 'active', familyId: null, memberCode: '124' },
+        { id: 'ls2019-mem-g2-09', fullName: 'Clev', status: 'active', familyId: null, memberCode: '179' },
+        { id: 'mem-assigned-clev', fullName: 'Cleve', status: 'active', familyId: 'ls2019-fam-6', memberCode: '204' },
+        { id: 'ls2019-mem-g1-02', fullName: 'Abeni (Batch 18)', status: 'active', familyId: 'ls2019-fam-2', memberCode: '102' },
+      ],
+      currentParentMemberIds: [],
+      portals: [
+        { code: '173', memberId: 'ls2019-mem-g9-03' },
+        { code: '124', memberId: 'ls2019-mem-g3-06' },
+        { code: '179', memberId: 'ls2019-mem-g2-09' },
+        { code: '204', memberId: 'mem-assigned-clev' },
+        { code: '102', memberId: 'ls2019-mem-g1-02' },
+      ],
+    })
+
+    expect(plan.membersToDelete.map((d) => d.memberId).sort()).toEqual([
+      'ls2019-mem-g2-09',
+      'ls2019-mem-g3-06',
+      'ls2019-mem-g9-03',
+    ])
+    expect(plan.portalCodesToDelete.sort()).toEqual(['124', '173', '179'])
+  })
+
+  it('removes Thoone and Yalew Belete even if assigned, while keeping #179 Clev when Clev is assigned with no duplicate', () => {
+    const plan = planRemoveUnassignedThree({
+      activeFamilyIds: ['ls2019-fam-2', 'ls2019-fam-3', 'ls2019-fam-9'],
+      members: [
+        { id: 'ls2019-mem-g9-03', fullName: 'Thoone (Batch 18)', status: 'active', familyId: 'ls2019-fam-9', memberCode: '173' },
+        { id: 'ls2019-mem-g3-06', fullName: 'Yalew Belete (Batch 17)', status: 'active', familyId: 'ls2019-fam-3', memberCode: '124' },
+        { id: 'ls2019-mem-g2-09', fullName: 'Clev', status: 'active', familyId: 'ls2019-fam-2', memberCode: '179' },
+      ],
+      currentParentMemberIds: [],
+      portals: [
+        { code: '173', memberId: 'ls2019-mem-g9-03' },
+        { code: '124', memberId: 'ls2019-mem-g3-06' },
+        { code: '179', memberId: 'ls2019-mem-g2-09' },
+      ],
+    })
+
+    expect(plan.membersToDelete.map((d) => d.memberId).sort()).toEqual([
+      'ls2019-mem-g3-06',
+      'ls2019-mem-g9-03',
+    ])
+    expect(plan.portalCodesToDelete.sort()).toEqual(['124', '173'])
+    expect(plan.affectedFamilyIds.sort()).toEqual(['ls2019-fam-3', 'ls2019-fam-9'])
+  })
+})
+

@@ -1,5 +1,12 @@
-import { useState, type FormEvent } from 'react'
-import { ArrowRight, KeyRound, LogIn, ShieldCheck } from 'lucide-react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { ArrowRight, Check, Copy, ExternalLink, HelpCircle, KeyRound, LogIn, ShieldCheck } from 'lucide-react'
+import type { GoogleSignInOptions } from '../firebase/authContext'
+import {
+  buildAndroidChromeIntentUrl,
+  detectEmbeddedInAppBrowser,
+  normalizeLoginHint,
+  shouldSuggestExternalChrome,
+} from '../firebase/mobileAuthHelper'
 import type { UserProfileDoc } from '../firebase/types'
 import { normalizeMemberCode } from '../data/memberCodeModel'
 import { PWAInstallButton } from './PWAInstallButton'
@@ -9,14 +16,17 @@ type AuthScreenProps = {
   codeError?: string
   codeBusy?: boolean
   onMemberCodeSubmit: (code: string) => Promise<void>
-  onGoogleSignIn: () => Promise<void>
-  onGoogleRedirectSignIn?: () => Promise<void>
+  onGoogleSignIn: (options?: GoogleSignInOptions) => Promise<void>
+  onGoogleRedirectSignIn?: (options?: GoogleSignInOptions) => Promise<void>
 }
 
 function isStandaloneMobile(): boolean {
   if (typeof window === 'undefined') return false
+  const matchesDisplayMode =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(display-mode: standalone)').matches
   return (
-    window.matchMedia('(display-mode: standalone)').matches ||
+    matchesDisplayMode ||
     Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
   )
 }
@@ -33,6 +43,24 @@ export function AuthScreen({
   const [memberCode, setMemberCode] = useState('')
   const [localError, setLocalError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [copiedLink, setCopiedLink] = useState(false)
+  const [showPhoneHelp, setShowPhoneHelp] = useState(false)
+  const [emailHint, setEmailHint] = useState('')
+
+  const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : ''
+  const isStandalone = isStandaloneMobile()
+
+  const embeddedInfo = useMemo(() => detectEmbeddedInAppBrowser(userAgent), [userAgent])
+
+  const suggestExternalChrome = useMemo(
+    () => shouldSuggestExternalChrome(userAgent, isStandalone),
+    [userAgent, isStandalone],
+  )
+
+  const chromeIntentUrl = useMemo(() => {
+    if (!embeddedInfo.isAndroid || typeof window === 'undefined') return null
+    return buildAndroidChromeIntentUrl(window.location.href)
+  }, [embeddedInfo.isAndroid])
 
   const handleCodeSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -49,11 +77,11 @@ export function AuthScreen({
     }
   }
 
-  const handleGoogle = async () => {
+  const handleGoogle = async (options?: GoogleSignInOptions) => {
     setLocalError('')
     setSubmitting(true)
     try {
-      await onGoogleSignIn()
+      await onGoogleSignIn(options)
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Sign-in failed.')
     } finally {
@@ -61,15 +89,36 @@ export function AuthScreen({
     }
   }
 
-  const handleGoogleRedirect = async () => {
+  const handleGoogleRedirect = async (options?: GoogleSignInOptions) => {
     if (!onGoogleRedirectSignIn) return
     setLocalError('')
     setSubmitting(true)
     try {
-      await onGoogleRedirectSignIn()
+      await onGoogleRedirectSignIn(options)
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : 'Sign-in failed.')
       setSubmitting(false)
+    }
+  }
+
+  const handleHintSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    const normalized = normalizeLoginHint(emailHint)
+    if (!normalized) {
+      setLocalError('Enter a valid Gmail address first.')
+      return
+    }
+    await handleGoogle({ loginHint: normalized })
+  }
+
+  const handleCopyCurrentUrl = async () => {
+    if (typeof window === 'undefined') return
+    try {
+      await navigator.clipboard?.writeText(window.location.href)
+      setCopiedLink(true)
+      setTimeout(() => setCopiedLink(false), 2500)
+    } catch {
+      setLocalError('Copy failed. Open the browser menu (⋮) and choose Open in Chrome or Safari.')
     }
   }
 
@@ -150,25 +199,150 @@ export function AuthScreen({
           </form>
         ) : (
           <div className="ls-form">
+            {embeddedInfo.isEmbedded || suggestExternalChrome ? (
+              <div className="ls-auth-notice" role="status">
+                <p>
+                  {embeddedInfo.isEmbedded ? (
+                    <>
+                      Opened inside <strong>{embeddedInfo.appName ?? 'an in-app browser'}</strong>.
+                      Google often asks for your password or says “account already exists” inside
+                      in-app browsers. Open this page in{' '}
+                      <strong>{embeddedInfo.isIOS ? 'Safari' : 'Chrome'}</strong> to sign in
+                      cleanly.
+                    </>
+                  ) : (
+                    <>
+                      Installed app views on Android can trigger Google’s “account already exists”
+                      loop. Open this link in <strong>Chrome</strong> if sign-in asks for your
+                      password.
+                    </>
+                  )}
+                </p>
+                <div className="ls-auth-notice-actions">
+                  {chromeIntentUrl ? (
+                    <a
+                      href={chromeIntentUrl}
+                      className="ls-btn ls-btn-primary ls-btn-sm ls-auth-link-btn"
+                    >
+                      <ExternalLink size={15} aria-hidden="true" />
+                      <span>Open in Chrome</span>
+                    </a>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="ls-btn ls-btn-ghost ls-btn-sm"
+                    onClick={handleCopyCurrentUrl}
+                  >
+                    {copiedLink ? (
+                      <Check size={15} aria-hidden="true" />
+                    ) : (
+                      <Copy size={15} aria-hidden="true" />
+                    )}
+                    <span>{copiedLink ? 'Link copied' : 'Copy link'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
             <button
               type="button"
               className="ls-btn ls-btn-primary ls-btn-full"
-              onClick={handleGoogle}
+              onClick={() => handleGoogle()}
               disabled={submitting}
             >
               <LogIn size={17} aria-hidden="true" />
               <span>{submitting ? 'Signing in…' : 'Continue with Google'}</span>
             </button>
 
-            {onGoogleRedirectSignIn && (activeError || isStandaloneMobile()) ? (
+            <button
+              type="button"
+              className="ls-text-btn ls-auth-secondary-btn"
+              onClick={() => handleGoogle({ promptSelectAccount: true })}
+              disabled={submitting}
+            >
+              Use a different Google account
+            </button>
+
+            {onGoogleRedirectSignIn &&
+            !embeddedInfo.isEmbedded &&
+            (activeError || isStandalone || showPhoneHelp) ? (
               <button
                 type="button"
                 className="ls-btn ls-btn-ghost ls-btn-full"
-                onClick={handleGoogleRedirect}
+                onClick={() => handleGoogleRedirect()}
                 disabled={submitting}
               >
                 <span>Full-page Google sign-in</span>
               </button>
+            ) : null}
+
+            <button
+              type="button"
+              className="ls-text-btn ls-auth-secondary-btn"
+              aria-expanded={showPhoneHelp}
+              onClick={() => setShowPhoneHelp((prev) => !prev)}
+            >
+              <HelpCircle size={14} aria-hidden="true" />
+              <span>Says “account already exists” on phone?</span>
+            </button>
+
+            {showPhoneHelp ? (
+              <div className="ls-auth-help-box">
+                <p>
+                  Android shows <strong>“This account already exists on your device”</strong> when
+                  Google opens inside a browser or popup that isn’t signed into your Google web
+                  account and tries to re-add it to Android.
+                </p>
+                <p>
+                  Open this link in regular <strong>Chrome</strong> (signed in to your Gmail in
+                  Chrome, not Incognito or Telegram), or enter your Admin Gmail below to jump
+                  straight to that account:
+                </p>
+                <form className="ls-auth-hint-form" onSubmit={handleHintSubmit}>
+                  <input
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    aria-label="Admin Gmail hint"
+                    placeholder="your-admin@gmail.com"
+                    className="ls-auth-hint-input"
+                    value={emailHint}
+                    onChange={(e) => setEmailHint(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="ls-btn ls-btn-ghost ls-btn-sm ls-btn-full"
+                    disabled={submitting}
+                  >
+                    <span>Sign in directly with this Gmail</span>
+                  </button>
+                </form>
+                {!embeddedInfo.isEmbedded && !suggestExternalChrome ? (
+                  <div className="ls-auth-notice-actions">
+                    {chromeIntentUrl ? (
+                      <a
+                        href={chromeIntentUrl}
+                        className="ls-btn ls-btn-ghost ls-btn-sm ls-auth-link-btn"
+                      >
+                        <ExternalLink size={15} aria-hidden="true" />
+                        <span>Open in Chrome</span>
+                      </a>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="ls-btn ls-btn-ghost ls-btn-sm"
+                      onClick={handleCopyCurrentUrl}
+                    >
+                      {copiedLink ? (
+                        <Check size={15} aria-hidden="true" />
+                      ) : (
+                        <Copy size={15} aria-hidden="true" />
+                      )}
+                      <span>{copiedLink ? 'Link copied' : 'Copy link'}</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
 
             {activeError ? (

@@ -17,9 +17,9 @@ describe('Official Member ID Directory & Telegram/Word Exporters', () => {
   const codeMap = getLoveShare2019CodeMap()
   const groups = buildDefaultLoveShare2019IdGroups(codeMap)
 
-  it('includes all 99 members across 9 families with exact 3-digit codes 102–203', () => {
+  it('includes all 97 members across 9 families with exact 3-digit codes 102–203', () => {
     const stats = countDirectoryStats(groups)
-    expect(stats.totalMembers).toBe(99)
+    expect(stats.totalMembers).toBe(97)
     expect(stats.totalFamilies).toBe(9)
     expect(stats.codeRangeLabel).toBe('#102 – #203')
   })
@@ -42,6 +42,8 @@ describe('Official Member ID Directory & Telegram/Word Exporters', () => {
     expect(docHtml).toContain('Fenu (Batch 17)')
     expect(docHtml).toContain('102')
     expect(docHtml).toContain('203')
+    expect(docHtml).not.toContain('Thoone (Batch 18)')
+    expect(docHtml).not.toContain('Yalew Belete (Batch 17)')
 
     // Strictly verify NO phone number from the directory appears anywhere in the Word doc
     for (const g of LOVE_SHARE_2019_GROUPS) {
@@ -74,6 +76,8 @@ describe('Official Member ID Directory & Telegram/Word Exporters', () => {
     expect(tg.fullText).not.toContain('0929796359')
     expect(tg.fullText).not.toContain('0916835568')
     expect(tg.fullText).not.toContain('0941792058')
+    expect(tg.fullText).not.toContain('Thoone (Batch 18)')
+    expect(tg.fullText).not.toContain('Yalew Belete (Batch 17)')
   })
 
   it('arranges every family with Parents first (Father, Mother) followed by members sorted by 3-digit ID', () => {
