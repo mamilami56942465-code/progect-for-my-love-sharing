@@ -576,6 +576,8 @@
         "loveCount": { "type": "integer" },
         "saveCount": { "type": "integer" },
         "reportCount": { "type": "integer" },
+        "bgTrackId": { "type": "string", "maxLength": 128 },
+        "bgTrackTitle": { "type": "string", "maxLength": 100 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -620,6 +622,25 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "momentId", "momentTitle", "reason", "status", "createdAt"]
+    },
+    "ClassicalTrack": {
+      "title": "ClassicalTrack",
+      "description": "Shared classical background audio track (safe https link or Firebase Storage audio clip) for Moments and Today's Classicals playlist.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "composer": { "type": "string", "maxLength": 100 },
+        "mood": { "type": "string", "maxLength": 60 },
+        "source": { "type": "string", "enum": ["audio"] },
+        "audioUrl": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "durationSec": { "type": "integer" },
+        "addedByName": { "type": "string", "maxLength": 100 },
+        "addedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "composer", "mood", "source", "audioUrl", "addedByUid", "createdAt"]
     }
   },
   "firestore": {
@@ -746,6 +767,10 @@
     "/momentReports/{reportId}": {
       "schema": { "$ref": "#/entities/MomentReport" },
       "description": "Leader-only safety/moderation reports for fellowship moments."
+    },
+    "/classicalTracks/{trackId}": {
+      "schema": { "$ref": "#/entities/ClassicalTrack" },
+      "description": "Public zero-PII shared classical background tracks for Moments and Today's Classicals playlist."
     }
   }
 }

@@ -11,11 +11,13 @@ import {
   HeartHandshake,
   Home,
   MoreHorizontal,
+  Music2,
   Pause,
   Play,
   Plus,
   RotateCcw,
   Search,
+  SkipForward,
   ThumbsDown,
   UserCircle,
   Users,
@@ -43,7 +45,19 @@ import {
   updateLocalAffinity,
 } from '../ranking'
 import {
+  BUILT_IN_CLASSICAL_TRACKS,
+  loadLocalCustomTracks,
+  loadLocalTodaysPlaylistIds,
+  resolveTrackById,
+  saveLocalCustomTracks,
+  saveLocalTodaysPlaylistIds,
+  type ClassicalTrack,
+} from '../classicalLibrary'
+import { classicalPlayer } from '../classicalPlayer'
+import {
+  deleteClassicalTrackByLeader,
   flushMomentWatchMetrics,
+  loadClassicalTracksFromCloud,
   loadMomentCandidatePool,
   loadSinglePublishedMoment,
   loadUserSavedMomentIdsFromCloud,
@@ -64,6 +78,7 @@ import {
   type MomentRecord,
   type RankedMomentEntry,
 } from '../types'
+import { ClassicalPlaylistSheet } from './ClassicalPlaylistSheet'
 import { InstagramPostCard } from './InstagramPostCard'
 import { MomentComposerSheet } from './MomentComposerSheet'
 import { StoryViewerModal } from './StoryViewerModal'
@@ -286,11 +301,35 @@ export function MomentsFeedView({
   const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null)
   const [toast, setToast] = useState('')
 
+  // Classical background music & "Today's Classicals" state
+  const [customTracks, setCustomTracks] = useState<ClassicalTrack[]>(() => loadLocalCustomTracks())
+  const [todaysPlaylistIds, setTodaysPlaylistIds] = useState<string[]>(() =>
+    loadLocalTodaysPlaylistIds(),
+  )
+  const [activeTrackId, setActiveTrackId] = useState<string | null>(null)
+  const [isMusicPlaying, setIsMusicPlaying] = useState(false)
+  const [musicVolume, setMusicVolume] = useState(0.65)
+  const [musicMuted, setMusicMuted] = useState(false)
+  const [musicDrawerOpen, setMusicDrawerOpen] = useState(false)
+
   const reelRef = useRef<HTMLDivElement | null>(null)
   const dwellStartRef = useRef<{ id: string; startedMs: number; completed: boolean; rewatched: boolean } | null>(null)
   const tasteRef = useRef(taste)
   const queueRef = useRef(queue)
   const activeIndexRef = useRef(activeIndex)
+  const customTracksRef = useRef(customTracks)
+  const todaysPlaylistIdsRef = useRef(todaysPlaylistIds)
+  const activeTrackIdRef = useRef(activeTrackId)
+
+  useEffect(() => {
+    customTracksRef.current = customTracks
+  }, [customTracks])
+  useEffect(() => {
+    todaysPlaylistIdsRef.current = todaysPlaylistIds
+  }, [todaysPlaylistIds])
+  useEffect(() => {
+    activeTrackIdRef.current = activeTrackId
+  }, [activeTrackId])
 
   useEffect(() => {
     tasteRef.current = taste
@@ -312,13 +351,24 @@ export function MomentsFeedView({
     return () => window.clearTimeout(t)
   }, [toast])
 
-  // Load bounded candidate pool once on mount (+ cloud saved IDs when signed in)
+  // Load bounded candidate pool once on mount (+ cloud saved IDs & shared classical songs)
   useEffect(() => {
     let cancelled = false
-    Promise.all([loadMomentCandidatePool(), loadUserSavedMomentIdsFromCloud()])
-      .then(([pool, cloudSavedIds]) => {
+    Promise.all([
+      loadMomentCandidatePool(),
+      loadUserSavedMomentIdsFromCloud(),
+      loadClassicalTracksFromCloud(),
+    ])
+      .then(([pool, cloudSavedIds, cloudTracks]) => {
         if (cancelled) return
         setCloudMoments(pool)
+        if (cloudTracks.length > 0) {
+          setCustomTracks((prev) => {
+            const localOnly = prev.filter((t) => t.id.startsWith('localtrk-'))
+            const merged = [...cloudTracks, ...localOnly]
+            return merged
+          })
+        }
         if (cloudSavedIds.length > 0) {
           setTaste((prev) => {
             const merged = Array.from(new Set([...prev.savedIds, ...cloudSavedIds]))
@@ -338,6 +388,149 @@ export function MomentsFeedView({
       cancelled = true
     }
   }, [])
+
+  const availableTracks = useMemo<ClassicalTrack[]>(
+    () => [...BUILT_IN_CLASSICAL_TRACKS, ...customTracks],
+    [customTracks],
+  )
+
+  const activeTrack = useMemo(
+    () => (activeTrackId ? resolveTrackById(activeTrackId, customTracks) : null),
+    [activeTrackId, customTracks],
+  )
+
+  const currentCardTrack = useMemo(() => {
+    if (activeTrack) return activeTrack
+    const firstId = todaysPlaylistIds[0] ?? BUILT_IN_CLASSICAL_TRACKS[0].id
+    return resolveTrackById(firstId, customTracks) ?? BUILT_IN_CLASSICAL_TRACKS[0]
+  }, [activeTrack, todaysPlaylistIds, customTracks])
+
+  const playTrackById = useCallback(
+    (trackId: string) => {
+      const target = resolveTrackById(trackId, customTracksRef.current)
+      if (!target) {
+        showToast('That song is currently unavailable.')
+        return
+      }
+      const ok = classicalPlayer.play(target)
+      if (ok) {
+        setActiveTrackId(target.id)
+        setIsMusicPlaying(true)
+      }
+    },
+    [showToast],
+  )
+
+  const handleToggleTrack = useCallback(
+    (trackId: string) => {
+      if (activeTrackIdRef.current === trackId && classicalPlayer.isPlaying()) {
+        classicalPlayer.pause()
+        setIsMusicPlaying(false)
+        return
+      }
+      playTrackById(trackId)
+    },
+    [playTrackById],
+  )
+
+  const handleNextTrack = useCallback(() => {
+    const list = todaysPlaylistIdsRef.current
+    if (list.length === 0) return
+    const currentIdx = activeTrackIdRef.current ? list.indexOf(activeTrackIdRef.current) : -1
+    const nextId = list[(currentIdx + 1) % list.length]
+    playTrackById(nextId)
+  }, [playTrackById])
+
+  const handleStopMusic = useCallback(() => {
+    classicalPlayer.stop()
+    setIsMusicPlaying(false)
+    setActiveTrackId(null)
+  }, [])
+
+  useEffect(() => {
+    classicalPlayer.setListeners({
+      onTrackEnd: () => {
+        const list = todaysPlaylistIdsRef.current
+        if (list.length === 0) {
+          setIsMusicPlaying(false)
+          return
+        }
+        const currentIdx = activeTrackIdRef.current ? list.indexOf(activeTrackIdRef.current) : -1
+        const nextId = list[(currentIdx + 1) % list.length]
+        const nextTrack = resolveTrackById(nextId, customTracksRef.current)
+        if (nextTrack && classicalPlayer.play(nextTrack)) {
+          setActiveTrackId(nextTrack.id)
+          setIsMusicPlaying(true)
+        } else {
+          setIsMusicPlaying(false)
+        }
+      },
+      onError: (msg) => {
+        setIsMusicPlaying(false)
+        showToast(msg)
+      },
+    })
+    return () => {
+      classicalPlayer.pause()
+    }
+  }, [showToast])
+
+  useEffect(() => {
+    classicalPlayer.setVolume(musicVolume)
+  }, [musicVolume])
+
+  useEffect(() => {
+    classicalPlayer.setMuted(musicMuted)
+  }, [musicMuted])
+
+  const handleUpdatePlaylist = useCallback((nextIds: string[]) => {
+    setTodaysPlaylistIds(nextIds)
+    saveLocalTodaysPlaylistIds(nextIds)
+  }, [])
+
+  const handleAddCustomTrack = useCallback((track: ClassicalTrack, persistedInCloud: boolean) => {
+    setCustomTracks((prev) => {
+      const next = [track, ...prev.filter((t) => t.id !== track.id)]
+      if (!persistedInCloud) {
+        saveLocalCustomTracks(next.filter((t) => t.id.startsWith('localtrk-')))
+      }
+      return next
+    })
+    setTodaysPlaylistIds((prev) => {
+      if (prev.includes(track.id)) return prev
+      const next = [...prev, track.id]
+      saveLocalTodaysPlaylistIds(next)
+      return next
+    })
+  }, [])
+
+  const handleDeleteCustomTrack = useCallback(
+    async (track: ClassicalTrack) => {
+      if (activeTrackIdRef.current === track.id) {
+        handleStopMusic()
+      }
+      if (!track.id.startsWith('localtrk-')) {
+        try {
+          await deleteClassicalTrackByLeader(track)
+        } catch {
+          showToast('Could not remove that song right now.')
+          return
+        }
+      }
+      setCustomTracks((prev) => {
+        const next = prev.filter((t) => t.id !== track.id)
+        saveLocalCustomTracks(next.filter((t) => t.id.startsWith('localtrk-')))
+        return next
+      })
+      setTodaysPlaylistIds((prev) => {
+        const next = prev.filter((id) => id !== track.id)
+        saveLocalTodaysPlaylistIds(next)
+        return next
+      })
+      showToast('Removed song.')
+    },
+    [handleStopMusic, showToast],
+  )
 
   const allCandidates = useMemo(() => {
     const byId = new Map<string, MomentRecord>()
@@ -639,8 +832,9 @@ export function MomentsFeedView({
     activeMomentRef.current = activeMoment
   }, [activeMoment])
   useEffect(() => {
-    modalOpenRef.current = composerOpen || storyViewerIndex !== null || reportTarget !== null
-  }, [composerOpen, storyViewerIndex, reportTarget])
+    modalOpenRef.current =
+      composerOpen || storyViewerIndex !== null || reportTarget !== null || musicDrawerOpen
+  }, [composerOpen, storyViewerIndex, reportTarget, musicDrawerOpen])
 
   // Keyboard shortcuts on desktop inside dark Reels theater (ArrowUp/ArrowDown/Space/M/L)
   useEffect(() => {
@@ -860,6 +1054,14 @@ export function MomentsFeedView({
         <div className="ig-mobile-header-actions">
           <button
             type="button"
+            className={`ig-mobile-music-btn ${isMusicPlaying ? 'is-playing' : ''}`}
+            onClick={() => setMusicDrawerOpen(true)}
+            aria-label="Open Today's Classicals"
+          >
+            <Music2 size={18} strokeWidth={2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className={`ig-hdr-icon-btn ${isReelSurface ? 'is-dark' : ''}`}
             onClick={() => setComposerOpen(true)}
             aria-label="Share a new moment"
@@ -939,6 +1141,14 @@ export function MomentsFeedView({
             >
               <Plus size={22} strokeWidth={2} aria-hidden="true" />
               <span>Create</span>
+            </button>
+            <button
+              type="button"
+              className={`ig-rail-link ${isMusicPlaying ? 'is-active' : ''}`}
+              onClick={() => setMusicDrawerOpen(true)}
+            >
+              <Music2 size={22} strokeWidth={isMusicPlaying ? 2.3 : 1.85} aria-hidden="true" />
+              <span>Songs</span>
             </button>
           </nav>
 
@@ -1091,6 +1301,9 @@ export function MomentsFeedView({
                         setReportReason('')
                       }}
                       onLeaderHide={(target) => void handleLeaderHide(target)}
+                      activeTrackId={activeTrackId}
+                      isMusicPlaying={isMusicPlaying}
+                      onToggleTrack={handleToggleTrack}
                     />
                   )
                 })}
@@ -1162,6 +1375,54 @@ export function MomentsFeedView({
                 >
                   {portalLabel === 'Portal' ? 'Enter Code' : portalLabel}
                 </button>
+              </div>
+            </div>
+
+            <div className="ig-music-card" aria-label="Today's Classicals">
+              <div className="ig-music-card-head">
+                <h2>
+                  <Music2 size={15} aria-hidden="true" />
+                  <span>Today&apos;s Classicals</span>
+                </h2>
+                <button
+                  type="button"
+                  className="ig-clear-link"
+                  onClick={() => setMusicDrawerOpen(true)}
+                >
+                  Manage
+                </button>
+              </div>
+              <div className="ig-music-card-row">
+                <button
+                  type="button"
+                  className={`mm-music-play-circle ${isMusicPlaying ? 'is-active' : ''}`}
+                  onClick={() => handleToggleTrack(currentCardTrack.id)}
+                  aria-label={
+                    isMusicPlaying
+                      ? `Pause ${currentCardTrack.title}`
+                      : `Play ${currentCardTrack.title}`
+                  }
+                >
+                  {isMusicPlaying ? (
+                    <Pause size={14} strokeWidth={2.2} aria-hidden="true" />
+                  ) : (
+                    <Play size={14} strokeWidth={2.2} aria-hidden="true" />
+                  )}
+                </button>
+                <div className="ig-music-card-copy">
+                  <strong>{currentCardTrack.title}</strong>
+                  <span>{currentCardTrack.composer}</span>
+                </div>
+                <div className="ig-music-card-actions">
+                  <button
+                    type="button"
+                    className="mm-music-icon-btn"
+                    onClick={handleNextTrack}
+                    aria-label="Next classical song"
+                  >
+                    <SkipForward size={15} aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1891,8 +2152,75 @@ export function MomentsFeedView({
             )
           }}
           onOpenInReel={handleOpenMomentInReel}
+          activeTrackId={activeTrackId}
+          isMusicPlaying={isMusicPlaying}
+          onToggleTrack={handleToggleTrack}
         />
       ) : null}
+
+      {/* Compact Floating Now-Playing Bar (visible only when playing or track selected & drawer closed) */}
+      {activeTrack && isMusicPlaying && !musicDrawerOpen && !composerOpen ? (
+        <div className="ig-mini-player" role="region" aria-label="Now playing classical music">
+          <button
+            type="button"
+            className="ig-mini-icon-btn"
+            onClick={() => handleToggleTrack(activeTrack.id)}
+            aria-label={`Pause ${activeTrack.title}`}
+          >
+            <Pause size={14} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="ig-mini-player-copy"
+            onClick={() => setMusicDrawerOpen(true)}
+          >
+            <strong>{activeTrack.title}</strong>
+            <span>Today&apos;s Classicals · {activeTrack.composer}</span>
+          </button>
+          <button
+            type="button"
+            className="ig-mini-icon-btn"
+            onClick={handleNextTrack}
+            aria-label="Play next song"
+          >
+            <SkipForward size={14} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="ig-mini-icon-btn"
+            onClick={handleStopMusic}
+            aria-label="Stop music"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
+      {/* Today's Classicals Playlist & Song Uploader Sheet */}
+      <ClassicalPlaylistSheet
+        open={musicDrawerOpen}
+        onClose={() => setMusicDrawerOpen(false)}
+        customTracks={customTracks}
+        todaysPlaylistIds={todaysPlaylistIds}
+        activeTrackId={activeTrackId}
+        isPlaying={isMusicPlaying}
+        volume={musicVolume}
+        muted={musicMuted}
+        isVerifiedGoogle={canPublishToCloud}
+        isLeader={isLeader}
+        defaultAuthorName={viewerDisplayName}
+        onToggleTrack={handleToggleTrack}
+        onStop={handleStopMusic}
+        onVolumeChange={(v) => {
+          setMusicVolume(v)
+          if (v > 0 && musicMuted) setMusicMuted(false)
+        }}
+        onToggleMute={() => setMusicMuted((m) => !m)}
+        onUpdatePlaylist={handleUpdatePlaylist}
+        onAddCustomTrack={handleAddCustomTrack}
+        onDeleteCustomTrack={(track) => void handleDeleteCustomTrack(track)}
+        onToast={showToast}
+      />
 
       {/* Post Composer Sheet */}
       <MomentComposerSheet
@@ -1905,6 +2233,7 @@ export function MomentsFeedView({
         authorKind={authorKind}
         authorMemberCode={viewerMemberCode}
         familyOptions={familyOptions}
+        classicalTracks={availableTracks}
         onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
       />
 

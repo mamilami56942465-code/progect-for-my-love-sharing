@@ -98,6 +98,8 @@ export interface MomentRecord extends MomentCounters {
   mediaItems: MomentMediaItem[]
   status: MomentStatus
   isShowcase?: boolean
+  bgTrackId?: string | null
+  bgTrackTitle?: string | null
   createdAtMs: number
   updatedAtMs: number
 }

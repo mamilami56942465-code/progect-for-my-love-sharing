@@ -30,6 +30,11 @@ import {
   validateMomentDraft,
 } from './mediaUtils'
 import {
+  AUDIO_LIMITS,
+  isAcceptedAudioFile,
+  type ClassicalTrack,
+} from './classicalLibrary'
+import {
   MOMENT_LIMITS,
   type MomentAuthorKind,
   type MomentCategory,
@@ -42,6 +47,7 @@ import {
 
 const MOMENTS_COLLECTION = 'moments'
 const REPORTS_COLLECTION = 'momentReports'
+const CLASSICAL_TRACKS_COLLECTION = 'classicalTracks'
 
 function makeSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10)
@@ -136,6 +142,9 @@ function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord
     loveCount: toNonNegInt(data.loveCount),
     saveCount: toNonNegInt(data.saveCount),
     reportCount: toNonNegInt(data.reportCount),
+    bgTrackId: typeof data.bgTrackId === 'string' && data.bgTrackId.length > 0 ? data.bgTrackId : null,
+    bgTrackTitle:
+      typeof data.bgTrackTitle === 'string' && data.bgTrackTitle.length > 0 ? data.bgTrackTitle : null,
     createdAtMs: toMs(data.createdAt),
     updatedAtMs: toMs(data.updatedAt),
   }
@@ -294,6 +303,8 @@ export interface PublishMomentParams {
   authorMemberCode?: string | null
   mediaType: 'photos' | 'video'
   files: File[]
+  bgTrackId?: string | null
+  bgTrackTitle?: string | null
   onProgress?: (percent: number, label: string) => void
 }
 
@@ -410,6 +421,12 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       authorUid: user.uid,
       ...(params.authorMemberCode && /^\d{3}$/.test(params.authorMemberCode)
         ? { authorMemberCode: params.authorMemberCode }
+        : {}),
+      ...(params.bgTrackId && /^[a-zA-Z0-9_-]{1,128}$/.test(params.bgTrackId)
+        ? { bgTrackId: params.bgTrackId }
+        : {}),
+      ...(params.bgTrackId && params.bgTrackTitle
+        ? { bgTrackTitle: params.bgTrackTitle.trim().slice(0, AUDIO_LIMITS.titleMaxLength) }
         : {}),
       mediaType: params.mediaType,
       mediaItems,
@@ -661,5 +678,166 @@ export async function deleteMomentByLeader(moment: MomentRecord): Promise<void> 
     await Promise.allSettled(paths.map((p) => deleteObject(storageRef(storage, p))))
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${MOMENTS_COLLECTION}/${moment.id}`)
+  }
+}
+
+export async function loadClassicalTracksFromCloud(): Promise<ClassicalTrack[]> {
+  try {
+    const q = query(
+      collection(db, CLASSICAL_TRACKS_COLLECTION),
+      orderBy('createdAt', 'desc'),
+      limit(30),
+    )
+    const snap = await getDocs(q)
+    const out: ClassicalTrack[] = []
+    snap.forEach((docSnap) => {
+      const raw = docSnap.data() as Record<string, unknown>
+      const audioUrl = typeof raw.audioUrl === 'string' ? raw.audioUrl : ''
+      if (!isSafeMediaUrl(audioUrl)) return
+      out.push({
+        id: docSnap.id,
+        title: typeof raw.title === 'string' ? raw.title : 'Classical Track',
+        composer: typeof raw.composer === 'string' ? raw.composer : 'Classical',
+        mood: typeof raw.mood === 'string' ? raw.mood : 'Peaceful',
+        source: 'audio',
+        audioUrl,
+        storagePath: typeof raw.storagePath === 'string' ? raw.storagePath : null,
+        durationSec:
+          typeof raw.durationSec === 'number' && Number.isFinite(raw.durationSec) && raw.durationSec > 0
+            ? Math.floor(raw.durationSec)
+            : null,
+        addedByName: typeof raw.addedByName === 'string' ? raw.addedByName : null,
+        addedByUid: typeof raw.addedByUid === 'string' ? raw.addedByUid : null,
+        isBuiltIn: false,
+        createdAtMs: toMs(raw.createdAt),
+      })
+    })
+    return out
+  } catch {
+    return []
+  }
+}
+
+export interface AddClassicalTrackParams {
+  title: string
+  composer: string
+  mood: string
+  addedByName: string
+  audioFile?: File | null
+  audioUrl?: string | null
+  onProgress?: (percent: number, label: string) => void
+}
+
+export async function addCustomClassicalTrackToCloud(
+  params: AddClassicalTrackParams,
+): Promise<ClassicalTrack> {
+  const user = auth.currentUser
+  if (!user || !user.emailVerified) {
+    throw new Error('Sign in with Google to share a classical song with everyone.')
+  }
+  const title = params.title.trim().slice(0, AUDIO_LIMITS.titleMaxLength)
+  if (!title) {
+    throw new Error('Please enter a song title.')
+  }
+  const composer = (params.composer.trim() || 'Classical').slice(0, AUDIO_LIMITS.composerMaxLength)
+  const mood = (params.mood.trim() || 'Peaceful').slice(0, AUDIO_LIMITS.moodMaxLength)
+  const addedByName = (params.addedByName.trim() || 'Fellowship Member').slice(
+    0,
+    MOMENT_LIMITS.authorDisplayNameMaxLength,
+  )
+
+  const trackId = makeSafeId('trk')
+  let finalUrl = ''
+  let storagePath: string | null = null
+
+  try {
+    if (params.audioFile) {
+      const file = params.audioFile
+      if (!isAcceptedAudioFile(file)) {
+        throw new Error('Please choose an MP3, M4A, WAV, OGG, or WebM audio file.')
+      }
+      if (file.size <= 0 || file.size > AUDIO_LIMITS.maxAudioFileBytes) {
+        throw new Error('Audio file must be 8 MB or smaller.')
+      }
+      const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp3'
+      const safeExt = ['mp3', 'm4a', 'mp4', 'wav', 'ogg', 'webm'].includes(ext) ? ext : 'mp3'
+      storagePath = `moments/audio/${trackId}/track.${safeExt}`
+      params.onProgress?.(10, 'Uploading classical audio…')
+      finalUrl = await uploadBlobWithProgress(
+        storagePath,
+        file,
+        file.type || 'audio/mpeg',
+        user.uid,
+        (ratio) => {
+          params.onProgress?.(10 + Math.round(ratio * 80), 'Uploading classical audio…')
+        },
+      )
+    } else {
+      const rawUrl = (params.audioUrl ?? '').trim()
+      if (!isSafeMediaUrl(rawUrl)) {
+        throw new Error('Please enter a safe https:// audio file link (MP3, M4A, OGG, or WAV).')
+      }
+      finalUrl = rawUrl
+    }
+
+    params.onProgress?.(94, 'Saving song…')
+    const payload = {
+      id: trackId,
+      title,
+      composer,
+      mood,
+      source: 'audio' as const,
+      audioUrl: finalUrl,
+      ...(storagePath ? { storagePath } : {}),
+      addedByName,
+      addedByUid: user.uid,
+      createdAt: serverTimestamp(),
+    }
+    await setDoc(doc(db, CLASSICAL_TRACKS_COLLECTION, trackId), payload)
+    params.onProgress?.(100, 'Added!')
+
+    return {
+      id: trackId,
+      title,
+      composer,
+      mood,
+      source: 'audio',
+      audioUrl: finalUrl,
+      storagePath,
+      addedByName,
+      addedByUid: user.uid,
+      isBuiltIn: false,
+      createdAtMs: Date.now(),
+    }
+  } catch (error) {
+    if (storagePath) {
+      await Promise.allSettled([deleteObject(storageRef(storage, storagePath))])
+    }
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code).toLowerCase()
+        : ''
+    if (code.includes('storage/unauthorized') || code.includes('storage/unauthenticated')) {
+      throw new Error(
+        'Audio uploads need the updated Firebase Storage rules enabled once in Firebase Console. You can also paste an https:// audio link or save locally.',
+      )
+    }
+    if (error instanceof Error && !code.startsWith('permission-denied')) {
+      throw error
+    }
+    handleFirestoreError(error, OperationType.CREATE, `${CLASSICAL_TRACKS_COLLECTION}/${trackId}`)
+  }
+}
+
+export async function deleteClassicalTrackByLeader(track: ClassicalTrack): Promise<void> {
+  if (track.isBuiltIn) return
+  try {
+    await deleteDoc(doc(db, CLASSICAL_TRACKS_COLLECTION, track.id))
+    const expectedPrefix = `moments/audio/${track.id}/`
+    if (track.storagePath && track.storagePath.startsWith(expectedPrefix)) {
+      await Promise.allSettled([deleteObject(storageRef(storage, track.storagePath))])
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `${CLASSICAL_TRACKS_COLLECTION}/${track.id}`)
   }
 }

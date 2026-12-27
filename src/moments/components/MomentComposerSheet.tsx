@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Image as ImageIcon, Loader2, Upload, Video, X } from 'lucide-react'
+import { Image as ImageIcon, Loader2, Music2, Pause, Play, Upload, Video, X } from 'lucide-react'
 import { todayAddisIsoDate } from '../../data/dateUtils'
+import { BUILT_IN_CLASSICAL_TRACKS, type ClassicalTrack } from '../classicalLibrary'
+import { classicalPlayer } from '../classicalPlayer'
 import {
   compressImageForMoment,
   isAcceptedImageFile,
@@ -28,6 +30,7 @@ interface MomentComposerSheetProps {
   authorKind: MomentAuthorKind
   authorMemberCode?: string | null
   familyOptions?: string[]
+  classicalTracks?: ClassicalTrack[]
   onRequestGoogleSignIn?: () => void
 }
 
@@ -54,6 +57,7 @@ export function MomentComposerSheet({
   authorKind,
   authorMemberCode = null,
   familyOptions,
+  classicalTracks,
   onRequestGoogleSignIn,
 }: MomentComposerSheetProps) {
   const [step, setStep] = useState<1 | 2>(1)
@@ -65,11 +69,22 @@ export function MomentComposerSheet({
   const [eventDate, setEventDate] = useState(() => todayAddisIsoDate())
   const [familyLabel, setFamilyLabel] = useState(defaultFamilyLabel || 'All Families')
   const [authorName, setAuthorName] = useState(defaultAuthorName)
+  const [selectedTrackId, setSelectedTrackId] = useState<string>('')
+  const [previewingTrackId, setPreviewingTrackId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
   const [progressLabel, setProgressLabel] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const songOptions = useMemo<ReadonlyArray<ClassicalTrack>>(
+    () => (classicalTracks && classicalTracks.length > 0 ? classicalTracks : BUILT_IN_CLASSICAL_TRACKS),
+    [classicalTracks],
+  )
+  const selectedTrack = useMemo(
+    () => songOptions.find((t) => t.id === selectedTrackId) ?? null,
+    [songOptions, selectedTrackId],
+  )
 
   const mergedFamilies = useMemo(() => {
     const unique = new Set<string>([...(familyOptions ?? DEFAULT_FAMILY_OPTIONS)])
@@ -105,15 +120,48 @@ export function MomentComposerSheet({
     return () => window.removeEventListener('keydown', onKey)
   }, [open, busy, onClose])
 
+  useEffect(() => {
+    return () => {
+      if (previewingTrackId) {
+        classicalPlayer.pause()
+      }
+    }
+  }, [previewingTrackId])
+
   if (!open) return null
 
+  const stopPreviewIfRunning = () => {
+    if (previewingTrackId) {
+      classicalPlayer.pause()
+      setPreviewingTrackId(null)
+    }
+  }
+
+  const handleCloseSheet = () => {
+    stopPreviewIfRunning()
+    onClose()
+  }
+
+  const handleTogglePreviewSong = () => {
+    if (!selectedTrack) return
+    if (previewingTrackId === selectedTrack.id && classicalPlayer.isPlaying()) {
+      classicalPlayer.pause()
+      setPreviewingTrackId(null)
+    } else {
+      const ok = classicalPlayer.play(selectedTrack)
+      setPreviewingTrackId(ok ? selectedTrack.id : null)
+    }
+  }
+
   const resetForm = () => {
+    stopPreviewIfRunning()
     setStep(1)
     setFiles([])
     setTitle('')
     setCaption('')
     setCategory('family')
     setEventDate(todayAddisIsoDate())
+    setSelectedTrackId('')
     setError('')
     setProgress(0)
     setProgressLabel('')
@@ -208,6 +256,8 @@ export function MomentComposerSheet({
       mediaType,
       mediaItems,
       status: 'published',
+      bgTrackId: selectedTrack ? selectedTrack.id : null,
+      bgTrackTitle: selectedTrack ? selectedTrack.title : null,
       viewCount: 1,
       completeCount: 0,
       rewatchCount: 0,
@@ -253,6 +303,8 @@ export function MomentComposerSheet({
           authorMemberCode,
           mediaType,
           files,
+          bgTrackId: selectedTrack ? selectedTrack.id : null,
+          bgTrackTitle: selectedTrack ? selectedTrack.title : null,
           onProgress: (pct, label) => {
             setProgress(pct)
             setProgressLabel(label)
@@ -286,7 +338,7 @@ export function MomentComposerSheet({
       aria-modal="true"
       aria-labelledby="mm-composer-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose()
+        if (e.target === e.currentTarget && !busy) handleCloseSheet()
       }}
     >
       <div className="mm-sheet">
@@ -303,7 +355,7 @@ export function MomentComposerSheet({
           <button
             type="button"
             className="mm-icon-btn-light"
-            onClick={onClose}
+            onClick={handleCloseSheet}
             disabled={busy}
             aria-label="Close composer"
           >
@@ -474,6 +526,52 @@ export function MomentComposerSheet({
                 </label>
               </div>
 
+              <label className="mm-field">
+                <span>
+                  <Music2 size={13} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                  Background song (optional)
+                </span>
+                <div className="mm-song-row">
+                  <select
+                    value={selectedTrackId}
+                    onChange={(e) => {
+                      stopPreviewIfRunning()
+                      setSelectedTrackId(e.target.value)
+                    }}
+                  >
+                    <option value="">No background music</option>
+                    {songOptions.map((track) => (
+                      <option key={track.id} value={track.id}>
+                        {track.title} — {track.composer}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="mm-song-preview-btn"
+                    onClick={handleTogglePreviewSong}
+                    disabled={!selectedTrack}
+                    aria-label={
+                      previewingTrackId === selectedTrackId && selectedTrackId
+                        ? 'Stop song preview'
+                        : 'Preview selected song'
+                    }
+                  >
+                    {previewingTrackId === selectedTrackId && selectedTrackId ? (
+                      <>
+                        <Pause size={14} aria-hidden="true" />
+                        <span>Stop</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play size={14} aria-hidden="true" />
+                        <span>Preview</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </label>
+
               <p className="mm-privacy-note">
                 Only your display name and optional family label are shown. Phone numbers, emails,
                 and 3-digit IDs are never published.
@@ -523,7 +621,7 @@ export function MomentComposerSheet({
         <footer className="mm-sheet-footer">
           {step === 1 ? (
             <>
-              <button type="button" className="mm-btn-secondary" onClick={onClose}>
+              <button type="button" className="mm-btn-secondary" onClick={handleCloseSheet}>
                 Cancel
               </button>
               <button type="button" className="mm-btn-primary" onClick={handleNextStep}>

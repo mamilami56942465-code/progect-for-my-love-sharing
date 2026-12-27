@@ -11,6 +11,8 @@ import {
   HeartHandshake,
   Link2,
   MoreHorizontal,
+  Music2,
+  Pause,
   Play,
   Send,
   ThumbsDown,
@@ -37,6 +39,9 @@ interface InstagramPostCardProps {
   onShowLess: (moment: MomentRecord) => void
   onReport: (moment: MomentRecord) => void
   onLeaderHide: (moment: MomentRecord) => void
+  activeTrackId?: string | null
+  isMusicPlaying?: boolean
+  onToggleTrack?: (trackId: string) => void
 }
 
 const AVATAR_TONES = [
@@ -83,6 +88,9 @@ export function InstagramPostCard({
   onShowLess,
   onReport,
   onLeaderHide,
+  activeTrackId = null,
+  isMusicPlaying = false,
+  onToggleTrack,
 }: InstagramPostCardProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -201,6 +209,25 @@ export function InstagramPostCard({
           >
             {moment.familyLabel} · {MOMENT_CATEGORY_MAP[moment.category].label}
           </button>
+          {moment.bgTrackId && moment.bgTrackTitle && onToggleTrack ? (
+            <button
+              type="button"
+              className={`ig-music-chip ${activeTrackId === moment.bgTrackId && isMusicPlaying ? 'is-playing' : ''}`}
+              onClick={() => onToggleTrack(moment.bgTrackId!)}
+              aria-label={
+                activeTrackId === moment.bgTrackId && isMusicPlaying
+                  ? `Pause ${moment.bgTrackTitle}`
+                  : `Play ${moment.bgTrackTitle}`
+              }
+            >
+              {activeTrackId === moment.bgTrackId && isMusicPlaying ? (
+                <Pause size={12} strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Music2 size={12} strokeWidth={2.1} aria-hidden="true" />
+              )}
+              <span>{moment.bgTrackTitle}</span>
+            </button>
+          ) : null}
         </div>
 
         <div className="ig-menu-anchor" ref={menuRef}>

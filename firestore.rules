@@ -1316,7 +1316,7 @@ service cloud.firestore {
     function isValidMoment(momentId, isCreate) {
       let d = incoming();
       return d.keys().hasAll(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'bgTrackId', 'bgTrackTitle', 'createdAt', 'updatedAt'])
         && d.id == momentId
         && isValidId(d.id)
         && isNonEmptyString(d.title, 120)
@@ -1328,6 +1328,8 @@ service cloud.firestore {
         && d.authorKind in ['leader', 'member', 'parent', 'portal']
         && isOptionalId(d, 'authorUid')
         && isOptionalMemberCode(d, 'authorMemberCode')
+        && isOptionalId(d, 'bgTrackId')
+        && isOptionalString(d, 'bgTrackTitle', 100)
         && d.mediaType in ['photos', 'video']
         && d.mediaItems is list && d.mediaItems.size() >= 1 && d.mediaItems.size() <= 8
         && d.mediaItems[0] is map
@@ -1416,10 +1418,10 @@ service cloud.firestore {
         && (
           // Tier 1: Leader full edit & moderation (publish, hide, restore)
           isLeader() ||
-          // Tier 2: Author edits caption/title/category/familyLabel without tampering counters/status
+          // Tier 2: Author edits caption/title/category/familyLabel/music without tampering counters/status
           (isVerified()
             && existing().get('authorUid', '') == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'category', 'eventDate', 'familyLabel', 'updatedAt'])) ||
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'category', 'eventDate', 'familyLabel', 'bgTrackId', 'bgTrackTitle', 'updatedAt'])) ||
           // Tier 3: Verified member watch telemetry & reaction/save counter deltas (prevents anonymous quota drain & tampering)
           (isVerified()
             && existing().status == 'published'
@@ -1475,6 +1477,38 @@ service cloud.firestore {
         );
       allow update: if isLeader() && isValidId(reportId) && isValidMomentReport(reportId, false);
       allow delete: if isLeader() && isValidId(reportId);
+    }
+
+    function isValidClassicalTrack(trackId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'title', 'composer', 'mood', 'source', 'audioUrl', 'addedByUid', 'createdAt'])
+        && d.keys().hasOnly(['id', 'title', 'composer', 'mood', 'source', 'audioUrl', 'storagePath', 'durationSec', 'addedByName', 'addedByUid', 'createdAt'])
+        && d.id == trackId
+        && isValidId(d.id)
+        && isNonEmptyString(d.title, 100)
+        && d.composer is string && d.composer.size() <= 100
+        && d.mood is string && d.mood.size() <= 60
+        && d.source == 'audio'
+        && isSafeHttpsUrl(d.audioUrl)
+        && isOptionalString(d, 'storagePath', 400)
+        && isOptionalInt(d, 'durationSec')
+        && isOptionalString(d, 'addedByName', 100)
+        && isValidId(d.addedByUid)
+        && d.createdAt == request.time;
+    }
+
+    // 31. CLASSICAL TRACKS (Shared Background Music Library — Public Read, Verified Create, Zero PII)
+    match /classicalTracks/{trackId} {
+      allow get, list: if true;
+      allow create: if isVerified()
+        && isValidId(trackId)
+        && isValidClassicalTrack(trackId)
+        && incoming().addedByUid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(trackId) && (
+        isLeader() ||
+        (isVerified() && existing().get('addedByUid', '') == request.auth.uid)
+      );
     }
   }
 }

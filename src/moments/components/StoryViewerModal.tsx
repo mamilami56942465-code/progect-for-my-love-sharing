@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, Pause, Play, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Music2, Pause, Play, X } from 'lucide-react'
 import { formatRelativeMomentTime } from '../ranking'
 import { MOMENT_CATEGORY_MAP, type MomentRecord } from '../types'
 
@@ -9,6 +9,9 @@ interface StoryViewerModalProps {
   onClose: () => void
   onMarkSeen: (momentId: string) => void
   onOpenInReel: (momentId: string) => void
+  activeTrackId?: string | null
+  isMusicPlaying?: boolean
+  onToggleTrack?: (trackId: string) => void
 }
 
 const SLIDE_DURATION_MS = 4500
@@ -19,6 +22,9 @@ export function StoryViewerModal({
   onClose,
   onMarkSeen,
   onOpenInReel,
+  activeTrackId = null,
+  isMusicPlaying = false,
+  onToggleTrack,
 }: StoryViewerModalProps) {
   const [storyIdx, setStoryIdx] = useState(initialIndex)
   const [slideIdx, setSlideIdx] = useState(0)
@@ -134,6 +140,25 @@ export function StoryViewerModal({
             </span>
           </div>
           <div className="mm-story-actions">
+            {currentStory.bgTrackId && currentStory.bgTrackTitle && onToggleTrack ? (
+              <button
+                type="button"
+                className={`mm-story-music-btn ${activeTrackId === currentStory.bgTrackId && isMusicPlaying ? 'is-playing' : ''}`}
+                onClick={() => onToggleTrack(currentStory.bgTrackId!)}
+                aria-label={
+                  activeTrackId === currentStory.bgTrackId && isMusicPlaying
+                    ? `Pause ${currentStory.bgTrackTitle}`
+                    : `Play ${currentStory.bgTrackTitle}`
+                }
+              >
+                {activeTrackId === currentStory.bgTrackId && isMusicPlaying ? (
+                  <Pause size={13} strokeWidth={2.2} aria-hidden="true" />
+                ) : (
+                  <Music2 size={13} strokeWidth={2.1} aria-hidden="true" />
+                )}
+                <span>{currentStory.bgTrackTitle}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               className="mm-icon-btn-glass"
