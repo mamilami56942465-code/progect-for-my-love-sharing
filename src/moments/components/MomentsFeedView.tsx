@@ -1,0 +1,1970 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Bookmark,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clapperboard,
+  Compass,
+  Flag,
+  Heart,
+  HeartHandshake,
+  Home,
+  MoreHorizontal,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Search,
+  ThumbsDown,
+  UserCircle,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react'
+import {
+  hasFlushedMomentMetric,
+  loadLocalSavedMoments,
+  loadLocalTasteProfile,
+  markMomentMetricFlushed,
+  resetLocalTastePreferences,
+  saveLocalTasteProfile,
+} from '../localStore'
+import { formatDurationLabel } from '../mediaUtils'
+import {
+  buildStoriesTray,
+  formatRelativeMomentTime,
+  getSavedMoments,
+  rankExploreGrid,
+  rankFeedWithMMRAndFairness,
+  rankLatestFeed,
+  rerankUpcomingQueue,
+  updateLocalAffinity,
+} from '../ranking'
+import {
+  flushMomentWatchMetrics,
+  loadMomentCandidatePool,
+  loadSinglePublishedMoment,
+  loadUserSavedMomentIdsFromCloud,
+  setMomentStatusByLeader,
+  submitMomentReport,
+  toggleMomentBookmarkInCloud,
+  toggleMomentReactionInCloud,
+} from '../repository'
+import { buildShowcaseMoments } from '../seedShowcase'
+import {
+  MOMENT_CATEGORIES,
+  MOMENT_CATEGORY_MAP,
+  type FeedSurface,
+  type LocalTasteProfile,
+  type MomentAuthorKind,
+  type MomentCategory,
+  type MomentReactionKind,
+  type MomentRecord,
+  type RankedMomentEntry,
+} from '../types'
+import { InstagramPostCard } from './InstagramPostCard'
+import { MomentComposerSheet } from './MomentComposerSheet'
+import { StoryViewerModal } from './StoryViewerModal'
+
+export interface MomentsFeedViewProps {
+  onOpenPortal: () => void
+  onRequestGoogleSignIn?: () => void
+  portalLabel?: string
+  canPublishToCloud: boolean
+  isLeader?: boolean
+  viewerDisplayName?: string
+  viewerFamilyLabel?: string | null
+  viewerMemberCode?: string | null
+  viewerMemberId?: string | null
+  authorKind?: MomentAuthorKind
+  familyOptions?: string[]
+}
+
+const SLIDESHOW_INTERVAL_MS = 4500
+const FAST_SKIP_THRESHOLD_MS = 1500
+const COMPLETE_DWELL_THRESHOLD_MS = 4000
+
+function compactCount(num: number): string {
+  if (num >= 1000) return `${(num / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return String(Math.max(0, num))
+}
+
+interface MediaStageProps {
+  moment: MomentRecord
+  isActive: boolean
+  muted: boolean
+  paused: boolean
+  slideIndex: number
+  onSlideChange: (idx: number) => void
+  onSlideComplete: () => void
+  onRewatch: () => void
+  onDoubleTapLove: () => void
+  onTogglePause: () => void
+}
+
+function MomentMediaStage({
+  moment,
+  isActive,
+  muted,
+  paused,
+  slideIndex,
+  onSlideChange,
+  onSlideComplete,
+  onRewatch,
+  onDoubleTapLove,
+  onTogglePause,
+}: MediaStageProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const lastTapRef = useRef<number>(0)
+  const [imgFailed, setImgFailed] = useState<Record<number, boolean>>({})
+  const slides = moment.mediaItems
+  const safeSlideIdx = Math.min(Math.max(0, slideIndex), Math.max(0, slides.length - 1))
+  const current = slides[safeSlideIdx]
+
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    v.muted = muted
+    if (isActive && !paused) {
+      void v.play().catch(() => {})
+    } else {
+      v.pause()
+    }
+  }, [isActive, paused, muted])
+
+  useEffect(() => {
+    if (!isActive || paused || !current || current.kind === 'video' || slides.length <= 1) return
+    const timer = window.setTimeout(() => {
+      if (safeSlideIdx < slides.length - 1) {
+        onSlideChange(safeSlideIdx + 1)
+      } else {
+        onSlideComplete()
+        onRewatch()
+        onSlideChange(0)
+      }
+    }, SLIDESHOW_INTERVAL_MS)
+    return () => window.clearTimeout(timer)
+  }, [isActive, paused, current, safeSlideIdx, slides.length, onSlideChange, onSlideComplete, onRewatch])
+
+  const handleStageTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    const now = Date.now()
+    if (now - lastTapRef.current < 280) {
+      lastTapRef.current = 0
+      onDoubleTapLove()
+      return
+    }
+    lastTapRef.current = now
+
+    if (current?.kind === 'video') {
+      onTogglePause()
+      return
+    }
+
+    if (slides.length > 1) {
+      const rect = e.currentTarget.getBoundingClientRect()
+      const relX = (e.clientX - rect.left) / Math.max(1, rect.width)
+      if (relX < 0.34) {
+        onSlideChange(safeSlideIdx > 0 ? safeSlideIdx - 1 : slides.length - 1)
+      } else if (relX > 0.66) {
+        if (safeSlideIdx < slides.length - 1) {
+          onSlideChange(safeSlideIdx + 1)
+        } else {
+          onSlideComplete()
+          onSlideChange(0)
+        }
+      } else {
+        onTogglePause()
+      }
+    } else {
+      onTogglePause()
+    }
+  }
+
+  if (!current) return null
+
+  return (
+    <div className="mm-media-surface" onClick={handleStageTap}>
+      {current.kind === 'video' ? (
+        <video
+          ref={videoRef}
+          src={current.url}
+          poster={current.posterUrl ?? undefined}
+          muted={muted}
+          playsInline
+          loop
+          preload={isActive ? 'metadata' : 'none'}
+          className="mm-media-el"
+          onEnded={() => {
+            onSlideComplete()
+            onRewatch()
+          }}
+        />
+      ) : imgFailed[safeSlideIdx] ? (
+        <div className="mm-media-fallback">
+          <p className="mm-kicker-text">{MOMENT_CATEGORY_MAP[moment.category].label}</p>
+          <strong>{moment.title}</strong>
+          <span>{moment.familyLabel}</span>
+        </div>
+      ) : (
+        <img
+          key={`${moment.id}-${safeSlideIdx}`}
+          src={current.url}
+          alt={current.alt}
+          referrerPolicy="no-referrer"
+          className={`mm-media-el mm-ken-burns ${isActive && !paused ? 'is-active' : ''}`}
+          style={{ objectPosition: current.focalPosition ?? 'center center' }}
+          onError={() => setImgFailed((prev) => ({ ...prev, [safeSlideIdx]: true }))}
+        />
+      )}
+
+      {slides.length > 1 ? (
+        <div className="mm-slide-bars" aria-label={`Slide ${safeSlideIdx + 1} of ${slides.length}`}>
+          {slides.map((_, idx) => (
+            <div key={idx} className="mm-slide-bar-track">
+              <div
+                className={`mm-slide-bar-fill ${
+                  idx < safeSlideIdx
+                    ? 'is-done'
+                    : idx === safeSlideIdx && isActive && !paused
+                      ? 'is-running'
+                      : idx === safeSlideIdx
+                        ? 'is-paused'
+                        : ''
+                }`}
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+export function MomentsFeedView({
+  onOpenPortal,
+  onRequestGoogleSignIn,
+  portalLabel = 'Portal',
+  canPublishToCloud,
+  isLeader = false,
+  viewerDisplayName = '',
+  viewerFamilyLabel = null,
+  viewerMemberCode = null,
+  viewerMemberId = null,
+  authorKind = 'member',
+  familyOptions,
+}: MomentsFeedViewProps) {
+  const [surface, setSurface] = useState<FeedSurface>('home')
+  const [homeOrder, setHomeOrder] = useState<'for-you' | 'latest'>('for-you')
+  const [familyFilter, setFamilyFilter] = useState<string>('all')
+  const [exploreCategory, setExploreCategory] = useState<MomentCategory | 'all'>('all')
+  const [exploreSearch, setExploreSearch] = useState('')
+  const [highlightedMomentId, setHighlightedMomentId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null
+    return new URLSearchParams(window.location.search).get('moment')
+  })
+  const [cloudMoments, setCloudMoments] = useState<MomentRecord[]>([])
+  const [localDrafts, setLocalDrafts] = useState<MomentRecord[]>(() => loadLocalSavedMoments())
+  const [loadingCloud, setLoadingCloud] = useState(true)
+  const [taste, setTaste] = useState<LocalTasteProfile>(() => loadLocalTasteProfile())
+  const [showcaseMoments, setShowcaseMoments] = useState<MomentRecord[]>(() => buildShowcaseMoments())
+  const [mountNowMs] = useState(() => Date.now())
+  const [queue, setQueue] = useState<RankedMomentEntry[]>(() => {
+    const initialPool = [...localDrafts, ...showcaseMoments.filter((s) => !localDrafts.some((d) => d.id === s.id))]
+    return rankFeedWithMMRAndFairness(initialPool, taste, { viewerFamilyLabel, nowMs: mountNowMs })
+  })
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [slideMap, setSlideMap] = useState<Record<string, number>>({})
+  const [muted, setMuted] = useState(true)
+  const [paused, setPaused] = useState(false)
+  const [loveBurstId, setLoveBurstId] = useState<string | null>(null)
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
+  const [reportTarget, setReportTarget] = useState<MomentRecord | null>(null)
+  const [reportReason, setReportReason] = useState('')
+  const [composerOpen, setComposerOpen] = useState(false)
+  const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null)
+  const [toast, setToast] = useState('')
+
+  const reelRef = useRef<HTMLDivElement | null>(null)
+  const dwellStartRef = useRef<{ id: string; startedMs: number; completed: boolean; rewatched: boolean } | null>(null)
+  const tasteRef = useRef(taste)
+  const queueRef = useRef(queue)
+  const activeIndexRef = useRef(activeIndex)
+
+  useEffect(() => {
+    tasteRef.current = taste
+  }, [taste])
+  useEffect(() => {
+    queueRef.current = queue
+  }, [queue])
+  useEffect(() => {
+    activeIndexRef.current = activeIndex
+  }, [activeIndex])
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg)
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = window.setTimeout(() => setToast(''), 2800)
+    return () => window.clearTimeout(t)
+  }, [toast])
+
+  // Load bounded candidate pool once on mount (+ cloud saved IDs when signed in)
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([loadMomentCandidatePool(), loadUserSavedMomentIdsFromCloud()])
+      .then(([pool, cloudSavedIds]) => {
+        if (cancelled) return
+        setCloudMoments(pool)
+        if (cloudSavedIds.length > 0) {
+          setTaste((prev) => {
+            const merged = Array.from(new Set([...prev.savedIds, ...cloudSavedIds]))
+            const next = { ...prev, savedIds: merged }
+            saveLocalTasteProfile(next)
+            return next
+          })
+        }
+      })
+      .catch(() => {
+        // Gracefully remain on showcase + local drafts when offline or rules restrict list
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCloud(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const allCandidates = useMemo(() => {
+    const byId = new Map<string, MomentRecord>()
+    for (const m of cloudMoments) byId.set(m.id, m)
+    for (const m of localDrafts) {
+      if (!byId.has(m.id)) byId.set(m.id, m)
+    }
+    // Starter previews appear ONLY when zero real cloud posts exist yet.
+    // As soon as the team uploads even 1 real moment, live team media takes over completely.
+    if (cloudMoments.length === 0) {
+      for (const m of showcaseMoments) {
+        if (!byId.has(m.id)) byId.set(m.id, m)
+      }
+    }
+    return Array.from(byId.values())
+  }, [cloudMoments, localDrafts, showcaseMoments])
+
+  const viewerContext = useMemo(
+    () => ({ viewerFamilyLabel, nowMs: mountNowMs }),
+    [viewerFamilyLabel, mountNowMs],
+  )
+
+  const isReelSurface = surface === 'reels' || surface === 'for-you' || surface === 'latest'
+
+  // Rebuild queue when surface/order changes or candidate pool loads (skipping redundant mount pass)
+  const hasMountedQueueRef = useRef(false)
+  useEffect(() => {
+    if (!hasMountedQueueRef.current) {
+      hasMountedQueueRef.current = true
+      if (reelRef.current) reelRef.current.scrollTop = 0
+      return
+    }
+    if (surface === 'latest') {
+      setQueue(rankLatestFeed(allCandidates, tasteRef.current))
+    } else if (surface === 'home' && homeOrder === 'latest') {
+      setQueue(rankLatestFeed(allCandidates, tasteRef.current))
+    } else {
+      setQueue(rankFeedWithMMRAndFairness(allCandidates, tasteRef.current, viewerContext))
+    }
+    if (reelRef.current) {
+      reelRef.current.scrollTop = 0
+    }
+  }, [allCandidates, surface, homeOrder, viewerContext])
+
+  // Deep-link support (?moment=<id>): wait for cloud load, fetch single doc if outside top 25, then scroll.
+  const fetchedDeepLinkRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!highlightedMomentId || surface !== 'home' || loadingCloud) return
+    const existsInPool = allCandidates.some((m) => m.id === highlightedMomentId)
+    if (!existsInPool && fetchedDeepLinkRef.current !== highlightedMomentId) {
+      fetchedDeepLinkRef.current = highlightedMomentId
+      void loadSinglePublishedMoment(highlightedMomentId).then((fetched) => {
+        if (fetched) {
+          setCloudMoments((prev) =>
+            prev.some((m) => m.id === fetched.id) ? prev : [fetched, ...prev],
+          )
+        }
+      })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      const node = document.getElementById(`ig-post-${highlightedMomentId}`)
+      if (node) node.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 180)
+    const clear = window.setTimeout(() => setHighlightedMomentId(null), 4000)
+    return () => {
+      window.clearTimeout(timer)
+      window.clearTimeout(clear)
+    }
+  }, [highlightedMomentId, surface, loadingCloud, allCandidates])
+
+  const stories = useMemo(
+    () => buildStoriesTray(allCandidates, taste, viewerContext),
+    [allCandidates, taste, viewerContext],
+  )
+
+  const familyBreakdown = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const m of allCandidates) {
+      if (m.status !== 'published') continue
+      const fam = m.familyLabel.trim() || 'All Families'
+      counts.set(fam, (counts.get(fam) ?? 0) + 1)
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  }, [allCandidates])
+
+  const homeFeedEntries = useMemo(() => {
+    const base =
+      homeOrder === 'latest'
+        ? rankLatestFeed(allCandidates, taste)
+        : rankFeedWithMMRAndFairness(allCandidates, taste, viewerContext)
+    if (familyFilter === 'all') return base
+    return base.filter((e) => e.moment.familyLabel.trim() === familyFilter)
+  }, [allCandidates, taste, viewerContext, homeOrder, familyFilter])
+
+  const exploreItems = useMemo(() => {
+    const base = rankExploreGrid(allCandidates, taste, exploreCategory)
+    const q = exploreSearch.trim().toLowerCase()
+    if (!q) return base
+    return base.filter(({ moment: m }) => {
+      const haystack = `${m.title} ${m.caption} ${m.authorDisplayName} ${m.familyLabel} ${MOMENT_CATEGORY_MAP[m.category].label}`.toLowerCase()
+      return haystack.includes(q)
+    })
+  }, [allCandidates, taste, exploreCategory, exploreSearch])
+
+  const savedMoments = useMemo(
+    () => getSavedMoments(allCandidates, taste.savedIds),
+    [allCandidates, taste.savedIds],
+  )
+
+  const commitTasteUpdate = useCallback(
+    (updater: (prev: LocalTasteProfile) => LocalTasteProfile, shouldRerankTail = false) => {
+      setTaste((prev) => {
+        const next = updater(prev)
+        saveLocalTasteProfile(next)
+        if (shouldRerankTail && (surface === 'reels' || surface === 'for-you')) {
+          setQueue((curr) =>
+            rerankUpcomingQueue(curr, activeIndexRef.current, next, {
+              viewerFamilyLabel,
+              nowMs: Date.now(),
+            }),
+          )
+        }
+        return next
+      })
+    },
+    [surface, viewerFamilyLabel],
+  )
+
+  // Flush dwell/skip/complete/rewatch signals for the card the viewer just left
+  const flushLeavingCard = useCallback(
+    (leavingMoment: MomentRecord | undefined) => {
+      const state = dwellStartRef.current
+      if (!leavingMoment || !state || state.id !== leavingMoment.id) return
+
+      const dwellMs = Date.now() - state.startedMs
+      // Ignore synthetic sub-250ms unmounts (React StrictMode remounts, rapid tab switches)
+      if (dwellMs < 250) {
+        dwellStartRef.current = null
+        return
+      }
+      const fastSkipped = dwellMs < FAST_SKIP_THRESHOLD_MS && !state.completed
+      const completed = state.completed || dwellMs >= COMPLETE_DWELL_THRESHOLD_MS
+
+      if (fastSkipped) {
+        commitTasteUpdate((prev) => updateLocalAffinity(prev, leavingMoment, 'skip'), true)
+      } else if (completed) {
+        commitTasteUpdate((prev) => updateLocalAffinity(prev, leavingMoment, 'complete'), true)
+      }
+      if (state.rewatched) {
+        commitTasteUpdate((prev) => updateLocalAffinity(prev, leavingMoment, 'rewatch'), true)
+      }
+
+      if (!hasFlushedMomentMetric(leavingMoment.id)) {
+        markMomentMetricFlushed(leavingMoment.id)
+        void flushMomentWatchMetrics(leavingMoment.id, {
+          viewed: true,
+          completed,
+          rewatched: state.rewatched,
+          skipped: fastSkipped,
+        })
+        commitTasteUpdate((prev) =>
+          prev.seenIds.includes(leavingMoment.id)
+            ? prev
+            : { ...prev, seenIds: [...prev.seenIds.slice(-299), leavingMoment.id] },
+        )
+      }
+      dwellStartRef.current = null
+    },
+    [commitTasteUpdate],
+  )
+
+  const activeEntry = queue[activeIndex] ?? null
+  const activeMoment = activeEntry?.moment ?? null
+
+  useEffect(() => {
+    if (!isReelSurface || !activeMoment) return
+    dwellStartRef.current = {
+      id: activeMoment.id,
+      startedMs: Date.now(),
+      completed: false,
+      rewatched: false,
+    }
+    return () => {
+      flushLeavingCard(activeMoment)
+    }
+  }, [activeMoment?.id, isReelSurface]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const scrollToIndex = useCallback((idx: number) => {
+    const container = reelRef.current
+    if (!container) return
+    const maxIdx = queueRef.current.length // includes "All Caught Up" interlude
+    const bounded = Math.max(0, Math.min(maxIdx, idx))
+    const target = container.querySelector<HTMLElement>(`[data-reel-index="${bounded}"]`)
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    setActiveIndex(bounded)
+  }, [])
+
+  // Keep activeIndex tightly synchronized with both IntersectionObserver and scroll snaps
+  useEffect(() => {
+    if (!isReelSurface) return
+    const container = reelRef.current
+    if (!container) return
+    const cards = Array.from(container.querySelectorAll<HTMLElement>('[data-reel-index]'))
+    if (cards.length === 0) return
+
+    const syncFromScroll = () => {
+      const h = container.clientHeight
+      if (h <= 0) return
+      const idx = Math.max(0, Math.min(queueRef.current.length, Math.round(container.scrollTop / h)))
+      setActiveIndex(idx)
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+            const idx = Number((entry.target as HTMLElement).dataset.reelIndex)
+            if (Number.isFinite(idx)) setActiveIndex(idx)
+          }
+        }
+      },
+      { root: container, threshold: [0.6] },
+    )
+    cards.forEach((card) => observer.observe(card))
+    container.addEventListener('scroll', syncFromScroll, { passive: true })
+    return () => {
+      observer.disconnect()
+      container.removeEventListener('scroll', syncFromScroll)
+    }
+  }, [queue.length, surface, isReelSurface])
+
+  const patchMomentCount = (momentId: string, field: 'amenCount' | 'loveCount' | 'saveCount', delta: number) => {
+    const updater = (m: MomentRecord) =>
+      m.id === momentId ? { ...m, [field]: Math.max(0, m[field] + delta) } : m
+    setCloudMoments((prev) => prev.map(updater))
+    setLocalDrafts((prev) => prev.map(updater))
+    setShowcaseMoments((prev) => prev.map(updater))
+    setQueue((prev) =>
+      prev.map((e) => (e.moment.id === momentId ? { ...e, moment: updater(e.moment) } : e)),
+    )
+  }
+
+  const handleReaction = useCallback(
+    (moment: MomentRecord, kind: MomentReactionKind, forceOn = false) => {
+      const listKey = kind === 'amen' ? 'reactedAmenIds' : 'reactedLoveIds'
+      const otherKey = kind === 'amen' ? 'reactedLoveIds' : 'reactedAmenIds'
+      const prevTaste = tasteRef.current
+      const already = prevTaste[listKey].includes(moment.id)
+      const nextActive = forceOn ? true : !already
+      const otherActive = prevTaste[otherKey].includes(moment.id)
+
+      if (kind === 'love' && nextActive) {
+        setLoveBurstId(moment.id)
+        window.setTimeout(() => setLoveBurstId((curr) => (curr === moment.id ? null : curr)), 420)
+      }
+
+      if (already === nextActive) return
+
+      // Synchronously update tasteRef so rapid Amen+Love taps never send a stale otherActive flag.
+      const nextList = nextActive
+        ? [...prevTaste[listKey].slice(-399), moment.id]
+        : prevTaste[listKey].filter((id) => id !== moment.id)
+      const optimisticBase = { ...prevTaste, [listKey]: nextList }
+      tasteRef.current = nextActive ? updateLocalAffinity(optimisticBase, moment, kind) : optimisticBase
+
+      patchMomentCount(moment.id, kind === 'amen' ? 'amenCount' : 'loveCount', nextActive ? 1 : -1)
+      commitTasteUpdate((prev) => {
+        const syncedList = nextActive
+          ? [...prev[listKey].filter((id) => id !== moment.id).slice(-399), moment.id]
+          : prev[listKey].filter((id) => id !== moment.id)
+        const withList = { ...prev, [listKey]: syncedList }
+        return nextActive ? updateLocalAffinity(withList, moment, kind) : withList
+      }, nextActive)
+
+      if (canPublishToCloud && !moment.isShowcase && !moment.id.startsWith('local-')) {
+        void toggleMomentReactionInCloud({
+          momentId: moment.id,
+          kind,
+          nextActive,
+          otherActive,
+        })
+      } else if (nextActive && !moment.isShowcase && !moment.id.startsWith('local-')) {
+        showToast('Saved on this device — sign in via Portal to sync counts.')
+      }
+    },
+    [canPublishToCloud, commitTasteUpdate, showToast],
+  )
+
+  const handleReactionRef = useRef(handleReaction)
+  const activeMomentRef = useRef(activeMoment)
+  const modalOpenRef = useRef(false)
+  useEffect(() => {
+    handleReactionRef.current = handleReaction
+  }, [handleReaction])
+  useEffect(() => {
+    activeMomentRef.current = activeMoment
+  }, [activeMoment])
+  useEffect(() => {
+    modalOpenRef.current = composerOpen || storyViewerIndex !== null || reportTarget !== null
+  }, [composerOpen, storyViewerIndex, reportTarget])
+
+  // Keyboard shortcuts on desktop inside dark Reels theater (ArrowUp/ArrowDown/Space/M/L)
+  useEffect(() => {
+    if (!isReelSurface) return
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (
+        modalOpenRef.current ||
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT'
+      ) {
+        return
+      }
+      if (e.key === 'ArrowDown' || e.key === 'j') {
+        e.preventDefault()
+        scrollToIndex(activeIndexRef.current + 1)
+      } else if (e.key === 'ArrowUp' || e.key === 'k') {
+        e.preventDefault()
+        scrollToIndex(activeIndexRef.current - 1)
+      } else if (e.key === ' ') {
+        e.preventDefault()
+        setPaused((p) => !p)
+      } else if (e.key.toLowerCase() === 'm') {
+        setMuted((m) => !m)
+      } else if (e.key.toLowerCase() === 'l' && activeMomentRef.current) {
+        handleReactionRef.current(activeMomentRef.current, 'love', true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [isReelSurface, scrollToIndex])
+
+  const handleToggleBookmark = (moment: MomentRecord) => {
+    const already = tasteRef.current.savedIds.includes(moment.id)
+    const nextSaved = !already
+    patchMomentCount(moment.id, 'saveCount', nextSaved ? 1 : -1)
+    commitTasteUpdate((prev) => {
+      const nextIds = nextSaved
+        ? [...prev.savedIds.slice(-299), moment.id]
+        : prev.savedIds.filter((id) => id !== moment.id)
+      const updated = { ...prev, savedIds: nextIds }
+      return nextSaved ? updateLocalAffinity(updated, moment, 'save') : updated
+    }, nextSaved)
+    showToast(nextSaved ? 'Saved to your Moments.' : 'Removed from Saved.')
+    void toggleMomentBookmarkInCloud({ momentId: moment.id, nextSaved })
+  }
+
+  const handleShowLess = (moment: MomentRecord) => {
+    setMenuOpenId(null)
+    commitTasteUpdate((prev) => updateLocalAffinity(prev, moment, 'show-less'), true)
+    setQueue((prev) => prev.filter((e) => e.moment.id !== moment.id))
+    showToast(`Got it — showing fewer ${MOMENT_CATEGORY_MAP[moment.category].label} moments.`)
+  }
+
+  const handleLeaderHide = async (moment: MomentRecord) => {
+    setMenuOpenId(null)
+    if (moment.isShowcase || moment.id.startsWith('local-')) {
+      handleShowLess(moment)
+      return
+    }
+    try {
+      await setMomentStatusByLeader(moment.id, 'hidden')
+      setCloudMoments((prev) => prev.filter((m) => m.id !== moment.id))
+      showToast(`Hidden "${moment.title}".`)
+    } catch {
+      showToast('Could not hide moment right now.')
+    }
+  }
+
+  const handleResetFeedPreferences = () => {
+    setMenuOpenId(null)
+    const next = resetLocalTastePreferences(tasteRef.current)
+    setTaste(next)
+    setQueue(rankFeedWithMMRAndFairness(allCandidates, next, viewerContext))
+    setActiveIndex(0)
+    showToast('Feed preferences reset.')
+  }
+
+  const handleCopyMomentLink = async (moment: MomentRecord) => {
+    try {
+      const shareUrl = `${window.location.origin}${window.location.pathname}?moment=${encodeURIComponent(moment.id)}`
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(shareUrl)
+      }
+      showToast('Link copied — share with your team.')
+    } catch {
+      showToast('Copy the URL to share with your team.')
+    }
+  }
+
+  const handleOpenMomentInReel = (momentId: string) => {
+    setSurface('reels')
+    const baseQueue = rankFeedWithMMRAndFairness(allCandidates, tasteRef.current, viewerContext)
+    const foundIdx = baseQueue.findIndex((e) => e.moment.id === momentId)
+    if (foundIdx >= 0) {
+      setQueue(baseQueue)
+      setActiveIndex(foundIdx)
+      window.setTimeout(() => scrollToIndex(foundIdx), 40)
+    } else {
+      const target = allCandidates.find((m) => m.id === momentId)
+      if (target) {
+        const nextQueue = [
+          {
+            moment: target,
+            score: 1,
+            reason: `Saved · ${target.familyLabel}`,
+            isThrowback: false,
+            isColdStart: false,
+          },
+          ...baseQueue,
+        ]
+        setQueue(nextQueue)
+        setActiveIndex(0)
+        window.setTimeout(() => scrollToIndex(0), 40)
+      }
+    }
+  }
+
+  const handlePublished = (created: MomentRecord, savedLocallyOnly: boolean) => {
+    if (savedLocallyOnly) {
+      setLocalDrafts((prev) => [created, ...prev])
+      showToast('Preview added on this device.')
+    } else {
+      setCloudMoments((prev) => [created, ...prev])
+      showToast('Moment published to Love Sharing.')
+    }
+    setSurface('home')
+    setFamilyFilter('all')
+    setQueue((prev) => [
+      {
+        moment: created,
+        score: 2,
+        reason: `New · ${created.familyLabel}`,
+        isThrowback: false,
+        isColdStart: true,
+      },
+      ...prev.filter((e) => e.moment.id !== created.id),
+    ])
+    setActiveIndex(0)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!reportTarget) return
+    try {
+      await submitMomentReport({
+        momentId: reportTarget.id,
+        momentTitle: reportTarget.title,
+        reason: reportReason,
+        reporterMemberCode: viewerMemberCode,
+        reporterMemberId: viewerMemberId,
+      })
+      showToast('Thank you — sent to leaders for review.')
+      setReportTarget(null)
+      setReportReason('')
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : 'Could not send report. Sign in via Portal and try again.',
+      )
+    }
+  }
+
+  const upNextEntries = queue.slice(activeIndex + 1, activeIndex + 4)
+
+  const handleSelectFamilyShortcut = (familyName: string) => {
+    setFamilyFilter((curr) => (curr === familyName ? 'all' : familyName))
+    setSurface('home')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  return (
+    <div className={`mm-shell ${isReelSurface ? 'mm-shell-cinema' : 'ig-shell-light'}`}>
+      {/* Top Bar Contract: 3 clean single-line zones */}
+      <header className={`mm-topbar ${isReelSurface ? 'mm-topbar-dark' : 'ig-topbar-mobile'}`}>
+        <button
+          type="button"
+          className="mm-brand-btn"
+          onClick={() => {
+            setSurface('home')
+            setFamilyFilter('all')
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }}
+        >
+          Love Sharing
+        </button>
+
+        {/* Desktop 4-link nav (only visible inside dark Reels theater) */}
+        <nav className="mm-desktop-nav" aria-label="Moments views">
+          {(
+            [
+              { id: 'home', label: 'Home' },
+              { id: 'explore', label: 'Explore' },
+              { id: 'reels', label: 'Reels' },
+              { id: 'saved', label: 'Saved' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`mm-nav-link ${surface === tab.id || (tab.id === 'reels' && isReelSurface) ? 'is-active' : ''}`}
+              aria-current={surface === tab.id ? 'page' : undefined}
+              onClick={() => {
+                setSurface(tab.id)
+                setActiveIndex(0)
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </nav>
+
+        {/* Mobile quick header actions */}
+        <div className="ig-mobile-header-actions">
+          <button
+            type="button"
+            className={`ig-hdr-icon-btn ${isReelSurface ? 'is-dark' : ''}`}
+            onClick={() => setComposerOpen(true)}
+            aria-label="Share a new moment"
+          >
+            <Plus size={20} strokeWidth={2.2} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="mm-portal-btn"
+            onClick={onOpenPortal}
+          >
+            <UserCircle size={15} aria-hidden="true" />
+            <span>{portalLabel}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Instagram Web Left Sidebar (desktop >= 1024px for light Instagram surfaces) */}
+      {!isReelSurface ? (
+        <aside className="ig-left-rail" aria-label="Primary navigation">
+          <button
+            type="button"
+            className="ig-brand-block"
+            onClick={() => {
+              setSurface('home')
+              setFamilyFilter('all')
+              window.scrollTo({ top: 0, behavior: 'smooth' })
+            }}
+          >
+            <span className="ig-brand-wordmark">Love Sharing</span>
+            <span className="ig-brand-sub">AMUECSF Team Feed</span>
+          </button>
+
+          <nav className="ig-rail-nav">
+            <button
+              type="button"
+              className={`ig-rail-link ${surface === 'home' ? 'is-active' : ''}`}
+              aria-current={surface === 'home' ? 'page' : undefined}
+              onClick={() => setSurface('home')}
+            >
+              <Home size={22} strokeWidth={surface === 'home' ? 2.3 : 1.85} aria-hidden="true" />
+              <span>Home</span>
+            </button>
+            <button
+              type="button"
+              className={`ig-rail-link ${surface === 'explore' ? 'is-active' : ''}`}
+              aria-current={surface === 'explore' ? 'page' : undefined}
+              onClick={() => setSurface('explore')}
+            >
+              <Search size={22} strokeWidth={surface === 'explore' ? 2.3 : 1.85} aria-hidden="true" />
+              <span>Explore</span>
+            </button>
+            <button
+              type="button"
+              className={`ig-rail-link ${isReelSurface ? 'is-active' : ''}`}
+              onClick={() => {
+                setSurface('reels')
+                setActiveIndex(0)
+              }}
+            >
+              <Clapperboard size={22} strokeWidth={1.85} aria-hidden="true" />
+              <span>Reels</span>
+            </button>
+            <button
+              type="button"
+              className={`ig-rail-link ${surface === 'saved' ? 'is-active' : ''}`}
+              aria-current={surface === 'saved' ? 'page' : undefined}
+              onClick={() => setSurface('saved')}
+            >
+              <Bookmark size={22} strokeWidth={surface === 'saved' ? 2.3 : 1.85} aria-hidden="true" />
+              <span>Saved</span>
+            </button>
+            <button
+              type="button"
+              className="ig-rail-link"
+              onClick={() => setComposerOpen(true)}
+            >
+              <Plus size={22} strokeWidth={2} aria-hidden="true" />
+              <span>Create</span>
+            </button>
+          </nav>
+
+          <div className="ig-rail-bottom">
+            <button
+              type="button"
+              className="ig-portal-rail-btn"
+              onClick={onOpenPortal}
+            >
+              <UserCircle size={20} strokeWidth={1.9} aria-hidden="true" />
+              <span>{portalLabel}</span>
+            </button>
+            <p className="ig-rail-note">
+              {canPublishToCloud
+                ? viewerDisplayName
+                  ? `Signed in · ${viewerDisplayName}`
+                  : 'Verified team member'
+                : 'Open team feed · Enter code or sign in via Portal'}
+            </p>
+          </div>
+        </aside>
+      ) : null}
+
+      {toast ? (
+        <div className="mm-toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      ) : null}
+
+      {surface === 'home' ? (
+        <div className="ig-home-layout">
+          <main className="ig-feed-col" aria-label="Love Sharing team feed">
+            {/* Instagram-style Stories Tray */}
+            <section className="ig-stories-card" aria-label="Team highlights">
+              <div className="ig-stories-strip">
+                {stories.slice(0, 8).map((story, idx) => {
+                  const cover = story.moment.mediaItems[0]
+                  const shortLabel =
+                    story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
+                    story.moment.familyLabel.trim().toLowerCase() === 'all families'
+                      ? 'All'
+                      : story.moment.familyLabel
+                  return (
+                    <button
+                      key={story.moment.id}
+                      type="button"
+                      className={`ig-story-chip ${story.seen ? 'is-seen' : 'is-unseen'}`}
+                      onClick={() => setStoryViewerIndex(idx)}
+                    >
+                      <span className="ig-story-ring">
+                        <img
+                          src={cover?.posterUrl || cover?.url}
+                          alt={story.moment.title}
+                          referrerPolicy="no-referrer"
+                        />
+                      </span>
+                      <span className="ig-story-label">{shortLabel}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </section>
+
+            {/* Clean Team Feed Order & Family Filter Bar */}
+            <div className="ig-filter-bar">
+              <div className="ig-order-switch" role="tablist" aria-label="Feed order">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={homeOrder === 'for-you'}
+                  className={`ig-order-btn ${homeOrder === 'for-you' ? 'is-active' : ''}`}
+                  onClick={() => setHomeOrder('for-you')}
+                >
+                  For You
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={homeOrder === 'latest'}
+                  className={`ig-order-btn ${homeOrder === 'latest' ? 'is-active' : ''}`}
+                  onClick={() => setHomeOrder('latest')}
+                >
+                  Latest
+                </button>
+              </div>
+
+              <div className="ig-family-strip" aria-label="Filter by family">
+                <button
+                  type="button"
+                  className={`ig-fam-btn ${familyFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setFamilyFilter('all')}
+                >
+                  All Team
+                </button>
+                {familyBreakdown.map(([famName]) => (
+                  <button
+                    key={famName}
+                    type="button"
+                    className={`ig-fam-btn ${familyFilter === famName ? 'is-active' : ''}`}
+                    onClick={() => setFamilyFilter(famName)}
+                  >
+                    {famName === 'All Fellowship' || famName === 'All Families' ? 'All' : famName}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {homeFeedEntries.length === 0 ? (
+              <div className="mm-empty-card">
+                <p>No moments shared for {familyFilter} yet.</p>
+                <div className="ig-empty-actions">
+                  <button
+                    type="button"
+                    className="mm-btn-primary"
+                    onClick={() => setComposerOpen(true)}
+                  >
+                    Share first moment
+                  </button>
+                  <button
+                    type="button"
+                    className="mm-btn-secondary"
+                    onClick={() => setFamilyFilter('all')}
+                  >
+                    Show all team
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="ig-post-list">
+                {homeFeedEntries.map((entry) => {
+                  const m = entry.moment
+                  return (
+                    <InstagramPostCard
+                      key={m.id}
+                      moment={m}
+                      reason={entry.reason}
+                      amenActive={taste.reactedAmenIds.includes(m.id)}
+                      loveActive={taste.reactedLoveIds.includes(m.id)}
+                      savedActive={taste.savedIds.includes(m.id)}
+                      isLeader={isLeader}
+                      highlighted={highlightedMomentId === m.id}
+                      onReaction={handleReaction}
+                      onToggleBookmark={handleToggleBookmark}
+                      onCopyLink={(target) => void handleCopyMomentLink(target)}
+                      onOpenInReels={handleOpenMomentInReel}
+                      onSelectFamily={handleSelectFamilyShortcut}
+                      onShowLess={handleShowLess}
+                      onReport={(target) => {
+                        setReportTarget(target)
+                        setReportReason('')
+                      }}
+                      onLeaderHide={(target) => void handleLeaderHide(target)}
+                    />
+                  )
+                })}
+
+                <section className="ig-caught-up" aria-label="You are all caught up">
+                  <CheckCircle2 size={28} strokeWidth={1.7} aria-hidden="true" />
+                  <h2>You’re all caught up</h2>
+                  <p>
+                    You’ve seen every recent memory from your Love Sharing team. Watch in full-screen
+                    Reels or add a photo from this week’s gathering.
+                  </p>
+                  <div className="ig-empty-actions">
+                    <button
+                      type="button"
+                      className="mm-btn-primary"
+                      onClick={() => setComposerOpen(true)}
+                    >
+                      Share a Moment
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-btn-secondary"
+                      onClick={() => {
+                        setSurface('reels')
+                        setActiveIndex(0)
+                      }}
+                    >
+                      Open Reels
+                    </button>
+                  </div>
+                </section>
+              </div>
+            )}
+          </main>
+
+          {/* Calm Right Team Sidebar (desktop >= 1240px) */}
+          <aside className="ig-right-rail" aria-label="Team access and families">
+            <div className="ig-team-panel">
+              <div className="ig-team-badge-row">
+                <span className="ig-team-monogram" aria-hidden="true">
+                  LS
+                </span>
+                <div>
+                  <strong className="ig-team-title">Love Sharing Team</strong>
+                  <p className="ig-team-sub">
+                    {canPublishToCloud
+                      ? viewerFamilyLabel || 'Verified Member'
+                      : 'Private fellowship feed'}
+                  </p>
+                </div>
+              </div>
+              <p className="ig-team-copy">
+                Browse team photos and recaps right away. Open Portal anytime for your 3-digit ID
+                dashboard, Mystery Quest, or Google sign-in to publish to everyone.
+              </p>
+              <div className="ig-team-actions">
+                <button
+                  type="button"
+                  className="mm-btn-primary"
+                  onClick={() => setComposerOpen(true)}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Share Moment</span>
+                </button>
+                <button
+                  type="button"
+                  className="mm-btn-secondary"
+                  onClick={onOpenPortal}
+                >
+                  {portalLabel === 'Portal' ? 'Enter Code' : portalLabel}
+                </button>
+              </div>
+            </div>
+
+            <div className="ig-families-panel">
+              <div className="ig-families-head">
+                <h2>
+                  <Users size={15} aria-hidden="true" />
+                  <span>Our Families</span>
+                </h2>
+                {familyFilter !== 'all' ? (
+                  <button
+                    type="button"
+                    className="ig-clear-link"
+                    onClick={() => setFamilyFilter('all')}
+                  >
+                    Show all
+                  </button>
+                ) : null}
+              </div>
+              <div className="ig-family-list">
+                {familyBreakdown.map(([famName, count]) => (
+                  <button
+                    key={famName}
+                    type="button"
+                    className={`ig-family-row ${familyFilter === famName ? 'is-active' : ''}`}
+                    onClick={() => handleSelectFamilyShortcut(famName)}
+                  >
+                    <span className="ig-family-row-name">{famName}</span>
+                    <span className="ig-family-row-count ls-mono">{count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="ig-rail-footer">
+              <span>AMUECSF · Love Sharing</span>
+              <button
+                type="button"
+                className="ig-clear-link"
+                onClick={handleResetFeedPreferences}
+              >
+                Reset feed
+              </button>
+            </div>
+          </aside>
+        </div>
+      ) : isReelSurface ? (
+        <main className="mm-theater">
+          {/* Primary Vertical Reel Column */}
+          <div className="mm-reel-column">
+            {/* Compact Mobile Stories Tray tucked cleanly inside scroll stage */}
+            <div className="mm-stories-mobile" aria-label="Recent highlights">
+              {stories.slice(0, 8).map((story, idx) => {
+                const cover = story.moment.mediaItems[0]
+                return (
+                  <button
+                    key={story.moment.id}
+                    type="button"
+                    className={`mm-story-chip ${story.seen ? 'is-seen' : 'is-unseen'}`}
+                    onClick={() => setStoryViewerIndex(idx)}
+                  >
+                    <span className="mm-story-ring">
+                      <img
+                        src={cover?.posterUrl || cover?.url}
+                        alt={story.moment.title}
+                        referrerPolicy="no-referrer"
+                      />
+                    </span>
+                    <span className="mm-story-label">
+                      {story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
+                      story.moment.familyLabel.trim().toLowerCase() === 'all families'
+                        ? 'All'
+                        : story.moment.familyLabel}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="mm-reel-scroller" ref={reelRef} aria-label="Moments vertical feed">
+              {queue.map((entry, idx) => {
+                const m = entry.moment
+                const isActive = idx === activeIndex
+                const amenActive = taste.reactedAmenIds.includes(m.id)
+                const loveActive = taste.reactedLoveIds.includes(m.id)
+                const savedActive = taste.savedIds.includes(m.id)
+                const hasVideo = m.mediaItems[0]?.kind === 'video'
+
+                return (
+                  <section
+                    key={m.id}
+                    data-reel-index={idx}
+                    className="mm-reel-slide"
+                    aria-label={`${m.title} by ${m.authorDisplayName}`}
+                  >
+                    <div className="mm-stage-frame">
+                      <MomentMediaStage
+                        moment={m}
+                        isActive={isActive}
+                        muted={muted}
+                        paused={paused}
+                        slideIndex={slideMap[m.id] ?? 0}
+                        onSlideChange={(nextSlide) =>
+                          setSlideMap((prev) => ({ ...prev, [m.id]: nextSlide }))
+                        }
+                        onSlideComplete={() => {
+                          if (dwellStartRef.current?.id === m.id) {
+                            dwellStartRef.current.completed = true
+                          }
+                        }}
+                        onRewatch={() => {
+                          if (dwellStartRef.current?.id === m.id) {
+                            dwellStartRef.current.rewatched = true
+                          }
+                        }}
+                        onDoubleTapLove={() => handleReaction(m, 'love', true)}
+                        onTogglePause={() => setPaused((p) => !p)}
+                      />
+
+                      <div className="mm-scrim-top" aria-hidden="true" />
+                      <div className="mm-scrim-bottom" aria-hidden="true" />
+
+                      {loveBurstId === m.id ? (
+                        <div className="mm-love-burst" aria-hidden="true">
+                          <Heart size={82} fill="currentColor" strokeWidth={0} />
+                        </div>
+                      ) : null}
+
+                      {/* Right-Edge Thumb Action Rail */}
+                      <div className="mm-thumb-rail">
+                        <button
+                          type="button"
+                          className={`mm-rail-btn ${amenActive ? 'is-amen' : ''}`}
+                          onClick={() => handleReaction(m, 'amen')}
+                          aria-label={amenActive ? `Remove Amen on ${m.title}` : `Say Amen to ${m.title}`}
+                          aria-pressed={amenActive}
+                        >
+                          <HeartHandshake size={23} strokeWidth={1.9} aria-hidden="true" />
+                          <span className="ls-mono">{compactCount(m.amenCount)}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`mm-rail-btn ${loveActive ? 'is-love' : ''}`}
+                          onClick={() => handleReaction(m, 'love')}
+                          aria-label={loveActive ? `Remove Love on ${m.title}` : `Love ${m.title}`}
+                          aria-pressed={loveActive}
+                        >
+                          <Heart
+                            size={23}
+                            strokeWidth={1.9}
+                            fill={loveActive ? 'currentColor' : 'none'}
+                            aria-hidden="true"
+                          />
+                          <span className="ls-mono">{compactCount(m.loveCount)}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className={`mm-rail-btn ${savedActive ? 'is-saved' : ''}`}
+                          onClick={() => handleToggleBookmark(m)}
+                          aria-label={savedActive ? `Remove bookmark for ${m.title}` : `Bookmark ${m.title}`}
+                          aria-pressed={savedActive}
+                        >
+                          <Bookmark
+                            size={22}
+                            strokeWidth={1.9}
+                            fill={savedActive ? 'currentColor' : 'none'}
+                            aria-hidden="true"
+                          />
+                          <span className="ls-mono">{compactCount(m.saveCount)}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="mm-rail-btn"
+                          onClick={() => (hasVideo ? setMuted((v) => !v) : setPaused((p) => !p))}
+                          aria-label={
+                            hasVideo
+                              ? muted
+                                ? 'Unmute video'
+                                : 'Mute video'
+                              : paused
+                                ? 'Resume slideshow'
+                                : 'Pause slideshow'
+                          }
+                        >
+                          {hasVideo ? (
+                            muted ? (
+                              <VolumeX size={21} aria-hidden="true" />
+                            ) : (
+                              <Volume2 size={21} aria-hidden="true" />
+                            )
+                          ) : paused ? (
+                            <Play size={20} aria-hidden="true" />
+                          ) : (
+                            <Pause size={20} aria-hidden="true" />
+                          )}
+                          <span>{hasVideo ? (muted ? 'Muted' : 'Sound') : paused ? 'Play' : 'Pause'}</span>
+                        </button>
+
+                        <div className="mm-more-anchor">
+                          <button
+                            type="button"
+                            className="mm-rail-btn"
+                            onClick={() => setMenuOpenId((curr) => (curr === m.id ? null : m.id))}
+                            aria-label={`More options for ${m.title}`}
+                            aria-expanded={menuOpenId === m.id}
+                          >
+                            <MoreHorizontal size={22} aria-hidden="true" />
+                          </button>
+
+                          {menuOpenId === m.id ? (
+                            <div className="mm-more-menu" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => handleShowLess(m)}
+                              >
+                                <ThumbsDown size={15} aria-hidden="true" />
+                                <span>Show less like this</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMenuOpenId(null)
+                                  setReportTarget(m)
+                                }}
+                              >
+                                <Flag size={15} aria-hidden="true" />
+                                <span>Report moment</span>
+                              </button>
+                              {isLeader ? (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => void handleLeaderHide(m)}
+                                >
+                                  <X size={15} aria-hidden="true" />
+                                  <span>Hide from feed</span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={handleResetFeedPreferences}
+                              >
+                                <RotateCcw size={15} aria-hidden="true" />
+                                <span>Reset feed preferences</span>
+                              </button>
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {/* Overlay Caption (Mobile-first, concise, high-contrast over scrim) */}
+                      <div className="mm-stage-caption">
+                        <p className="mm-meta-line">
+                          <span>{entry.reason}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatRelativeMomentTime(m.createdAtMs)}</span>
+                          {hasVideo && m.mediaItems[0]?.durationSec ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="ls-mono">
+                                {formatDurationLabel(m.mediaItems[0].durationSec)}
+                              </span>
+                            </>
+                          ) : null}
+                        </p>
+                        <h2 className="mm-caption-title">{m.title}</h2>
+                        <p className="mm-caption-body">{m.caption}</p>
+                        <p className="mm-author-line">
+                          {m.authorDisplayName} · {MOMENT_CATEGORY_MAP[m.category].label}
+                          {m.mediaItems.length > 1
+                            ? ` · ${(slideMap[m.id] ?? 0) + 1}/${m.mediaItems.length}`
+                            : ''}
+                        </p>
+                      </div>
+                    </div>
+                  </section>
+                )
+              })}
+
+              {/* Anti-Doomscroll Unity Interlude */}
+              {queue.length > 0 ? (
+              <section
+                data-reel-index={queue.length}
+                className="mm-reel-slide"
+                aria-label="You are all caught up"
+              >
+                <div className="mm-caught-up-card">
+                  <p className="mm-kicker-text">Love Sharing · Fellowship</p>
+                  <h2 className="mm-caught-up-title">You’re all caught up</h2>
+                  <p className="mm-caught-up-body">
+                    Take a quiet moment to thank God for your family, check in on a friend, or add
+                    a memory from this week’s gathering.
+                  </p>
+                  <div className="mm-caught-up-actions">
+                    <button
+                      type="button"
+                      className="mm-btn-primary"
+                      onClick={() => setComposerOpen(true)}
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                      <span>Post a Moment</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-btn-glass"
+                      onClick={() => setSurface('explore')}
+                    >
+                      Explore past recaps
+                    </button>
+                    <button
+                      type="button"
+                      className="mm-btn-text-light"
+                      onClick={() => scrollToIndex(0)}
+                    >
+                      Watch again from top
+                    </button>
+                  </div>
+                </div>
+              </section>
+              ) : null}
+            </div>
+
+            {/* Desktop Stage Step Controls */}
+            <div className="mm-step-controls" aria-label="Step through moments">
+              <button
+                type="button"
+                className="mm-step-btn"
+                disabled={activeIndex <= 0}
+                onClick={() => scrollToIndex(activeIndex - 1)}
+                aria-label="Previous moment"
+              >
+                <ChevronUp size={20} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="mm-step-btn"
+                disabled={activeIndex >= queue.length}
+                onClick={() => scrollToIndex(activeIndex + 1)}
+                aria-label="Next moment"
+              >
+                <ChevronDown size={20} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Calm Desktop Theater Right Rail */}
+          <aside className="mm-right-rail" aria-label="Moment details and stories">
+            <div className="mm-rail-section">
+              <div className="mm-rail-section-head">
+                <h2 className="mm-rail-heading">Highlights</h2>
+                <button
+                  type="button"
+                  className="mm-btn-post-inline"
+                  onClick={() => setComposerOpen(true)}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Post</span>
+                </button>
+              </div>
+              <div className="mm-stories-desktop">
+                {stories.slice(0, 6).map((story, idx) => {
+                  const cover = story.moment.mediaItems[0]
+                  return (
+                    <button
+                      key={story.moment.id}
+                      type="button"
+                      className={`mm-story-chip ${story.seen ? 'is-seen' : 'is-unseen'}`}
+                      onClick={() => setStoryViewerIndex(idx)}
+                    >
+                      <span className="mm-story-ring">
+                        <img
+                          src={cover?.posterUrl || cover?.url}
+                          alt={story.moment.title}
+                          referrerPolicy="no-referrer"
+                        />
+                      </span>
+                      <span className="mm-story-label">
+                        {story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
+                        story.moment.familyLabel.trim().toLowerCase() === 'all families'
+                          ? 'All'
+                          : story.moment.familyLabel}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {activeMoment ? (
+              <div className="mm-rail-section mm-detail-card">
+                <p className="mm-detail-meta">
+                  <span>{activeEntry?.reason}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{activeMoment.eventDate}</span>
+                </p>
+                <h3 className="mm-detail-title">{activeMoment.title}</h3>
+                <p className="mm-detail-body">{activeMoment.caption}</p>
+                <p className="mm-detail-author">
+                  Shared by {activeMoment.authorDisplayName} ·{' '}
+                  {MOMENT_CATEGORY_MAP[activeMoment.category].label}
+                </p>
+
+                <div className="mm-detail-stats ls-mono">
+                  <span>{compactCount(activeMoment.viewCount)} views</span>
+                  <span>{compactCount(activeMoment.amenCount)} Amen</span>
+                  <span>{compactCount(activeMoment.loveCount)} Love</span>
+                  <span>{compactCount(activeMoment.saveCount)} saved</span>
+                </div>
+              </div>
+            ) : (
+              <div className="mm-rail-section mm-detail-card">
+                <p className="mm-detail-meta">All Caught Up</p>
+                <h3 className="mm-detail-title">Fellowship comes first</h3>
+                <p className="mm-detail-body">
+                  {loadingCloud
+                    ? 'Checking for fresh moments…'
+                    : 'Every recent highlight has been shown. Browse Explore for evergreen testimonies and event recaps.'}
+                </p>
+              </div>
+            )}
+
+            {upNextEntries.length > 0 ? (
+              <div className="mm-rail-section">
+                <h2 className="mm-rail-heading">Up Next</h2>
+                <div className="mm-upnext-list">
+                  {upNextEntries.map((item, offset) => {
+                    const targetIdx = activeIndex + 1 + offset
+                    const cover = item.moment.mediaItems[0]
+                    return (
+                      <button
+                        key={item.moment.id}
+                        type="button"
+                        className="mm-upnext-row"
+                        onClick={() => scrollToIndex(targetIdx)}
+                      >
+                        <img
+                          src={cover?.posterUrl || cover?.url}
+                          alt={item.moment.title}
+                          referrerPolicy="no-referrer"
+                          className="mm-upnext-thumb"
+                        />
+                        <div className="mm-upnext-text">
+                          <strong>{item.moment.title}</strong>
+                          <span>
+                            {item.isThrowback ? 'Past recap' : MOMENT_CATEGORY_MAP[item.moment.category].label} ·{' '}
+                            {item.moment.familyLabel}
+                          </span>
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="mm-rail-footer">
+              <span>Keys: ↑ ↓ swipe · Space pause · L love</span>
+              <button
+                type="button"
+                className="mm-reset-link"
+                onClick={handleResetFeedPreferences}
+              >
+                Reset feed preferences
+              </button>
+            </div>
+          </aside>
+        </main>
+      ) : surface === 'explore' ? (
+        <main className="mm-grid-page ig-surface-page">
+          <div className="mm-grid-head">
+            <div>
+              <h1 className="mm-grid-title">Explore Team Recaps</h1>
+              <p className="mm-grid-sub">
+                Search fellowship photos and videos by title, family, or member.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="mm-btn-primary"
+              onClick={() => setComposerOpen(true)}
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>Share Moment</span>
+            </button>
+          </div>
+
+          <div className="ig-search-box">
+            <Search size={17} aria-hidden="true" />
+            <input
+              type="search"
+              value={exploreSearch}
+              onChange={(e) => setExploreSearch(e.target.value)}
+              placeholder="Search moments, families, or people…"
+              aria-label="Search moments"
+            />
+            {exploreSearch ? (
+              <button
+                type="button"
+                className="ig-search-clear"
+                onClick={() => setExploreSearch('')}
+                aria-label="Clear search"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="mm-category-tabs" role="tablist" aria-label="Filter by category">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={exploreCategory === 'all'}
+              className={`mm-cat-btn ${exploreCategory === 'all' ? 'is-active' : ''}`}
+              onClick={() => setExploreCategory('all')}
+            >
+              All
+            </button>
+            {MOMENT_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={exploreCategory === cat.id}
+                className={`mm-cat-btn ${exploreCategory === cat.id ? 'is-active' : ''}`}
+                onClick={() => setExploreCategory(cat.id)}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          {exploreItems.length === 0 ? (
+            <div className="mm-empty-card">
+              <p>No matching moments found. Try another search or share one now.</p>
+              <button
+                type="button"
+                className="mm-btn-primary"
+                onClick={() => {
+                  if (exploreSearch) setExploreSearch('')
+                  else setComposerOpen(true)
+                }}
+              >
+                {exploreSearch ? 'Clear search' : 'Share Moment'}
+              </button>
+            </div>
+          ) : (
+            <div className="mm-explore-grid">
+              {exploreItems.map(({ moment: m }) => {
+                const cover = m.mediaItems[0]
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="mm-grid-card"
+                    onClick={() => handleOpenMomentInReel(m.id)}
+                  >
+                    <div className="mm-grid-media">
+                      <img
+                        src={cover?.posterUrl || cover?.url}
+                        alt={m.title}
+                        referrerPolicy="no-referrer"
+                        style={{ objectPosition: cover?.focalPosition ?? 'center center' }}
+                      />
+                      <div className="mm-grid-scrim" aria-hidden="true" />
+                      <div className="mm-grid-overlay">
+                        <p className="mm-grid-kicker">
+                          {MOMENT_CATEGORY_MAP[m.category].label} · {m.familyLabel}
+                        </p>
+                        <strong>{m.title}</strong>
+                        <span className="ls-mono">
+                          {compactCount(m.amenCount)} Amen · {compactCount(m.loveCount)} Love ·{' '}
+                          {compactCount(m.saveCount)} saved
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </main>
+      ) : (
+        <main className="mm-grid-page ig-surface-page">
+          <div className="mm-grid-head">
+            <div>
+              <h1 className="mm-grid-title">Saved Moments</h1>
+              <p className="mm-grid-sub">
+                Memories and testimonies you bookmarked to revisit anytime.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="mm-btn-secondary"
+              onClick={() => setSurface('explore')}
+            >
+              Browse Explore
+            </button>
+          </div>
+
+          {savedMoments.length === 0 ? (
+            <div className="mm-empty-card">
+              <p>You haven’t saved any moments yet. Tap the bookmark icon on any post to keep it here.</p>
+              <button
+                type="button"
+                className="mm-btn-primary"
+                onClick={() => setSurface('home')}
+              >
+                Browse Team Feed
+              </button>
+            </div>
+          ) : (
+            <div className="mm-explore-grid">
+              {savedMoments.map((m) => {
+                const cover = m.mediaItems[0]
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="mm-grid-card"
+                    onClick={() => handleOpenMomentInReel(m.id)}
+                  >
+                    <div className="mm-grid-media">
+                      <img
+                        src={cover?.posterUrl || cover?.url}
+                        alt={m.title}
+                        referrerPolicy="no-referrer"
+                      />
+                      <div className="mm-grid-scrim" aria-hidden="true" />
+                      <div className="mm-grid-overlay">
+                        <p className="mm-grid-kicker">
+                          {MOMENT_CATEGORY_MAP[m.category].label} · {m.eventDate}
+                        </p>
+                        <strong>{m.title}</strong>
+                        <span className="ls-mono">{m.authorDisplayName}</span>
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </main>
+      )}
+
+      {/* Mobile Bottom Thumb Navigation (<= 56px, 5 crisp Instagram hitboxes >= 44px) */}
+      <nav
+        className={`mm-bottom-nav ig-bnav-5 ${isReelSurface ? 'is-dark' : 'is-light'}`}
+        aria-label="Moments navigation"
+      >
+        <button
+          type="button"
+          className={`mm-bnav-btn ${surface === 'home' ? 'is-active' : ''}`}
+          aria-current={surface === 'home' ? 'page' : undefined}
+          onClick={() => {
+            setSurface('home')
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }}
+        >
+          <Home size={21} strokeWidth={surface === 'home' ? 2.3 : 1.9} aria-hidden="true" />
+          <span>Home</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mm-bnav-btn ${surface === 'explore' ? 'is-active' : ''}`}
+          aria-current={surface === 'explore' ? 'page' : undefined}
+          onClick={() => setSurface('explore')}
+        >
+          <Compass size={21} strokeWidth={surface === 'explore' ? 2.3 : 1.9} aria-hidden="true" />
+          <span>Explore</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mm-bnav-btn ${isReelSurface ? 'is-active' : ''}`}
+          aria-current={isReelSurface ? 'page' : undefined}
+          onClick={() => {
+            setSurface('reels')
+            setActiveIndex(0)
+          }}
+        >
+          <Clapperboard size={21} strokeWidth={isReelSurface ? 2.3 : 1.9} aria-hidden="true" />
+          <span>Reels</span>
+        </button>
+
+        <button
+          type="button"
+          className="mm-bnav-btn mm-bnav-post"
+          onClick={() => setComposerOpen(true)}
+          aria-label="Post a new moment"
+        >
+          <span className="mm-bnav-plus">
+            <Plus size={19} strokeWidth={2.4} aria-hidden="true" />
+          </span>
+          <span>Post</span>
+        </button>
+
+        <button
+          type="button"
+          className={`mm-bnav-btn ${surface === 'saved' ? 'is-active' : ''}`}
+          aria-current={surface === 'saved' ? 'page' : undefined}
+          onClick={() => setSurface('saved')}
+        >
+          <Bookmark size={21} strokeWidth={surface === 'saved' ? 2.3 : 1.9} aria-hidden="true" />
+          <span>Saved</span>
+        </button>
+      </nav>
+
+      {/* Story Lightbox Viewer */}
+      {storyViewerIndex !== null ? (
+        <StoryViewerModal
+          key={storyViewerIndex}
+          stories={stories.map((s) => s.moment)}
+          initialIndex={storyViewerIndex}
+          onClose={() => setStoryViewerIndex(null)}
+          onMarkSeen={(momentId) => {
+            commitTasteUpdate((prev) =>
+              prev.seenStoryIds.includes(momentId)
+                ? prev
+                : { ...prev, seenStoryIds: [...prev.seenStoryIds.slice(-199), momentId] },
+            )
+          }}
+          onOpenInReel={handleOpenMomentInReel}
+        />
+      ) : null}
+
+      {/* Post Composer Sheet */}
+      <MomentComposerSheet
+        open={composerOpen}
+        onClose={() => setComposerOpen(false)}
+        onPublished={handlePublished}
+        canPublishToCloud={canPublishToCloud}
+        defaultAuthorName={viewerDisplayName}
+        defaultFamilyLabel={viewerFamilyLabel ?? 'All Families'}
+        authorKind={authorKind}
+        authorMemberCode={viewerMemberCode}
+        familyOptions={familyOptions}
+        onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
+      />
+
+      {/* Lightweight Report Dialog */}
+      {reportTarget ? (
+        <div
+          className="mm-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mm-report-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setReportTarget(null)
+          }}
+        >
+          <form className="mm-sheet mm-sheet-compact" onSubmit={(e) => void handleSubmitReport(e)}>
+            <div className="mm-sheet-handle" aria-hidden="true" />
+            <header className="mm-sheet-header">
+              <div>
+                <h2 id="mm-report-title" className="mm-sheet-title">
+                  Report moment
+                </h2>
+                <p className="mm-sheet-sub">{reportTarget.title}</p>
+              </div>
+              <button
+                type="button"
+                className="mm-icon-btn-light"
+                onClick={() => setReportTarget(null)}
+                aria-label="Cancel report"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="mm-sheet-body">
+              <label className="mm-field">
+                <span>Why should leaders review this moment?</span>
+                <textarea
+                  value={reportReason}
+                  onChange={(e) => setReportReason(e.target.value)}
+                  rows={3}
+                  maxLength={280}
+                  placeholder="Share a brief note…"
+                  required
+                />
+              </label>
+            </div>
+            <footer className="mm-sheet-footer">
+              <button
+                type="button"
+                className="mm-btn-secondary"
+                onClick={() => setReportTarget(null)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="mm-btn-primary">
+                Send report
+              </button>
+            </footer>
+          </form>
+        </div>
+      ) : null}
+    </div>
+  )
+}

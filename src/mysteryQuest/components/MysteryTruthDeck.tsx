@@ -1,4 +1,4 @@
-import { useState, type RefObject } from 'react'
+import { memo, useState } from 'react'
 import {
   BookOpen,
   CheckCircle2,
@@ -13,9 +13,7 @@ import {
 } from 'lucide-react'
 import type { AiHeartReflectionResponse } from '../aiMysteryClient'
 import type { MeaningfulLessonCard } from '../gameFlow'
-import type { SpotlightStep } from '../questGuide'
 import type { MysterySessionDoc, MysterySolutionDoc } from '../types'
-import { SpotlightBeacon } from './SpotlightBeacon'
 
 export type MysteryTruthDeckProps = {
   familyName: string
@@ -37,16 +35,13 @@ export type MysteryTruthDeckProps = {
   aiReflectionLoading: boolean
   aiReflectionError: string | null
   busyAction: string | null
-  spotlightStep?: SpotlightStep | null
-  onDismissSpotlight?: () => void
   onToggleCard: (cardId: string) => void
   onNextQuestion: () => void
   onRequestAiReflection: () => void
   onCompleteSession?: () => Promise<void>
-  heartDeckRef?: RefObject<HTMLElement | null>
 }
 
-export function MysteryTruthDeck({
+export const MysteryTruthDeck = memo(function MysteryTruthDeck({
   familyName,
   session,
   solution,
@@ -58,19 +53,14 @@ export function MysteryTruthDeck({
   aiReflectionLoading,
   aiReflectionError,
   busyAction,
-  spotlightStep = null,
-  onDismissSpotlight,
   onToggleCard,
   onNextQuestion,
   onRequestAiReflection,
   onCompleteSession,
-  heartDeckRef,
 }: MysteryTruthDeckProps) {
   const [showClueConnections, setShowClueConnections] = useState(false)
   const openedCount = heartCards.filter((c) => Boolean(flippedCards[c.id])).length
-  const firstUnopenedId = heartCards.find((c) => !flippedCards[c.id])?.id ?? null
   const isCompleted = session.status === 'completed'
-  const dismiss = onDismissSpotlight ?? (() => {})
 
   return (
     <div className="mq-view-stack" data-testid="mq-revelation-view">
@@ -117,7 +107,7 @@ export function MysteryTruthDeck({
       </section>
 
       {/* Compact 3-Card Heart Deck (Scripture · Campus Life · Prayer) */}
-      <section className="mq-heart-deck" ref={heartDeckRef} data-testid="mq-lesson-deck">
+      <section className="mq-heart-deck" data-testid="mq-lesson-deck">
         <div className="mq-heart-deck-head">
           <div>
             <h3>
@@ -165,27 +155,14 @@ export function MysteryTruthDeck({
           </div>
         )}
 
-        <SpotlightBeacon
-          step={spotlightStep}
-          targetId="heart-card"
-          direction="down"
-          onDismiss={dismiss}
-        />
-
         <div className="mq-lesson-grid">
           {heartCards.map((card) => {
             const isOpen = Boolean(flippedCards[card.id])
-            const isTourTarget =
-              spotlightStep?.targetId === 'heart-card' &&
-              !isOpen &&
-              firstUnopenedId === card.id
             return (
               <button
                 key={card.id}
                 type="button"
-                className={`mq-lesson-card mq-lesson-${card.kind} ${isOpen ? 'is-open' : ''} ${
-                  isTourTarget ? 'mq-tour-target-active' : ''
-                }`}
+                className={`mq-lesson-card mq-lesson-${card.kind} ${isOpen ? 'is-open' : ''}`}
                 onClick={() => onToggleCard(card.id)}
                 aria-expanded={isOpen}
                 data-testid={`mq-lesson-card-${card.id}`}
@@ -250,4 +227,4 @@ export function MysteryTruthDeck({
       )}
     </div>
   )
-}
+})

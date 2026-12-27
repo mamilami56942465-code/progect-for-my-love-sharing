@@ -549,6 +549,77 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fromFamilyId", "fromFamilyName", "fromMemberName", "toFamilyId", "toFamilyName", "kind", "message", "createdAt"]
+    },
+    "Moment": {
+      "title": "Moment",
+      "description": "Public zero-PII fellowship photo slideshow or short video recap with aggregated TikTok/Instagram ranking counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "caption": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string", "enum": ["worship", "family", "outreach", "testimony", "campus", "recap"] },
+        "eventDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "familyLabel": { "type": "string", "maxLength": 60 },
+        "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "authorKind": { "type": "string", "enum": ["leader", "member", "parent", "portal"] },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorMemberCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[0-9]{3}$" },
+        "mediaType": { "type": "string", "enum": ["photos", "video"] },
+        "mediaItems": { "type": "array", "description": "Bounded list (1..8) of Firebase Storage media references." },
+        "status": { "type": "string", "enum": ["published", "pending", "hidden"] },
+        "viewCount": { "type": "integer" },
+        "completeCount": { "type": "integer" },
+        "rewatchCount": { "type": "integer" },
+        "skipCount": { "type": "integer" },
+        "amenCount": { "type": "integer" },
+        "loveCount": { "type": "integer" },
+        "saveCount": { "type": "integer" },
+        "reportCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "caption", "category", "eventDate", "familyLabel", "authorDisplayName", "authorKind", "mediaType", "mediaItems", "status", "viewCount", "completeCount", "rewatchCount", "skipCount", "amenCount", "loveCount", "saveCount", "reportCount", "createdAt", "updatedAt"]
+    },
+    "MomentReaction": {
+      "title": "MomentReaction",
+      "description": "Per-viewer toggle state for Amen and Love reactions on a moment.",
+      "type": "object",
+      "properties": {
+        "actorKey": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "momentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amen": { "type": "boolean" },
+        "love": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorKey", "momentId", "amen", "love", "updatedAt"]
+    },
+    "SavedMomentRef": {
+      "title": "SavedMomentRef",
+      "description": "User-private bookmark reference linking a signed-in user to a saved moment.",
+      "type": "object",
+      "properties": {
+        "momentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["momentId", "savedAt"]
+    },
+    "MomentReport": {
+      "title": "MomentReport",
+      "description": "Leader-only moderation flag submitted by a member for a moment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "momentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "momentTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 280 },
+        "reporterUid": { "type": "string", "maxLength": 128 },
+        "reporterMemberCode": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[0-9]{3}$" },
+        "reporterMemberId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "momentId", "momentTitle", "reason", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -659,6 +730,22 @@
     "/mysteryCampusCheers/{cheerId}": {
       "schema": { "$ref": "#/entities/MysteryCampusCheer" },
       "description": "Inter-family Christian fellowship encouragement and prayer wall."
+    },
+    "/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/Moment" },
+      "description": "Public zero-PII fellowship moments feed with hybrid ranking counters."
+    },
+    "/moments/{momentId}/reactions/{actorKey}": {
+      "schema": { "$ref": "#/entities/MomentReaction" },
+      "description": "Per-actor Amen/Love reaction toggle document synced with parent moment."
+    },
+    "/users/{uid}/savedMoments/{momentId}": {
+      "schema": { "$ref": "#/entities/SavedMomentRef" },
+      "description": "Private bookmarked moment references owned by the signed-in user."
+    },
+    "/momentReports/{reportId}": {
+      "schema": { "$ref": "#/entities/MomentReport" },
+      "description": "Leader-only safety/moderation reports for fellowship moments."
     }
   }
 }

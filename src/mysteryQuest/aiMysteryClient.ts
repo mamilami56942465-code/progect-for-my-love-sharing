@@ -5,6 +5,7 @@ export interface AiNudgeRequest {
   revealedClues: Array<{ label: string; text: string }>
   suspects: string[]
   nudgeNumber: number
+  previousQuestions?: string[]
 }
 
 export interface AiNudgeResponse {
@@ -70,14 +71,31 @@ export interface AiHeartReflectionResponse {
   prayerPrompt: string
 }
 
-async function postJson<T>(url: string, body: unknown): Promise<T> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
+async function postJson<T>(url: string, body: unknown, timeoutMs = 25000): Promise<T> {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('የAI ምላሽ ጊዜ ወስዷል። የኢንተርኔት ግንኙነትዎን አይተው ደግመው ይሞክሩ።')
+    }
+    throw new Error('የAI አገልግሎቱን ማግኘት አልተቻለም። ኢንተርኔት ወይም የሰርቨር ግንኙነትዎን ያረጋግጡ።')
+  } finally {
+    window.clearTimeout(timer)
+  }
+
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>
   if (!response.ok) {
+    if (response.status === 404 && typeof payload.error !== 'string') {
+      throw new Error('የAI አገልግሎት መስመር በዚህ አድራሻ አልተገኘም። ከታች ያሉትን መደበኛ ፍንጮች መጠቀም ትችላላችሁ።')
+    }
     const message =
       typeof payload.error === 'string' && payload.error.trim().length > 0
         ? payload.error

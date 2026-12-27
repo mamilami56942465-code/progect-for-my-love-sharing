@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isLeaderEmail() {
+      return isVerified()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'mamilami56942465@gmail.com';
+    }
+
+    function isValidImageUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('^image/(jpeg|png|webp)$');
+    }
+
+    function isValidVideoUpload() {
+      return request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && request.resource.contentType.matches('^video/(mp4|webm|quicktime)$');
+    }
+
+    // Love Sharing Moments media: public read, verified create-only with owner metadata, strict type & size caps.
+    match /moments/{momentId}/{fileName} {
+      allow read: if true;
+      allow create: if isVerified()
+        && momentId.matches('^[a-zA-Z0-9_\\-]+$')
+        && fileName.matches('^[a-zA-Z0-9_\\-\\.]+$')
+        && request.resource.metadata != null
+        && request.resource.metadata.ownerUid == request.auth.uid
+        && (isValidImageUpload() || isValidVideoUpload());
+      allow update: if false;
+      allow delete: if isLeaderEmail()
+        || (isVerified() && resource.metadata.ownerUid == request.auth.uid);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

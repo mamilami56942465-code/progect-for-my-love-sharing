@@ -1292,5 +1292,189 @@ service cloud.firestore {
       allow update: if false;
       allow delete: if isLeader() && isValidId(cheerId);
     }
+
+    // =========================================================================
+    // LOVE SHARING MOMENTS (COLLECTIONS 27–30 — Zero PII, Quota-Safe Counters)
+    // =========================================================================
+
+    function isNonNegInt(val, maxVal) {
+      return val is int && val >= 0 && val <= maxVal;
+    }
+
+    function isCounterDeltaInBounds(key, minDelta, maxDelta) {
+      return !(key in incoming().diff(existing()).affectedKeys()) || (
+        incoming()[key] is int &&
+        incoming()[key] >= existing()[key] + minDelta &&
+        incoming()[key] <= existing()[key] + maxDelta
+      );
+    }
+
+    function isSafeHttpsUrl(val) {
+      return val is string && val.size() >= 10 && val.size() <= 1200 && val.matches('^https://[^\\s]+$');
+    }
+
+    function isValidMoment(momentId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
+        && d.id == momentId
+        && isValidId(d.id)
+        && isNonEmptyString(d.title, 120)
+        && d.caption is string && d.caption.size() <= 600
+        && d.category in ['worship', 'family', 'outreach', 'testimony', 'campus', 'recap']
+        && isValidIsoDate(d.eventDate)
+        && d.familyLabel is string && d.familyLabel.size() <= 60
+        && isNonEmptyString(d.authorDisplayName, 100)
+        && d.authorKind in ['leader', 'member', 'parent', 'portal']
+        && isOptionalId(d, 'authorUid')
+        && isOptionalMemberCode(d, 'authorMemberCode')
+        && d.mediaType in ['photos', 'video']
+        && d.mediaItems is list && d.mediaItems.size() >= 1 && d.mediaItems.size() <= 8
+        && d.mediaItems[0] is map
+        && ('url' in d.mediaItems[0])
+        && isSafeHttpsUrl(d.mediaItems[0].url)
+        && d.status in ['published', 'pending', 'hidden']
+        && isNonNegInt(d.viewCount, 10000000)
+        && isNonNegInt(d.completeCount, 10000000)
+        && isNonNegInt(d.rewatchCount, 10000000)
+        && isNonNegInt(d.skipCount, 10000000)
+        && isNonNegInt(d.amenCount, 10000000)
+        && isNonNegInt(d.loveCount, 10000000)
+        && isNonNegInt(d.saveCount, 10000000)
+        && isNonNegInt(d.reportCount, 100000)
+        && d.updatedAt == request.time
+        && (isCreate ? d.createdAt == request.time : d.createdAt == existing().createdAt);
+    }
+
+    function isValidMomentCreateCounters() {
+      let d = incoming();
+      return d.viewCount == 0
+        && d.completeCount == 0
+        && d.rewatchCount == 0
+        && d.skipCount == 0
+        && d.amenCount == 0
+        && d.loveCount == 0
+        && d.saveCount == 0
+        && d.reportCount == 0;
+    }
+
+    function isValidMomentReaction(momentId, actorKey) {
+      let d = incoming();
+      return d.keys().hasAll(['actorKey', 'momentId', 'amen', 'love', 'updatedAt'])
+        && d.keys().hasOnly(['actorKey', 'momentId', 'amen', 'love', 'updatedAt'])
+        && d.actorKey == actorKey
+        && d.momentId == momentId
+        && isValidId(d.actorKey)
+        && isValidId(d.momentId)
+        && d.amen is bool
+        && d.love is bool
+        && d.updatedAt == request.time;
+    }
+
+    function isValidSavedMomentRef(momentId) {
+      let d = incoming();
+      return d.keys().hasAll(['momentId', 'savedAt'])
+        && d.keys().hasOnly(['momentId', 'savedAt'])
+        && d.momentId == momentId
+        && isValidId(d.momentId)
+        && d.savedAt == request.time;
+    }
+
+    function isValidMomentReport(reportId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'momentId', 'momentTitle', 'reason', 'status', 'createdAt'])
+        && d.keys().hasOnly(['id', 'momentId', 'momentTitle', 'reason', 'reporterUid', 'reporterMemberCode', 'reporterMemberId', 'status', 'createdAt'])
+        && d.id == reportId
+        && isValidId(d.id)
+        && isValidId(d.momentId)
+        && isNonEmptyString(d.momentTitle, 120)
+        && isNonEmptyString(d.reason, 280)
+        && isOptionalId(d, 'reporterUid')
+        && isOptionalMemberCode(d, 'reporterMemberCode')
+        && isOptionalId(d, 'reporterMemberId')
+        && d.status in ['open', 'resolved']
+        && (isCreate ? (d.createdAt == request.time && d.status == 'open') : d.createdAt == existing().createdAt);
+    }
+
+    // 27. MOMENTS (Front-Door Fellowship Media Stream — Public Read of Published Only, Zero PII)
+    match /moments/{momentId} {
+      allow get: if isValidId(momentId) && (existing().status == 'published' || isLeader());
+      allow list: if isLeader() || existing().status == 'published';
+
+      allow create: if isValidId(momentId)
+        && isValidMoment(momentId, true)
+        && isValidMomentCreateCounters()
+        && (
+          isLeader() ||
+          (isVerified()
+            && incoming().status == 'published'
+            && incoming().authorUid == request.auth.uid)
+        );
+
+      allow update: if isValidId(momentId)
+        && isValidMoment(momentId, false)
+        && (
+          // Tier 1: Leader full edit & moderation (publish, hide, restore)
+          isLeader() ||
+          // Tier 2: Author edits caption/title/category/familyLabel without tampering counters/status
+          (isVerified()
+            && existing().get('authorUid', '') == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'category', 'eventDate', 'familyLabel', 'updatedAt'])) ||
+          // Tier 3: Verified member watch telemetry & reaction/save counter deltas (prevents anonymous quota drain & tampering)
+          (isVerified()
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'updatedAt'])
+            && isCounterDeltaInBounds('viewCount', 0, 1)
+            && isCounterDeltaInBounds('completeCount', 0, 1)
+            && isCounterDeltaInBounds('rewatchCount', 0, 1)
+            && isCounterDeltaInBounds('skipCount', 0, 1)
+            && isCounterDeltaInBounds('amenCount', -1, 1)
+            && isCounterDeltaInBounds('loveCount', -1, 1)
+            && isCounterDeltaInBounds('saveCount', -1, 1)
+            && isCounterDeltaInBounds('reportCount', 0, 1))
+        );
+
+      allow delete: if isLeader() && isValidId(momentId);
+
+      // 28. MOMENT REACTIONS (Per-Actor Toggle Synced With Parent Moment)
+      match /reactions/{actorKey} {
+        allow get: if isValidId(momentId) && isValidId(actorKey) && (
+          isLeader() ||
+          (isVerified() && actorKey == request.auth.uid)
+        );
+        allow list: if isLeader();
+        allow create, update: if isValidId(momentId)
+          && isValidId(actorKey)
+          && isVerified()
+          && actorKey == request.auth.uid
+          && isValidMomentReaction(momentId, actorKey)
+          && exists(/databases/$(database)/documents/moments/$(momentId))
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.status == 'published';
+        allow delete: if isLeader() && isValidId(momentId) && isValidId(actorKey);
+      }
+    }
+
+    // 29. USER PRIVATE SAVED MOMENTS (Bookmarks)
+    match /users/{uid}/savedMoments/{momentId} {
+      allow get: if isValidId(uid) && isValidId(momentId) && (isLeader() || (isVerified() && request.auth.uid == uid));
+      allow list: if isValidId(uid) && (isLeader() || (isVerified() && request.auth.uid == uid));
+      allow create: if isValidId(uid) && isValidId(momentId) && isVerified() && request.auth.uid == uid && isValidSavedMomentRef(momentId);
+      allow update: if false;
+      allow delete: if isValidId(uid) && isValidId(momentId) && isVerified() && request.auth.uid == uid;
+    }
+
+    // 30. MOMENT SAFETY REPORTS (Leader-Only Review Queue)
+    match /momentReports/{reportId} {
+      allow get, list: if isLeader();
+      allow create: if isValidId(reportId)
+        && isValidMomentReport(reportId, true)
+        && exists(/databases/$(database)/documents/moments/$(incoming().momentId))
+        && (
+          (isVerified() && incoming().get('reporterUid', '') == request.auth.uid) ||
+          isVerifiedPortalCode(incoming().get('reporterMemberCode', ''), incoming().get('reporterMemberId', ''))
+        );
+      allow update: if isLeader() && isValidId(reportId) && isValidMomentReport(reportId, false);
+      allow delete: if isLeader() && isValidId(reportId);
+    }
   }
 }

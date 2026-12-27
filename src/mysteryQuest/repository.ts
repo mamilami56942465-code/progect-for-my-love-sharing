@@ -206,11 +206,20 @@ export function subscribeCampusMysteryHall(
     campusBoard: [],
     campusCheers: [],
   }
-  const emit = () =>
-    onData({
-      campusBoard: [...state.campusBoard],
-      campusCheers: [...state.campusCheers],
+  let disposed = false
+  let emitScheduled = false
+  const scheduleEmit = () => {
+    if (disposed || emitScheduled) return
+    emitScheduled = true
+    queueMicrotask(() => {
+      emitScheduled = false
+      if (disposed) return
+      onData({
+        campusBoard: state.campusBoard,
+        campusCheers: state.campusCheers,
+      })
     })
+  }
 
   const unsubBoard = onSnapshot(
     collection(db, 'mysteryCampusBoard'),
@@ -218,19 +227,18 @@ export function subscribeCampusMysteryHall(
       state.campusBoard = snap.docs
         .map((d) => mapCampusCardDoc(d.id, d.data()))
         .sort((a, b) => a.familyName.localeCompare(b.familyName))
-      emit()
+      scheduleEmit()
     },
     onError,
   )
 
   let unsubCheersFallback: (() => void) | null = null
-  let disposed = false
 
   const unsubCheers = onSnapshot(
     query(collection(db, 'mysteryCampusCheers'), orderBy('createdAt', 'desc'), limit(40)),
     (snap) => {
       state.campusCheers = snap.docs.map((d) => mapCampusCheerDoc(d.id, d.data()))
-      emit()
+      scheduleEmit()
     },
     () => {
       if (disposed || unsubCheersFallback) return
@@ -241,7 +249,7 @@ export function subscribeCampusMysteryHall(
           state.campusCheers = snap.docs
             .map((d) => mapCampusCheerDoc(d.id, d.data()))
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-          emit()
+          scheduleEmit()
         },
         onError,
       )
@@ -424,23 +432,37 @@ export function subscribeMemberMysteryPortal(
   let watchedSessionId: string | null = null
   let watchedRevealedSessionId: string | null = null
 
-  const emit = () => {
-    const merged = new Map<string, MysteryClueAssignmentDoc>()
-    for (const [k, v] of sharedClueMap.entries()) merged.set(k, v)
-    for (const [k, v] of privateClueMap.entries()) merged.set(k, v)
-    state.clues = Array.from(merged.values()).sort(
-      (a, b) => a.stage - b.stage || a.title.localeCompare(b.title),
-    )
-    onData({
-      activeSession: state.activeSession,
-      clues: [...state.clues],
-      contributions: [...state.contributions],
-      submission: state.submission,
-      solution: state.solution,
-      history: [...state.history],
-      campusBoard: [...state.campusBoard],
-      campusCheers: [...state.campusCheers],
-      loaded: state.loaded,
+  let disposed = false
+  let emitScheduled = false
+  let cluesDirty = false
+
+  const scheduleEmit = (markCluesDirty = false) => {
+    if (markCluesDirty) cluesDirty = true
+    if (disposed || emitScheduled) return
+    emitScheduled = true
+    queueMicrotask(() => {
+      emitScheduled = false
+      if (disposed) return
+      if (cluesDirty) {
+        cluesDirty = false
+        const merged = new Map<string, MysteryClueAssignmentDoc>()
+        for (const [k, v] of sharedClueMap.entries()) merged.set(k, v)
+        for (const [k, v] of privateClueMap.entries()) merged.set(k, v)
+        state.clues = Array.from(merged.values()).sort(
+          (a, b) => a.stage - b.stage || a.title.localeCompare(b.title),
+        )
+      }
+      onData({
+        activeSession: state.activeSession,
+        clues: state.clues,
+        contributions: state.contributions,
+        submission: state.submission,
+        solution: state.solution,
+        history: state.history,
+        campusBoard: state.campusBoard,
+        campusCheers: state.campusCheers,
+        loaded: state.loaded,
+      })
     })
   }
 
@@ -449,7 +471,13 @@ export function subscribeMemberMysteryPortal(
     sessionChildUnsubs = []
     sharedClueMap = new Map()
     privateClueMap = new Map()
-    state.contributions = []
+    if (state.clues.length > 0) {
+      state.clues = []
+    }
+    cluesDirty = false
+    if (state.contributions.length > 0) {
+      state.contributions = []
+    }
     state.submission = null
     watchedSessionId = null
   }
@@ -483,7 +511,7 @@ export function subscribeMemberMysteryPortal(
       if (!prioritized) {
         clearSessionChildren()
         clearSolutionSub()
-        emit()
+        scheduleEmit()
         return
       }
 
@@ -499,7 +527,7 @@ export function subscribeMemberMysteryPortal(
           ),
           (clueSnap) => {
             sharedClueMap = new Map(clueSnap.docs.map((d) => [d.id, mapClueDoc(d.id, d.data())]))
-            emit()
+            scheduleEmit(true)
           },
           () => {},
         )
@@ -514,7 +542,7 @@ export function subscribeMemberMysteryPortal(
             ),
             (clueSnap) => {
               privateClueMap = new Map(clueSnap.docs.map((d) => [d.id, mapClueDoc(d.id, d.data())]))
-              emit()
+              scheduleEmit(true)
             },
             () => {},
           )
@@ -530,7 +558,7 @@ export function subscribeMemberMysteryPortal(
             state.contributions = contribSnap.docs
               .map((d) => mapContributionDoc(d.id, d.data()))
               .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-            emit()
+            scheduleEmit()
           },
           () => {},
         )
@@ -540,7 +568,7 @@ export function subscribeMemberMysteryPortal(
           doc(db, 'mysterySessions', prioritized.id, 'submissions', 'official'),
           (subSnap) => {
             state.submission = subSnap.exists() ? mapSubmissionDoc(subSnap.data()) : null
-            emit()
+            scheduleEmit()
           },
           () => {},
         )
@@ -559,7 +587,7 @@ export function subscribeMemberMysteryPortal(
           doc(db, 'mysterySessionSolutions', prioritized.id),
           (solSnap) => {
             state.solution = solSnap.exists() ? mapSolutionDoc(solSnap.id, solSnap.data()) : null
-            emit()
+            scheduleEmit()
           },
           () => {},
         )
@@ -567,7 +595,7 @@ export function subscribeMemberMysteryPortal(
         clearSolutionSub()
       }
 
-      emit()
+      scheduleEmit()
     },
     onError,
   )
@@ -578,7 +606,7 @@ export function subscribeMemberMysteryPortal(
       state.history = snap.docs
         .map((d) => mapHistoryDoc(d.id, d.data()))
         .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
-      emit()
+      scheduleEmit()
     },
     onError,
   )
@@ -587,12 +615,13 @@ export function subscribeMemberMysteryPortal(
     (hall) => {
       state.campusBoard = hall.campusBoard
       state.campusCheers = hall.campusCheers
-      emit()
+      scheduleEmit()
     },
     () => {},
   )
 
   return () => {
+    disposed = true
     unsubSessions()
     unsubHistory()
     unsubCampus()
@@ -636,23 +665,37 @@ export function subscribeCodeMemberMysteryPortal(
   let watchedSessionId: string | null = null
   let watchedRevealedSessionId: string | null = null
 
-  const emit = () => {
-    const merged = new Map<string, MysteryClueAssignmentDoc>()
-    for (const [k, v] of sharedClueMap.entries()) merged.set(k, v)
-    for (const [k, v] of privateClueMap.entries()) merged.set(k, v)
-    state.clues = Array.from(merged.values()).sort(
-      (a, b) => a.stage - b.stage || a.title.localeCompare(b.title),
-    )
-    onData({
-      activeSession: state.activeSession,
-      clues: [...state.clues],
-      contributions: [...state.contributions],
-      submission: state.submission,
-      solution: state.solution,
-      history: [...state.history],
-      campusBoard: [...state.campusBoard],
-      campusCheers: [...state.campusCheers],
-      loaded: state.loaded,
+  let disposed = false
+  let emitScheduled = false
+  let cluesDirty = false
+
+  const scheduleEmit = (markCluesDirty = false) => {
+    if (markCluesDirty) cluesDirty = true
+    if (disposed || emitScheduled) return
+    emitScheduled = true
+    queueMicrotask(() => {
+      emitScheduled = false
+      if (disposed) return
+      if (cluesDirty) {
+        cluesDirty = false
+        const merged = new Map<string, MysteryClueAssignmentDoc>()
+        for (const [k, v] of sharedClueMap.entries()) merged.set(k, v)
+        for (const [k, v] of privateClueMap.entries()) merged.set(k, v)
+        state.clues = Array.from(merged.values()).sort(
+          (a, b) => a.stage - b.stage || a.title.localeCompare(b.title),
+        )
+      }
+      onData({
+        activeSession: state.activeSession,
+        clues: state.clues,
+        contributions: state.contributions,
+        submission: state.submission,
+        solution: state.solution,
+        history: state.history,
+        campusBoard: state.campusBoard,
+        campusCheers: state.campusCheers,
+        loaded: state.loaded,
+      })
     })
   }
 
@@ -669,8 +712,14 @@ export function subscribeCodeMemberMysteryPortal(
     }
     sharedClueMap = new Map()
     privateClueMap = new Map()
+    if (state.clues.length > 0) {
+      state.clues = []
+    }
+    cluesDirty = false
     state.activeSession = null
-    state.contributions = []
+    if (state.contributions.length > 0) {
+      state.contributions = []
+    }
     state.submission = null
     state.solution = null
     watchedSessionId = null
@@ -687,7 +736,7 @@ export function subscribeCodeMemberMysteryPortal(
       (snap) => {
         if (!snap.exists()) {
           state.activeSession = null
-          emit()
+          scheduleEmit()
           return
         }
         const sess = mapSessionDoc(snap.id, snap.data())
@@ -702,12 +751,12 @@ export function subscribeCodeMemberMysteryPortal(
             doc(db, 'mysterySessionSolutions', sess.id),
             (solSnap) => {
               state.solution = solSnap.exists() ? mapSolutionDoc(solSnap.id, solSnap.data()) : null
-              emit()
+              scheduleEmit()
             },
             () => {},
           )
         }
-        emit()
+        scheduleEmit()
       },
       () => {},
     )
@@ -720,7 +769,7 @@ export function subscribeCodeMemberMysteryPortal(
       ),
       (clueSnap) => {
         sharedClueMap = new Map(clueSnap.docs.map((d) => [d.id, mapClueDoc(d.id, d.data())]))
-        emit()
+        scheduleEmit(true)
       },
       () => {},
     )
@@ -737,7 +786,7 @@ export function subscribeCodeMemberMysteryPortal(
           } else {
             privateClueMap.delete(clueDocId)
           }
-          emit()
+          scheduleEmit(true)
         },
         () => {},
       )
@@ -751,7 +800,7 @@ export function subscribeCodeMemberMysteryPortal(
         state.contributions = contribSnap.docs
           .map((d) => mapContributionDoc(d.id, d.data()))
           .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-        emit()
+        scheduleEmit()
       },
       () => {},
     )
@@ -762,7 +811,7 @@ export function subscribeCodeMemberMysteryPortal(
       doc(db, 'mysterySessions', sessionId, 'submissions', 'official'),
       (subSnap) => {
         state.submission = subSnap.exists() ? mapSubmissionDoc(subSnap.data()) : null
-        emit()
+        scheduleEmit()
       },
       () => {},
     )
@@ -780,11 +829,11 @@ export function subscribeCodeMemberMysteryPortal(
       } else {
         clearSessionWatchers()
       }
-      emit()
+      scheduleEmit()
     },
     (err) => {
       state.loaded = true
-      emit()
+      scheduleEmit()
       onError(err)
     },
   )
@@ -795,12 +844,13 @@ export function subscribeCodeMemberMysteryPortal(
       state.history = snap.docs
         .map((d) => mapHistoryDoc(d.id, d.data()))
         .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
-      emit()
+      scheduleEmit()
     },
     () => {},
   )
 
   return () => {
+    disposed = true
     unsubCampus()
     unsubHistory()
     clearSessionWatchers()

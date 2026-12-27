@@ -1,18 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowLeft,
-  ArrowRight,
-  Coffee,
   HelpCircle,
   History,
-  KeyRound,
   Lock,
   Sparkles,
-  Unlock,
-  Users,
   Volume2,
   VolumeX,
   X,
+  ArrowLeft,
 } from 'lucide-react'
 import {
   requestAiHeartReflection,
@@ -21,10 +16,17 @@ import {
   type AiNudgeResponse,
 } from '../aiMysteryClient'
 import { SEASON_1_MYSTERIES } from '../catalog'
-import { computeMemberHandshakeCode, verifyTableHandshakeCodes } from '../engine'
+import {
+  buildClueSharePayload,
+  buildMysteryPieces,
+  canShareOwnClue,
+  computePieceSharingSnapshot,
+} from '../clueSharing'
+import { computeMemberHandshakeCode } from '../engine'
 import {
   playCardFlipSound,
   playHotspotPing,
+  playPieceLockSound,
   playSuspenseBuild,
   playTableUnlockChord,
   playTruthRevealChime,
@@ -34,15 +36,19 @@ import {
   computeFamilyStreak,
   getMemberPlayfulSpark,
   getNextWeekTeaser,
-  SUSPECT_STATUS_META,
 } from '../gamePsychology'
 import { useMysteryBoardState } from '../hooks/useMysteryBoardState'
 import {
   computeQuestGuideState,
-  computeSpotlightStep,
   type QuestGuideActionKind,
   type QuestPhase,
 } from '../questGuide'
+import {
+  hasSeenWarmup,
+  HOST_MEETING_BEATS,
+  markWarmupSeen,
+  WARMUP_STORY,
+} from '../warmupMystery'
 import type {
   InvestigationStage,
   MysteryCampusCheerDoc,
@@ -56,12 +62,14 @@ import type {
   MysterySessionDoc,
   MysterySolutionDoc,
 } from '../types'
-import { MysteryTableBoard, type MysteryPieceEntry } from './MysteryTableBoard'
+import { MeetupGatePanel } from './MeetupGatePanel'
+import { MysteryHistoryView } from './MysteryHistoryView'
+import { MysteryTableBoard } from './MysteryTableBoard'
 import { MysteryTruthDeck } from './MysteryTruthDeck'
 import { MysteryVisualStage } from './MysteryVisualStage'
-import { QuestCoachBar } from './QuestCoachBar'
+import { QuestCoachStrip } from './QuestCoachStrip'
 import { SecretClueEnvelope } from './SecretClueEnvelope'
-import { SpotlightBeacon } from './SpotlightBeacon'
+import { WarmupTutorialCard } from './WarmupTutorialCard'
 
 export type HubTab =
   | 'play'
@@ -117,7 +125,95 @@ export type MysteryQuestMemberHubProps = {
   }) => Promise<void>
 }
 
-export function MysteryQuestMemberHub({
+function areCluesEquivalent(
+  prev: readonly MysteryClueAssignmentDoc[],
+  next: readonly MysteryClueAssignmentDoc[],
+): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]
+    const b = next[i]
+    if (
+      a.id !== b.id ||
+      a.isSharedWithFamily !== b.isSharedWithFamily ||
+      a.discussed !== b.discussed ||
+      a.sharedNote !== b.sharedNote ||
+      a.assignedMemberId !== b.assignedMemberId ||
+      a.assignedMemberName !== b.assignedMemberName ||
+      a.updatedAt !== b.updatedAt
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+function areFamilyMembersEquivalent(
+  prev: ReadonlyArray<{ memberId: string; fullName: string }> = [],
+  next: ReadonlyArray<{ memberId: string; fullName: string }> = [],
+): boolean {
+  if (prev === next) return true
+  if (prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    if (prev[i].memberId !== next[i].memberId || prev[i].fullName !== next[i].fullName) {
+      return false
+    }
+  }
+  return true
+}
+
+function areSessionsEquivalent(
+  prev: MysterySessionDoc | null,
+  next: MysterySessionDoc | null,
+): boolean {
+  if (prev === next) return true
+  if (!prev || !next) return false
+  return (
+    prev.id === next.id &&
+    prev.status === next.status &&
+    prev.currentStage === next.currentStage &&
+    prev.unlockedHintLevel === next.unlockedHintLevel &&
+    prev.sharedCluesCount === next.sharedCluesCount &&
+    prev.totalCluesCount === next.totalCluesCount &&
+    prev.weekNumber === next.weekNumber &&
+    prev.mysteryId === next.mysteryId &&
+    prev.updatedAt === next.updatedAt
+  )
+}
+
+function areMemberHubPropsEqual(
+  prev: MysteryQuestMemberHubProps,
+  next: MysteryQuestMemberHubProps,
+): boolean {
+  return (
+    prev.familyId === next.familyId &&
+    prev.familyName === next.familyName &&
+    prev.viewerMemberId === next.viewerMemberId &&
+    prev.viewerMemberCode === next.viewerMemberCode &&
+    prev.viewerName === next.viewerName &&
+    prev.viewerIsFamilyParent === next.viewerIsFamilyParent &&
+    prev.viewerIsLeader === next.viewerIsLeader &&
+    prev.isPreviewMode === next.isPreviewMode &&
+    prev.isInstantLocalMode === next.isInstantLocalMode &&
+    prev.initialTab === next.initialTab &&
+    Boolean(prev.onBack) === Boolean(next.onBack) &&
+    Boolean(prev.onShareClue) === Boolean(next.onShareClue) &&
+    Boolean(prev.onAdvanceStage) === Boolean(next.onAdvanceStage) &&
+    Boolean(prev.onUnlockHint) === Boolean(next.onUnlockHint) &&
+    Boolean(prev.onSubmitOfficialAnswer) === Boolean(next.onSubmitOfficialAnswer) &&
+    Boolean(prev.onCompleteSession) === Boolean(next.onCompleteSession) &&
+    areSessionsEquivalent(prev.session, next.session) &&
+    areCluesEquivalent(prev.clues, next.clues) &&
+    areFamilyMembersEquivalent(prev.familyMembers, next.familyMembers) &&
+    prev.solution?.sessionId === next.solution?.sessionId &&
+    prev.solution?.solution.correctAnswerDisplay === next.solution?.solution.correctAnswerDisplay &&
+    prev.history.length === next.history.length &&
+    prev.history[0]?.id === next.history[0]?.id
+  )
+}
+
+export const MysteryQuestMemberHub = memo(function MysteryQuestMemberHub({
   familyName,
   viewerMemberId,
   viewerName,
@@ -130,31 +226,53 @@ export function MysteryQuestMemberHub({
   solution,
   history,
   onBack,
+  onShareClue,
   onAdvanceStage,
   onUnlockHint,
   onSubmitOfficialAnswer,
   onCompleteSession,
 }: MysteryQuestMemberHubProps) {
   const [showQuickGuide, setShowQuickGuide] = useState(false)
+  const [showWarmup, setShowWarmup] = useState(false)
+  const [warmupDismissed, setWarmupDismissed] = useState<boolean>(() => hasSeenWarmup())
 
   const {
     soundEnabled,
     toggleSound,
     boardState,
     suspectMarks,
-    timerSeconds,
-    timerRunning,
-    setTimerRunning,
-    resetTimer,
     markClueUnsealed,
     recordInspectedLead,
+    markPieceAssembled,
     togglePiece,
     toggleSuspect,
     toggleRescuedClue,
     toggleHeartCard,
     completeTutorial,
-    restartTutorial,
   } = useMysteryBoardState(session?.id, viewerMemberId)
+
+  // Keep latest callbacks & volatile primitives in refs so child handlers remain referentially stable
+  const callbacksRef = useRef({
+    onBack,
+    onShareClue,
+    onAdvanceStage,
+    onUnlockHint,
+    onSubmitOfficialAnswer,
+    onCompleteSession,
+  })
+  const soundEnabledRef = useRef(soundEnabled)
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onBack,
+      onShareClue,
+      onAdvanceStage,
+      onUnlockHint,
+      onSubmitOfficialAnswer,
+      onCompleteSession,
+    }
+    soundEnabledRef.current = soundEnabled
+  })
 
   const isRevealed = Boolean(
     session &&
@@ -172,13 +290,12 @@ export function MysteryQuestMemberHub({
     return 'clue'
   })
 
-  // Physical Table Unlock Ceremony
+  // Physical Table Unlock & UI state
   const [showGatePanel, setShowGatePanel] = useState(false)
-  const [codeOneInput, setCodeOneInput] = useState<string | null>(null)
-  const [codeTwo, setCodeTwo] = useState('')
-  const [gateError, setGateError] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionNotice, setActionNotice] = useState<string | null>(null)
+  const [pendingShareClueIds, setPendingShareClueIds] = useState<Record<string, boolean>>({})
+  const pendingShareRef = useRef<Record<string, boolean>>({})
 
   // Phase 2 & 3 AI & Curtain states
   const [showStandardHints, setShowStandardHints] = useState(false)
@@ -189,28 +306,25 @@ export function MysteryQuestMemberHub({
   const [aiNudgeCount, setAiNudgeCount] = useState(0)
   const [aiNudgeLoading, setAiNudgeLoading] = useState(false)
   const [aiNudgeError, setAiNudgeError] = useState<string | null>(null)
+  const aiNudgeHistoryRef = useRef<string[]>([])
 
   const [bonusQuestionIndex, setBonusQuestionIndex] = useState(0)
   const [aiReflection, setAiReflection] = useState<AiHeartReflectionResponse | null>(null)
   const [aiReflectionLoading, setAiReflectionLoading] = useState(false)
   const [aiReflectionError, setAiReflectionError] = useState<string | null>(null)
 
-  // Section refs for smooth Guided Coach scroll-to-target
+  const currentSessionId = session?.id ?? null
+  useEffect(() => {
+    setAiNudge(null)
+    setAiNudgeCount(0)
+    setAiNudgeError(null)
+    aiNudgeHistoryRef.current = []
+    setAiReflection(null)
+    setAiReflectionError(null)
+  }, [currentSessionId])
+
   const gameShellRef = useRef<HTMLDivElement | null>(null)
-  const sceneSectionRef = useRef<HTMLDivElement | null>(null)
-  const envelopeSectionRef = useRef<HTMLDivElement | null>(null)
   const gateSectionRef = useRef<HTMLElement | null>(null)
-  const piecesSectionRef = useRef<HTMLElement | null>(null)
-  const suspectsSectionRef = useRef<HTMLElement | null>(null)
-  const hintsSectionRef = useRef<HTMLElement | null>(null)
-  const truthSealRef = useRef<HTMLElement | null>(null)
-  const heartDeckRef = useRef<HTMLElement | null>(null)
-  const waxSealRef = useRef<HTMLButtonElement | null>(null)
-  const hotspotSpotlightRef = useRef<HTMLButtonElement | null>(null)
-  const openGateBtnRef = useRef<HTMLButtonElement | null>(null)
-  const firstPieceRef = useRef<HTMLButtonElement | null>(null)
-  const firstSuspectRef = useRef<HTMLButtonElement | null>(null)
-  const truthSealBtnRef = useRef<HTMLButtonElement | null>(null)
   const hasMountedRef = useRef(false)
 
   useEffect(() => {
@@ -247,8 +361,6 @@ export function MysteryQuestMemberHub({
     return computeMemberHandshakeCode(session.id, viewerMemberId)
   }, [session, viewerMemberId])
 
-  const effectiveCodeOne = codeOneInput ?? myTableCode ?? ''
-
   const participantMemberIds = useMemo(() => {
     const ids = new Set<string>()
     for (const m of familyMembers) if (m.memberId) ids.add(m.memberId)
@@ -257,31 +369,22 @@ export function MysteryQuestMemberHub({
     return Array.from(ids)
   }, [familyMembers, clues, viewerMemberId])
 
-  const mysteryPieces = useMemo<MysteryPieceEntry[]>(() => {
-    const byMember = new Map<string, MysteryPieceEntry>()
-    let idx = 1
-    for (const c of clues) {
-      if (!c.assignedMemberId || byMember.has(c.assignedMemberId)) continue
-      byMember.set(c.assignedMemberId, {
-        pieceNumber: idx,
-        memberId: c.assignedMemberId,
-        name: c.assignedMemberName,
-        clue: c,
-      })
-      idx += 1
-    }
-    for (const m of familyMembers) {
-      if (byMember.has(m.memberId)) continue
-      byMember.set(m.memberId, {
-        pieceNumber: idx,
-        memberId: m.memberId,
-        name: m.fullName,
-        clue: null,
-      })
-      idx += 1
-    }
-    return Array.from(byMember.values())
-  }, [clues, familyMembers])
+  const mysteryPieces = useMemo(
+    () => buildMysteryPieces(clues, familyMembers),
+    [clues, familyMembers],
+  )
+
+  const sharingSnapshot = useMemo(
+    () =>
+      computePieceSharingSnapshot({
+        pieces: mysteryPieces,
+        clues,
+        assembledPieces: boardState.assembledPieces,
+        rescuedClueIds: boardState.rescuedClueIds,
+        viewerMemberId,
+      }),
+    [mysteryPieces, clues, boardState.assembledPieces, boardState.rescuedClueIds, viewerMemberId],
+  )
 
   const myPieceEntry = useMemo(
     () => mysteryPieces.find((p) => p.memberId === viewerMemberId) ?? null,
@@ -324,21 +427,27 @@ export function MysteryQuestMemberHub({
   }, [lessonDeck])
 
   const canFacilitate = viewerIsFamilyParent || viewerIsLeader
-  const assembledCount = mysteryPieces.filter((p) => Boolean(boardState.assembledPieces[p.memberId])).length
-  const totalPieces = mysteryPieces.length
-  const suspects = session?.briefingSnapshot.investigationLeads ?? []
+  const { assembledCount, totalPieces } = sharingSnapshot
+  const suspects = useMemo(
+    () => session?.briefingSnapshot.investigationLeads ?? [],
+    [session?.briefingSnapshot.investigationLeads],
+  )
   const unlockedHints = session?.unlockedHintLevel ?? 0
-
-  const suspectDecisions = suspects.filter((s) => {
-    const st = suspectMarks[s.id] ?? 'unknown'
-    return st !== 'unknown'
-  })
-  const suspectFocusCount = suspects.filter((s) => suspectMarks[s.id] === 'suspect').length
-  const clearedCount = suspects.filter((s) => suspectMarks[s.id] === 'cleared').length
-  const openedHeartCardsCount = heartCards.filter((c) => Boolean(boardState.flippedCards[c.id])).length
+  const settingLabel = session
+    ? `${session.briefingSnapshot.setting} · ${NATURAL_DIFFICULTY_LABELS[session.briefingSnapshot.difficulty]}`
+    : ''
 
   const questGuide = useMemo(() => {
-    if (!session || phase === 'history') return null
+    if (!session) return null
+    const markedSuspectsCount = suspects.filter(
+      (s) => (suspectMarks[s.id] ?? 'unknown') !== 'unknown',
+    ).length
+    const suspectFocusCount = suspects.filter((s) => suspectMarks[s.id] === 'suspect').length
+    const clearedCount = suspects.filter((s) => suspectMarks[s.id] === 'cleared').length
+    const openedHeartCardsCount = heartCards.filter((c) =>
+      Boolean(boardState.flippedCards[c.id]),
+    ).length
+
     return computeQuestGuideState({
       phase,
       sessionStatus: session.status,
@@ -347,10 +456,10 @@ export function MysteryQuestMemberHub({
       hasUnsealedClue: boardState.hasUnsealedClue,
       hasPersonalClues: myClues.length > 0,
       inspectedHotspotCount: boardState.inspectedLeadIds.length,
-      totalHotspots: Math.min(5, suspects.length),
+      totalHotspots: suspects.length,
       assembledCount,
       totalPieces,
-      markedSuspectsCount: suspectDecisions.length,
+      markedSuspectsCount,
       suspectFocusCount,
       clearedCount,
       unlockedHints,
@@ -359,213 +468,174 @@ export function MysteryQuestMemberHub({
       totalHeartCards: heartCards.length,
     })
   }, [
-    aiNudge,
-    assembledCount,
+    session,
+    suspects,
+    suspectMarks,
+    heartCards,
+    boardState.flippedCards,
     boardState.hasUnsealedClue,
     boardState.inspectedLeadIds.length,
-    clearedCount,
-    heartCards.length,
-    isRevealed,
-    isTableUnlocked,
-    myClues.length,
-    openedHeartCardsCount,
     phase,
-    session,
-    suspectDecisions.length,
-    suspectFocusCount,
-    suspects.length,
+    isTableUnlocked,
+    isRevealed,
+    myClues.length,
+    assembledCount,
     totalPieces,
     unlockedHints,
+    aiNudge,
   ])
 
-  const spotlightStep = useMemo(() => {
-    if (!session || phase === 'history') return null
-    return computeSpotlightStep({
-      phase,
-      tutorialCompleted: boardState.completedTutorial,
-      isTableUnlocked,
-      isRevealed,
-      hasPersonalClues: myClues.length > 0,
-      hasUnsealedClue: boardState.hasUnsealedClue,
-      inspectedHotspotCount: boardState.inspectedLeadIds.length,
-      totalHotspots: Math.min(5, suspects.length),
-      assembledCount,
-      totalPieces,
-      markedSuspectsCount: suspectDecisions.length,
-      openedHeartCardsCount,
-      totalHeartCards: heartCards.length,
-    })
-  }, [
-    assembledCount,
-    boardState.completedTutorial,
-    boardState.hasUnsealedClue,
-    boardState.inspectedLeadIds.length,
-    heartCards.length,
-    isRevealed,
-    isTableUnlocked,
-    myClues.length,
-    openedHeartCardsCount,
-    phase,
-    session,
-    suspectDecisions.length,
-    suspects.length,
-    totalPieces,
-  ])
-
-  const prevSpotlightRef = useRef(spotlightStep?.targetId ?? null)
-  useEffect(() => {
-    const nextId = spotlightStep?.targetId ?? null
-    const prevId = prevSpotlightRef.current
-    prevSpotlightRef.current = nextId
-    if (!nextId || nextId === prevId) return
-    const timer = window.setTimeout(() => {
-      switch (nextId) {
-        case 'wax-seal':
-          waxSealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-        case 'hotspot-0':
-          sceneSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-        case 'open-table':
-          openGateBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-        case 'first-piece':
-          firstPieceRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-        case 'first-suspect':
-          firstSuspectRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-        case 'truth-seal':
-          truthSealBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-        case 'heart-card':
-          heartDeckRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          break
-      }
-    }, 180)
-    return () => window.clearTimeout(timer)
-  }, [spotlightStep?.targetId])
-
-  const handleOpenTableAsFacilitator = async () => {
-    if (!session) return
-    setGateError(null)
-    setBusyAction('unlock-table')
-    try {
-      if (onAdvanceStage && session.currentStage < 2) {
-        await onAdvanceStage(2)
-      }
-      playTableUnlockChord(soundEnabled)
-      setShowGatePanel(false)
-      setPhase('table')
-    } catch (err) {
-      setGateError(err instanceof Error ? err.message : 'ጠረጴዛውን መክፈት አልተቻለም።')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  const handleOpenTableWithHandshake = async () => {
-    if (!session) return
-    setGateError(null)
-    const check = verifyTableHandshakeCodes({
-      sessionId: session.id,
-      participantMemberIds,
-      enteredCodes: [effectiveCodeOne, codeTwo],
-      viewerMemberId,
-    })
-    if (!check.valid) {
-      setGateError(check.reason ?? 'ሁለቱ ኮዶች አልተዛመዱም — ደግመህ ሞክር።')
-      return
-    }
+  const handleOpenTableWithHandshake = useCallback(async () => {
+    const advanceStage = callbacksRef.current.onAdvanceStage
+    if (!session || !advanceStage) return
     setBusyAction('unlock-handshake')
     try {
-      if (onAdvanceStage && session.currentStage < 2) {
-        await onAdvanceStage(2)
-      }
-      playTableUnlockChord(soundEnabled)
+      await advanceStage(2)
+      playTableUnlockChord(soundEnabledRef.current)
       setShowGatePanel(false)
       setPhase('table')
-    } catch (err) {
-      setGateError(err instanceof Error ? err.message : 'ጠረጴዛውን መክፈት አልተቻለም።')
     } finally {
       setBusyAction(null)
     }
-  }
+  }, [session])
 
-  const handleRequestAiNudge = async () => {
-    if (!session || aiNudgeLoading) return
-    setAiNudgeLoading(true)
-    setAiNudgeError(null)
-    playSuspenseBuild(soundEnabled)
+  const handleOpenTableAsFacilitator = useCallback(async () => {
+    const advanceStage = callbacksRef.current.onAdvanceStage
+    if (!session || !advanceStage) return
+    setBusyAction('unlock-table')
     try {
-      const flippedClues = mysteryPieces
-        .filter((p) => boardState.assembledPieces[p.memberId] && p.clue)
-        .map((p) => ({
-          label: p.clue!.title,
-          text: p.clue!.content,
-        }))
-
-      const nextNum = Math.min(3, aiNudgeCount + 1)
-      const res = await requestAiMysteryNudge({
-        mysteryTitle: session.briefingSnapshot.title,
-        setting: session.briefingSnapshot.setting,
-        centralQuestion: session.briefingSnapshot.centralQuestion,
-        revealedClues: flippedClues,
-        suspects: suspects.map(
-          (s) => `${s.name} (${SUSPECT_STATUS_META[suspectMarks[s.id] ?? 'unknown'].label})`,
-        ),
-        nudgeNumber: nextNum,
-      })
-      setAiNudge(res)
-      setAiNudgeCount(nextNum)
-      playCardFlipSound(soundEnabled)
-    } catch (err) {
-      setAiNudgeError(err instanceof Error ? err.message : 'የAI ፍንጭ ማምጣት አልተቻለም።')
+      await advanceStage(2)
+      playTableUnlockChord(soundEnabledRef.current)
+      setShowGatePanel(false)
+      setPhase('table')
     } finally {
-      setAiNudgeLoading(false)
+      setBusyAction(null)
     }
-  }
+  }, [session])
 
-  const handleRevealHint = async (level: 1 | 2 | 3) => {
-    if (!onUnlockHint) return
-    setBusyAction(`hint-${level}`)
+  const handleShareOwnClue = useCallback(
+    async (clueId: string, sharedNote = '') => {
+      const shareFn = callbacksRef.current.onShareClue
+      if (!shareFn) return
+      const target = clues.find((c) => c.id === clueId) ?? null
+      if (
+        !canShareOwnClue({
+          clue: target,
+          viewerMemberId,
+          isTableUnlocked,
+          pendingClueIds: pendingShareRef.current,
+        })
+      ) {
+        return
+      }
+      pendingShareRef.current = { ...pendingShareRef.current, [clueId]: true }
+      setPendingShareClueIds(pendingShareRef.current)
+      setActionNotice(null)
+      try {
+        const payload = buildClueSharePayload({ clueId, note: sharedNote, discussed: true })
+        await shareFn(payload.clueId, payload.sharedNote, payload.discussed)
+        if (viewerMemberId) {
+          markPieceAssembled(viewerMemberId)
+        }
+        playPieceLockSound(soundEnabledRef.current)
+      } catch (err) {
+        setActionNotice(err instanceof Error ? err.message : 'ፍንጩን ለቤተሰቡ ማጋራት አልተቻለም።')
+      } finally {
+        const nextPending = { ...pendingShareRef.current }
+        delete nextPending[clueId]
+        pendingShareRef.current = nextPending
+        setPendingShareClueIds(nextPending)
+      }
+    },
+    [clues, viewerMemberId, isTableUnlocked, markPieceAssembled],
+  )
+
+  const handleRevealHint = useCallback(async (nextLevel: 1 | 2 | 3) => {
+    const unlockFn = callbacksRef.current.onUnlockHint
+    if (!unlockFn) return
+    setBusyAction(`hint-${nextLevel}`)
+    setActionNotice(null)
     try {
-      await onUnlockHint(level)
-      playCardFlipSound(soundEnabled)
+      await unlockFn(nextLevel)
+      playCardFlipSound(soundEnabledRef.current)
     } catch (err) {
       setActionNotice(err instanceof Error ? err.message : 'ፍንጩን መክፈት አልተቻለም።')
     } finally {
       setBusyAction(null)
     }
-  }
+  }, [])
 
-  const handleRevealTruthTogether = async () => {
-    if (!session) return
+  const handleRequestAiNudge = useCallback(async () => {
+    if (!session || aiNudgeLoading) return
+    setAiNudgeLoading(true)
+    setAiNudgeError(null)
+    try {
+      const revealedClues = mysteryPieces
+        .filter((p) => p.clue && (boardState.assembledPieces[p.memberId] || p.clue.isSharedWithFamily))
+        .map((p) => ({
+          label: `${p.name} — ${p.clue!.title}`,
+          text: p.clue!.content,
+        }))
+
+      const activeSuspects = suspects
+        .filter((l) => boardState.suspectMarks[l.id] !== 'cleared')
+        .map((l) => l.name)
+
+      const res = await requestAiMysteryNudge({
+        mysteryTitle: session.briefingSnapshot.title,
+        setting: session.briefingSnapshot.setting,
+        centralQuestion: session.briefingSnapshot.centralQuestion,
+        revealedClues,
+        suspects: activeSuspects.length > 0 ? activeSuspects : suspects.map((l) => l.name),
+        nudgeNumber: aiNudgeCount + 1,
+        previousQuestions: aiNudgeHistoryRef.current,
+      })
+      aiNudgeHistoryRef.current = [...aiNudgeHistoryRef.current, res.nudgeQuestion].slice(-5)
+      setAiNudge(res)
+      setAiNudgeCount((c) => c + 1)
+      playCardFlipSound(soundEnabledRef.current)
+    } catch (err) {
+      setAiNudgeError(err instanceof Error ? err.message : 'የAI አስተባባሪን ማግኘት አልተቻለም።')
+    } finally {
+      setAiNudgeLoading(false)
+    }
+  }, [
+    session,
+    aiNudgeLoading,
+    mysteryPieces,
+    boardState.assembledPieces,
+    boardState.suspectMarks,
+    suspects,
+    aiNudgeCount,
+  ])
+
+  const handleRevealTruthTogether = useCallback(async () => {
+    const submitFn = callbacksRef.current.onSubmitOfficialAnswer
+    const advanceFn = callbacksRef.current.onAdvanceStage
+    if (!submitFn || !session) return
     setBusyAction('reveal-truth')
     setActionNotice(null)
+    playSuspenseBuild(soundEnabledRef.current)
     setShowUnsealCurtain(true)
-    playSuspenseBuild(soundEnabled)
-
     const revealStart = Date.now()
+
     try {
-      if (onSubmitOfficialAnswer && !isRevealed) {
-        await onSubmitOfficialAnswer({
-          rawAnswer: 'IN_PERSON_FAMILY_DISCUSSION',
-          displayAnswer: 'በአካል በቤተሰብ ውይይት የተፈታ',
-          reasoningNote: 'ቤተሰቡ ፊት ለፊት ተወያይቶ እውነቱን ገልጧል።',
-        })
-      }
-      if (onCompleteSession && session.status !== 'completed') {
+      await submitFn({
+        rawAnswer: 'IN_PERSON_FAMILY_DISCUSSION',
+        displayAnswer: 'የቤተሰብ የቃል ውይይት',
+        reasoningNote: 'በአካል ተገናኝተን ተነጋግረን እውነቱን ገልጠናል።',
+      })
+      if (advanceFn && session.currentStage < 4) {
         try {
-          await onCompleteSession()
+          await advanceFn(4)
         } catch {
           // Reveal already succeeded
         }
       }
       const elapsed = Date.now() - revealStart
-      const remaining = Math.max(0, 720 - elapsed)
+      const remaining = Math.max(0, 760 - elapsed)
       curtainTimerRef.current = window.setTimeout(() => {
-        playTruthRevealChime(soundEnabled)
+        playTruthRevealChime(soundEnabledRef.current)
         setShowUnsealCurtain(false)
         setPhase('truth')
       }, remaining)
@@ -575,25 +645,26 @@ export function MysteryQuestMemberHub({
     } finally {
       setBusyAction(null)
     }
-  }
+  }, [session])
 
-  const handleFinalizeSession = async () => {
-    if (!onCompleteSession || !session || session.status === 'completed') return
+  const handleFinalizeSession = useCallback(async () => {
+    const completeFn = callbacksRef.current.onCompleteSession
+    if (!completeFn || !session || session.status === 'completed') return
     setBusyAction('complete-session')
     setActionNotice(null)
     try {
-      await onCompleteSession()
+      await completeFn()
       completeTutorial()
-      playTruthRevealChime(soundEnabled)
+      playTruthRevealChime(soundEnabledRef.current)
       setActionNotice('የሳምንቱ ሚስጥር በቤተሰብ ታሪክ ውስጥ በተሳካ ሁኔታ ተመዝግቧል!')
     } catch (err) {
       setActionNotice(err instanceof Error ? err.message : 'ሚስጥሩን መመዝገብ አልተቻለም።')
     } finally {
       setBusyAction(null)
     }
-  }
+  }, [session, completeTutorial])
 
-  const handleRequestAiReflection = async () => {
+  const handleRequestAiReflection = useCallback(async () => {
     if (!session || aiReflectionLoading) return
     setAiReflectionLoading(true)
     setAiReflectionError(null)
@@ -605,69 +676,141 @@ export function MysteryQuestMemberHub({
         familyName,
       })
       setAiReflection(res)
-      playCardFlipSound(soundEnabled)
+      playCardFlipSound(soundEnabledRef.current)
     } catch (err) {
       setAiReflectionError(err instanceof Error ? err.message : 'አዲስ የAI ጥያቄ ማምጣት አልተቻለም።')
     } finally {
       setAiReflectionLoading(false)
     }
-  }
+  }, [session, aiReflectionLoading, solution, familyName])
 
-  const handleNavPhase = (target: QuestPhase) => {
-    if (target === 'table' && !isTableUnlocked) {
-      playHotspotPing(soundEnabled)
-      setShowGatePanel(true)
-      window.setTimeout(() => {
-        gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      }, 60)
-      return
-    }
-    if (target === 'truth' && !isRevealed) return
-    playHotspotPing(soundEnabled)
-    setPhase(target)
-  }
-
-  const handleCoachAction = (kind: QuestGuideActionKind) => {
-    playHotspotPing(soundEnabled)
-    switch (kind) {
-      case 'scroll-clue':
-        envelopeSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        break
-      case 'scroll-scene':
-        sceneSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        break
-      case 'open-gate':
+  const handleNavPhase = useCallback(
+    (target: QuestPhase) => {
+      if (target === 'table' && !isTableUnlocked) {
+        playHotspotPing(soundEnabledRef.current)
+        setPhase('clue')
         setShowGatePanel(true)
         window.setTimeout(() => {
           gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        }, 60)
-        break
-      case 'enter-table':
-        setPhase('table')
-        break
-      case 'scroll-pieces':
-        piecesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        break
-      case 'scroll-suspects':
-        suspectsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        break
-      case 'open-hints':
-        setShowStandardHints(true)
-        hintsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        break
-      case 'scroll-truth-seal':
-        truthSealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        break
-      case 'scroll-heart-deck':
-        heartDeckRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-        break
-      case 'complete-session':
-        void handleFinalizeSession()
-        break
-      default:
-        break
-    }
-  }
+        }, 80)
+        return
+      }
+      if (target === 'truth' && !isRevealed) return
+      playHotspotPing(soundEnabledRef.current)
+      setPhase(target)
+    },
+    [isTableUnlocked, isRevealed],
+  )
+
+  const handlePing = useCallback(() => {
+    playHotspotPing(soundEnabledRef.current)
+  }, [])
+
+  const handleToggleGatePanel = useCallback(() => {
+    setShowGatePanel((prev) => !prev)
+  }, [])
+
+  const handleEnterTable = useCallback(() => {
+    setPhase('table')
+  }, [])
+
+  const handleGoToTruth = useCallback(() => {
+    setPhase('truth')
+  }, [])
+
+  const handleNextQuestion = useCallback(() => {
+    playCardFlipSound(soundEnabledRef.current)
+    setBonusQuestionIndex((i) => i + 1)
+  }, [])
+
+  const handleReturnFromHistory = useCallback(() => {
+    setPhase(isRevealed ? 'truth' : isTableUnlocked ? 'table' : 'clue')
+  }, [isRevealed, isTableUnlocked])
+
+  const handleOpenWarmup = useCallback(() => {
+    playHotspotPing(soundEnabledRef.current)
+    setShowQuickGuide(false)
+    setShowWarmup(true)
+    window.setTimeout(() => {
+      document
+        .querySelector('[data-testid="mq-warmup-card"]')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 60)
+  }, [])
+
+  const handleSkipWarmup = useCallback(() => {
+    markWarmupSeen()
+    setWarmupDismissed(true)
+    setShowWarmup(false)
+  }, [])
+
+  const handleCompleteWarmup = useCallback(() => {
+    markWarmupSeen()
+    setWarmupDismissed(true)
+    setShowWarmup(false)
+    window.setTimeout(() => {
+      document
+        .querySelector('[data-testid="mq-visual-stage"], [data-testid="mq-pieces-board"]')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
+  }, [])
+
+  const handleCoachAction = useCallback(
+    (actionKind: QuestGuideActionKind) => {
+      playHotspotPing(soundEnabledRef.current)
+      const scrollToSelector = (selector: string, block: ScrollLogicalPosition = 'center') => {
+        const el = document.querySelector(selector)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block })
+        }
+      }
+
+      switch (actionKind) {
+        case 'scroll-clue':
+          scrollToSelector(
+            '[data-testid="mq-sealed-envelope"], [data-testid="mq-personal-clue-card"]',
+          )
+          break
+        case 'scroll-scene':
+          scrollToSelector('[data-testid="mq-visual-stage"]', 'start')
+          break
+        case 'open-gate':
+          setShowGatePanel(true)
+          window.setTimeout(() => {
+            gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }, 80)
+          break
+        case 'enter-table':
+          setPhase('table')
+          break
+        case 'scroll-pieces':
+          scrollToSelector('[data-testid="mq-pieces-board"]')
+          break
+        case 'scroll-suspects':
+          scrollToSelector('[data-testid="mq-suspect-board"]')
+          break
+        case 'open-hints':
+          setShowStandardHints(true)
+          window.setTimeout(() => {
+            scrollToSelector('[data-testid="mq-ai-gm-card"]')
+          }, 80)
+          break
+        case 'scroll-truth-seal':
+          scrollToSelector('[data-testid="mq-truth-seal"]')
+          break
+        case 'scroll-heart-deck':
+          scrollToSelector('[data-testid="mq-lesson-deck"]', 'start')
+          break
+        case 'complete-session':
+          void handleFinalizeSession()
+          break
+        case 'none':
+        default:
+          break
+      }
+    },
+    [handleFinalizeSession],
+  )
 
   return (
     <div
@@ -693,14 +836,14 @@ export function MysteryQuestMemberHub({
         </div>
       )}
 
-      {/* Compact Single-Row Game Header */}
+      {/* Compact Game Header */}
       <header className="mq-topbar">
         <div className="mq-topbar-left">
           {onBack && (
             <button
               type="button"
               className="mq-icon-btn"
-              onClick={onBack}
+              onClick={() => callbacksRef.current.onBack?.()}
               aria-label="ተመለስ"
               data-testid="mq-back-btn"
             >
@@ -755,54 +898,62 @@ export function MysteryQuestMemberHub({
         </div>
       </header>
 
-      {/* Instant 10-Second Visual Quick Guide Popover */}
+      {/* Host Meeting Guide & Playable Warm-Up Launcher */}
       {showQuickGuide && (
-        <section className="mq-quick-guide" data-testid="mq-quick-guide">
+        <section className="mq-quick-guide mq-host-guide" data-testid="mq-quick-guide">
           <div className="mq-quick-guide-head">
-            <h3>በ3 ቀላል እርምጃ ተጫወቱ</h3>
+            <div>
+              <span className="mq-host-kicker">የ17 ደቂቃ የቤተሰብ ስብሰባ መመሪያ</span>
+              <h3>ጨዋታውን በቀላሉ እንዴት እንጫወት?</h3>
+            </div>
             <button
               type="button"
               className="mq-icon-close"
               onClick={() => setShowQuickGuide(false)}
               aria-label="ዝጋ"
             >
-              <X size={16} />
+              <X size={15} />
             </button>
           </div>
-          <div className="mq-quick-guide-grid">
-            <div>
-              <strong>1. ፍንጭህን እይ</strong>
-              <p>ማኅተሙን ስበር — ግን በስልክ አትላከው!</p>
-            </div>
-            <div>
-              <strong>2. ቡና ላይ ተሰባሰቡ</strong>
-              <p>ፊት ለፊት ፍንጮቻችሁን አገናኝታችሁ ተጠርጣሪውን አጣሩ።</p>
-            </div>
-            <div>
-              <strong>3. እውነቱን ግለጡ</strong>
-              <p>መልሱን እዩና የልብ ውይይት አድርጉ!</p>
-            </div>
+
+          <div className="mq-host-beats">
+            {HOST_MEETING_BEATS.map((beat, idx) => (
+              <div key={beat.title} className="mq-host-beat">
+                <div className="mq-host-beat-meta">
+                  <span>{idx + 1}</span>
+                  <span>{beat.time}</span>
+                </div>
+                <strong>{beat.title}</strong>
+                <p>{beat.desc}</p>
+              </div>
+            ))}
           </div>
-          {session && phase !== 'history' && (
+
+          <div className="mq-host-rules">
+            {WARMUP_STORY.goldenRules.map((rule) => (
+              <p key={rule.step}>
+                <strong>{rule.step}. {rule.title}:</strong> {rule.body}
+              </p>
+            ))}
+          </div>
+
+          <div className="mq-host-guide-actions">
             <button
               type="button"
-              className="mq-replay-tour-btn"
-              onClick={() => {
-                restartTutorial()
-                setShowQuickGuide(false)
-              }}
-              data-testid="mq-replay-tour-btn"
+              className="mq-host-warmup-btn"
+              onClick={handleOpenWarmup}
+              data-testid="mq-open-warmup-btn"
             >
-              <Sparkles size={14} aria-hidden="true" />
-              <span>የደረጃ-በደረጃ መመሪያውን አሳይ</span>
+              <Sparkles size={15} aria-hidden="true" />
+              <span>30 ሰከንድ የሙከራ ጨዋታ ጀምር</span>
             </button>
-          )}
+          </div>
         </section>
       )}
 
-      {/* Ultra-Clean 3-Step Visual Stepper */}
+      {/* 3 Clear Phase Tabs */}
       {session && phase !== 'history' && (
-        <nav className="mq-step-bar mq-step-bar-3" aria-label="የጨዋታው 3 ደረጃዎች" data-testid="mq-stage-bar">
+        <nav className="mq-step-bar-3" aria-label="የጨዋታው 3 ደረጃዎች" data-testid="mq-stage-bar">
           <button
             type="button"
             className={`mq-step-pill ${phase === 'clue' ? 'is-active' : 'is-done'}`}
@@ -836,211 +987,105 @@ export function MysteryQuestMemberHub({
         </nav>
       )}
 
-      {/* Slim Single-Row Live Quest HUD */}
-      {questGuide && (
-        <QuestCoachBar
-          guide={questGuide}
-          tutorialCompleted={boardState.completedTutorial}
-          onTriggerAction={handleCoachAction}
-          onRestartTutorial={() => {
-            restartTutorial()
-            window.setTimeout(() => handleCoachAction(questGuide.actionKind), 60)
-          }}
-        />
-      )}
-
       {actionNotice && (
         <div className="mq-notice-bar" role="status">
           {actionNotice}
         </div>
       )}
 
-      {/* PHASE 1: Clue & Scene Discovery */}
+      {/* Playable 30-Second Warm-Up Mini-Mystery Trainer */}
+      {showWarmup && (
+        <WarmupTutorialCard
+          soundEnabled={soundEnabled}
+          onClose={() => setShowWarmup(false)}
+          onCompleteAndStart={handleCompleteWarmup}
+        />
+      )}
+
+      {/* ACT 1: Living 2D Visual Scene + Secret Clue Envelope + Meetup Gate */}
       {session && phase === 'clue' && (
         <div className="mq-view-stack" data-testid="mq-discovery-view">
-          <div ref={sceneSectionRef}>
-            <MysteryVisualStage
-              category={session.briefingSnapshot.category}
-              title={session.briefingSnapshot.title}
-              setting={`${session.briefingSnapshot.setting} · ${NATURAL_DIFFICULTY_LABELS[session.briefingSnapshot.difficulty]}`}
-              briefing={session.briefingSnapshot.briefing}
-              centralQuestion={session.briefingSnapshot.centralQuestion}
-              leads={suspects}
-              soundEnabled={soundEnabled}
-              initialInspectedIds={boardState.inspectedLeadIds}
-              onInspectLead={recordInspectedLead}
-              spotlightStep={spotlightStep}
-              onDismissSpotlight={completeTutorial}
-              hotspotSpotlightRef={hotspotSpotlightRef}
-            />
-          </div>
+          {questGuide && <QuestCoachStrip guide={questGuide} onAction={handleCoachAction} />}
 
-          <div ref={envelopeSectionRef}>
-            <SecretClueEnvelope
-              viewerName={viewerName}
-              familyName={familyName}
-              clues={myClues}
-              tableCode={myTableCode}
-              soundEnabled={soundEnabled}
-              pieceIndex={myPieceEntry?.pieceNumber ?? null}
-              totalPieces={totalPieces}
-              spark={mySpark}
-              persistedUnsealed={boardState.hasUnsealedClue}
-              onOpened={markClueUnsealed}
-              spotlightStep={spotlightStep}
-              onDismissSpotlight={completeTutorial}
-              waxSealRef={waxSealRef}
-              onProceedToTable={() => {
-                playHotspotPing(soundEnabled)
-                if (isTableUnlocked) {
-                  setPhase('table')
-                } else {
-                  setShowGatePanel(true)
-                  window.setTimeout(() => {
-                    gateSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                  }, 60)
-                }
-              }}
-            />
-          </div>
-
-          <section className="mq-meetup-door-wrap" ref={gateSectionRef} data-testid="mq-meetup-door">
-            <SpotlightBeacon
-              step={spotlightStep}
-              targetId="open-table"
-              direction="down"
-              onDismiss={completeTutorial}
-            />
-            <div className="mq-meetup-door">
-              <div className="mq-meetup-door-copy">
-                <span className="mq-meetup-icon" aria-hidden="true">
-                  <Coffee size={20} />
-                </span>
-                <div>
-                  <h3>
-                    {isTableUnlocked
-                      ? 'የቤተሰብ ጠረጴዛው ክፍት ነው!'
-                      : `🧩 ${totalPieces} ቁራጮች — ቡና ላይ ተሰባሰባችሁ?`}
-                  </h3>
-                  <p>
-                    {isTableUnlocked
-                      ? 'ሁላችሁም ተቀምጣችሁ ፍንጮቻችሁን አገናኙ።'
-                      : 'በአካል ስትገናኙ ጠረጴዛውን ክፈቱና አብራችሁ ፍቱ!'}
-                  </p>
-                </div>
+          {!showWarmup && !warmupDismissed && !boardState.completedTutorial && (
+            <section className="mq-warmup-invite" data-testid="mq-warmup-invite">
+              <div className="mq-warmup-invite-text">
+                <span className="mq-warmup-invite-kicker">ለመጀመሪያ ጊዜ? · 30 ሰከንድ</span>
+                <strong>በተግባር እንማር፡ የመጨረሻው ቡና!</strong>
+                <p>ሳይነብቡ ትንሽ እንቆቅልሽ አብረን ፈትተን የዋናውን ጨዋታ ብልሃት በፍጥነት እንያዝ።</p>
               </div>
-
-              {isTableUnlocked ? (
+              <div className="mq-warmup-invite-actions">
                 <button
-                  ref={openGateBtnRef}
                   type="button"
-                  className={`mq-game-btn mq-game-btn-gold ${
-                    spotlightStep?.targetId === 'open-table' ? 'mq-tour-target-active' : ''
-                  }`}
-                  onClick={() => {
-                    playHotspotPing(soundEnabled)
-                    setPhase('table')
-                  }}
-                  data-testid="mq-enter-table-btn"
+                  className="mq-warmup-invite-start"
+                  onClick={handleOpenWarmup}
+                  data-testid="mq-start-warmup-btn"
                 >
-                  <span>ወደ ጠረጴዛው ግባ</span>
-                  <ArrowRight size={17} />
+                  የሙከራ ጨዋታ ጀምር
                 </button>
-              ) : (
-                <button
-                  ref={openGateBtnRef}
-                  type="button"
-                  className={`mq-game-btn mq-game-btn-gold ${
-                    spotlightStep?.targetId === 'open-table' ? 'mq-tour-target-active' : ''
-                  }`}
-                  onClick={() => {
-                    playHotspotPing(soundEnabled)
-                    setShowGatePanel((prev) => !prev)
-                    setGateError(null)
-                  }}
-                  data-testid="mq-open-gate-btn"
-                >
-                  <Unlock size={17} />
-                  <span>{showGatePanel ? 'ዝጋ' : 'ጠረጴዛውን ክፈት'}</span>
-                </button>
-              )}
-            </div>
-          </section>
-
-          {showGatePanel && !isTableUnlocked && (
-            <section className="mq-gate-panel" data-testid="mq-gate-panel">
-              {canFacilitate && (
-                <div className="mq-gate-facilitator">
-                  <p>
-                    <Users size={15} /> ሁላችሁም ፊት ለፊት ከተሰባሰባችሁ ጠረጴዛውን በአንድ ንኪ ክፈት፦
-                  </p>
-                  <button
-                    type="button"
-                    className="mq-game-btn mq-game-btn-gold"
-                    disabled={busyAction !== null}
-                    onClick={() => void handleOpenTableAsFacilitator()}
-                    data-testid="mq-facilitator-unlock-btn"
-                  >
-                    <Unlock size={17} />
-                    <span>{busyAction === 'unlock-table' ? 'እየከፈተ ነው...' : 'አሁን ጠረጴዛውን ክፈት'}</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="mq-gate-handshake">
-                <h4>ወይም በ2 ጓደኞች ኮድ ክፈቱ</h4>
-                <div className="mq-code-pair">
-                  <label className="mq-code-field">
-                    <span>የአንተ ኮድ</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={effectiveCodeOne}
-                      onChange={(e) => setCodeOneInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="123"
-                      data-testid="mq-code-one-input"
-                    />
-                  </label>
-                  <label className="mq-code-field">
-                    <span>የጓደኛህ ኮድ</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={4}
-                      value={codeTwo}
-                      onChange={(e) => setCodeTwo(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      placeholder="456"
-                      data-testid="mq-code-two-input"
-                    />
-                  </label>
-                </div>
-
-                {gateError && (
-                  <p className="mq-error-msg" role="alert">
-                    {gateError}
-                  </p>
-                )}
-
                 <button
                   type="button"
-                  className="mq-game-btn mq-game-btn-emerald"
-                  disabled={busyAction !== null}
-                  onClick={() => void handleOpenTableWithHandshake()}
-                  data-testid="mq-handshake-submit-btn"
+                  className="mq-warmup-invite-skip"
+                  onClick={handleSkipWarmup}
+                  data-testid="mq-skip-warmup-btn"
                 >
-                  <KeyRound size={17} />
-                  <span>{busyAction === 'unlock-handshake' ? 'እያረጋገጠ...' : 'በኮድ ክፈት'}</span>
+                  አውቀዋለሁ
                 </button>
               </div>
             </section>
           )}
+
+          <MysteryVisualStage
+            category={session.briefingSnapshot.category}
+            title={session.briefingSnapshot.title}
+            setting={settingLabel}
+            briefing={session.briefingSnapshot.briefing}
+            centralQuestion={session.briefingSnapshot.centralQuestion}
+            leads={suspects}
+            soundEnabled={soundEnabled}
+            initialInspectedIds={boardState.inspectedLeadIds}
+            onInspectLead={recordInspectedLead}
+          />
+
+          <SecretClueEnvelope
+            viewerName={viewerName}
+            familyName={familyName}
+            clues={myClues}
+            tableCode={myTableCode}
+            soundEnabled={soundEnabled}
+            pieceIndex={myPieceEntry?.pieceNumber ?? null}
+            totalPieces={totalPieces}
+            spark={mySpark}
+            persistedUnsealed={boardState.hasUnsealedClue}
+            onOpened={markClueUnsealed}
+          />
+
+          <MeetupGatePanel
+            sessionId={session.id}
+            familyName={familyName}
+            isTableUnlocked={isTableUnlocked}
+            canFacilitate={canFacilitate}
+            hasStageAdvancer={Boolean(onAdvanceStage)}
+            viewerMemberId={viewerMemberId}
+            myTableCode={myTableCode}
+            participantMemberIds={participantMemberIds}
+            busyAction={busyAction}
+            showGatePanel={showGatePanel}
+            onToggleGatePanel={handleToggleGatePanel}
+            onEnterTable={handleEnterTable}
+            onUnlockAsFacilitator={handleOpenTableAsFacilitator}
+            onUnlockWithHandshake={handleOpenTableWithHandshake}
+            onPing={handlePing}
+            gateSectionRef={gateSectionRef}
+          />
         </div>
       )}
 
-      {/* PHASE 2: Cooperative Tabletop Deduction */}
+      {/* ACT 2: Cooperative Tabletop Deduction & Streamlined Family Clue Sharing */}
       {session && phase === 'table' && questGuide && (
-        <MysteryTableBoard
+        <div className="mq-view-stack">
+          <QuestCoachStrip guide={questGuide} onAction={handleCoachAction} />
+          <MysteryTableBoard
           session={session}
           myClues={myClues}
           mysteryPieces={mysteryPieces}
@@ -1048,9 +1093,10 @@ export function MysteryQuestMemberHub({
           assembledPieces={boardState.assembledPieces}
           suspectMarks={suspectMarks}
           rescuedClueIds={boardState.rescuedClueIds}
+          sharingSnapshot={sharingSnapshot}
+          pendingShareClueIds={pendingShareClueIds}
+          canShareWithFamily={Boolean(onShareClue)}
           readiness={questGuide.readiness}
-          timerSeconds={timerSeconds}
-          timerRunning={timerRunning}
           isRevealed={isRevealed}
           unlockedHints={unlockedHints}
           busyAction={busyAction}
@@ -1059,30 +1105,21 @@ export function MysteryQuestMemberHub({
           aiNudgeError={aiNudgeError}
           showStandardHints={showStandardHints}
           setShowStandardHints={setShowStandardHints}
-          onToggleTimer={() => setTimerRunning((v) => !v)}
-          onResetTimer={resetTimer}
           onTogglePiece={togglePiece}
+          onShareOwnClue={onShareClue ? handleShareOwnClue : undefined}
           onToggleSuspect={toggleSuspect}
           onToggleRescuedClue={toggleRescuedClue}
-          onRequestAiNudge={() => void handleRequestAiNudge()}
+          onRequestAiNudge={handleRequestAiNudge}
           onUnlockHint={onUnlockHint}
-          onRevealHint={(lvl) => void handleRevealHint(lvl)}
-          onRevealTruthTogether={() => void handleRevealTruthTogether()}
-          onGoToTruth={() => setPhase('truth')}
-          onPlayPing={() => playHotspotPing(soundEnabled)}
-          spotlightStep={spotlightStep}
-          onDismissSpotlight={completeTutorial}
-          piecesSectionRef={piecesSectionRef}
-          suspectsSectionRef={suspectsSectionRef}
-          hintsSectionRef={hintsSectionRef}
-          truthSealRef={truthSealRef}
-          firstPieceRef={firstPieceRef}
-          firstSuspectRef={firstSuspectRef}
-          truthSealBtnRef={truthSealBtnRef}
+          onRevealHint={handleRevealHint}
+          onRevealTruthTogether={handleRevealTruthTogether}
+          onGoToTruth={handleGoToTruth}
+          onPlayPing={handlePing}
         />
+        </div>
       )}
 
-      {/* PHASE 3: Truth Reveal & Heart Deck */}
+      {/* ACT 3: Truth Reveal & Heart Deck */}
       {session && phase === 'truth' && (
         <MysteryTruthDeck
           familyName={familyName}
@@ -1096,59 +1133,23 @@ export function MysteryQuestMemberHub({
           aiReflectionLoading={aiReflectionLoading}
           aiReflectionError={aiReflectionError}
           busyAction={busyAction}
-          spotlightStep={spotlightStep}
-          onDismissSpotlight={completeTutorial}
           onToggleCard={toggleHeartCard}
-          onNextQuestion={() => {
-            playCardFlipSound(soundEnabled)
-            setBonusQuestionIndex((i) => i + 1)
-          }}
-          onRequestAiReflection={() => void handleRequestAiReflection()}
+          onNextQuestion={handleNextQuestion}
+          onRequestAiReflection={handleRequestAiReflection}
           onCompleteSession={onCompleteSession ? handleFinalizeSession : undefined}
-          heartDeckRef={heartDeckRef}
         />
       )}
 
       {/* HISTORY ARCHIVE */}
       {phase === 'history' && (
-        <div className="mq-view-stack" data-testid="mq-history-view">
-          <section className="mq-history-panel">
-            <div className="mq-history-head">
-              <div>
-                <h3>
-                  {streak.badgeEmoji} የ{familyName} የተፈቱ ሚስጥሮች ({history.length})
-                </h3>
-                <p>{streak.badgeLabel}</p>
-              </div>
-              {session && (
-                <button
-                  type="button"
-                  className="mq-game-btn mq-game-btn-gold"
-                  onClick={() => setPhase(isRevealed ? 'truth' : isTableUnlocked ? 'table' : 'clue')}
-                >
-                  ወደ ጨዋታው ተመለስ
-                </button>
-              )}
-            </div>
-
-            {history.length === 0 ? (
-              <div className="mq-empty-state">
-                <p>ገና የተጠናቀቀ ሚስጥር የለም — የመጀመሪያውን ሚስጥር ዛሬ አብራችሁ ፍቱ!</p>
-              </div>
-            ) : (
-              <div className="mq-history-list">
-                {history.map((item) => (
-                  <article key={item.id} className="mq-history-card">
-                    <span className="mq-history-week">ሳምንት {item.weekNumber}</span>
-                    <h4>{item.mysteryTitle}</h4>
-                    <p>{item.correctAnswerDisplay}</p>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+        <MysteryHistoryView
+          familyName={familyName}
+          history={history}
+          streak={streak}
+          hasSession={Boolean(session)}
+          onReturnToGame={handleReturnFromHistory}
+        />
       )}
     </div>
   )
-}
+}, areMemberHubPropsEqual)

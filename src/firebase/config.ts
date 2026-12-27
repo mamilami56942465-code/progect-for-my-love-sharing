@@ -11,6 +11,7 @@ import {
   persistentMultipleTabManager,
   type Firestore,
 } from 'firebase/firestore'
+import { getStorage } from 'firebase/storage'
 import firebaseConfig from '../../firebase-applet-config.json'
 import { isOfflineOrUnavailableError } from './offlineUtils'
 
@@ -18,6 +19,7 @@ export { isOfflineOrUnavailableError }
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId
+export const FIREBASE_STORAGE_BUCKET = firebaseConfig.storageBucket
 export const BOOTSTRAPPED_LEADER_EMAIL = 'mamilami56942465@gmail.com'
 
 export const app = initializeApp(firebaseConfig)
@@ -53,6 +55,7 @@ function createResilientFirestore(): Firestore {
 
 export const db = createResilientFirestore()
 export const auth = getAuth(app)
+export const storage = getStorage(app)
 auth.useDeviceLanguage()
 
 export function createGoogleAuthProvider(options?: {

@@ -1,11 +1,9 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
-import { ArrowRight, EyeOff, KeyRound, Lock, Puzzle } from 'lucide-react'
+import { memo, useEffect, useRef, useState } from 'react'
+import { EyeOff, KeyRound, Lock, Puzzle } from 'lucide-react'
 import waxSealImg from '../../assets/images/mq_wax_seal_emblem_1797235724782.jpg'
 import { playCardFlipSound, playSuspenseBuild, playWaxSealSound } from '../gameAudio'
 import type { MemberPlayfulSpark } from '../gamePsychology'
-import type { SpotlightStep } from '../questGuide'
 import type { MysteryClueAssignmentDoc } from '../types'
-import { SpotlightBeacon } from './SpotlightBeacon'
 
 type SecretClueEnvelopeProps = {
   viewerName: string
@@ -18,15 +16,11 @@ type SecretClueEnvelopeProps = {
   spark?: MemberPlayfulSpark | null
   persistedUnsealed?: boolean
   onOpened?: () => void
-  onProceedToTable?: () => void
-  spotlightStep?: SpotlightStep | null
-  onDismissSpotlight?: () => void
-  waxSealRef?: RefObject<HTMLButtonElement | null>
 }
 
 type SealPhase = 'sealed' | 'cracking' | 'revealed'
 
-export function SecretClueEnvelope({
+export const SecretClueEnvelope = memo(function SecretClueEnvelope({
   viewerName,
   familyName,
   clues,
@@ -37,10 +31,6 @@ export function SecretClueEnvelope({
   spark,
   persistedUnsealed = false,
   onOpened,
-  onProceedToTable,
-  spotlightStep = null,
-  onDismissSpotlight,
-  waxSealRef,
 }: SecretClueEnvelopeProps) {
   const [phase, setPhase] = useState<SealPhase>(persistedUnsealed ? 'revealed' : 'sealed')
   const [sealImgFailed, setSealImgFailed] = useState(false)
@@ -64,7 +54,7 @@ export function SecretClueEnvelope({
       playWaxSealSound(soundEnabled)
       setPhase('revealed')
       onOpened?.()
-    }, 440)
+    }, 460)
   }
 
   const handleHideAgain = () => {
@@ -110,7 +100,6 @@ export function SecretClueEnvelope({
 
   const isFlipped = effectivePhase === 'revealed'
   const isCracking = effectivePhase === 'cracking'
-  const isWaxTourTarget = spotlightStep?.targetId === 'wax-seal' && !isFlipped
 
   return (
     <section
@@ -119,7 +108,7 @@ export function SecretClueEnvelope({
     >
       <div className={`mq-envelope-3d-scene ${isFlipped ? 'is-flipped' : ''}`}>
         <div className="mq-envelope-3d-inner">
-          {/* FRONT FACE — Single Clear Tactile Wax Seal */}
+          {/* FRONT FACE — Wax-Sealed Secret Letter */}
           <div
             className={`mq-envelope-face mq-envelope-front mq-sealed-card ${
               isCracking ? 'is-cracking' : ''
@@ -134,21 +123,9 @@ export function SecretClueEnvelope({
               <span className="mq-sealed-kicker">ለ {viewerName} ብቻ</span>
             </div>
 
-            {onDismissSpotlight && (
-              <SpotlightBeacon
-                step={spotlightStep}
-                targetId="wax-seal"
-                direction="down"
-                onDismiss={onDismissSpotlight}
-              />
-            )}
-
             <button
-              ref={waxSealRef}
               type="button"
-              className={`mq-wax-seal-btn ${isCracking ? 'is-cracking' : ''} ${
-                isWaxTourTarget ? 'mq-tour-target-active' : ''
-              }`}
+              className={`mq-wax-seal-btn ${isCracking ? 'is-cracking' : ''}`}
               aria-label="ማኅተሙን ክፈት"
               data-testid="mq-unseal-clue-btn"
               onClick={handleBreakSeal}
@@ -226,21 +203,9 @@ export function SecretClueEnvelope({
                 <span className="mq-brass-digits">{tableCode}</span>
               </div>
             )}
-
-            {onProceedToTable && (
-              <button
-                type="button"
-                className="mq-game-btn mq-game-btn-gold mq-letter-next-btn"
-                onClick={onProceedToTable}
-                data-testid="mq-proceed-to-table-btn"
-              >
-                <span>ወደ የቤተሰብ ጠረጴዛ ቀጥል</span>
-                <ArrowRight size={17} aria-hidden="true" />
-              </button>
-            )}
           </div>
         </div>
       </div>
     </section>
   )
-}
+})

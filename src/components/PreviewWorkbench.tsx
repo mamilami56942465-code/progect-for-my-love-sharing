@@ -237,27 +237,30 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
     const fam = initialData.families[0]
     const famMembers = initialData.members.filter((m) => m.familyId === fam.id)
     const week1 = SEASON_1_MYSTERIES[0]
-    const nowIso = '2026-10-12T08:00:00.000Z'
+    const activeWeekNumber = 2
+    const activeMystery =
+      SEASON_1_MYSTERIES.find((m) => m.weekSuggestion === activeWeekNumber) ?? SEASON_1_MYSTERIES[0]
+    const nowIso = '2026-10-19T08:00:00.000Z'
     const plan = distributeCluesAndRoles({
-      clues: week1.clues,
+      clues: activeMystery.clues,
       participants: famMembers.map((m) => ({ memberId: m.id, fullName: m.fullName })),
-      weekNumber: 1,
+      weekNumber: activeWeekNumber,
       extraContext: {
-        fallbackClue: week1.fallbackClue,
-        investigationLeads: week1.investigationLeads,
-        stageNotes: week1.stageNotes,
-        setting: week1.setting,
-        centralQuestion: week1.centralQuestion,
+        fallbackClue: activeMystery.fallbackClue,
+        investigationLeads: activeMystery.investigationLeads,
+        stageNotes: activeMystery.stageNotes,
+        setting: activeMystery.setting,
+        centralQuestion: activeMystery.centralQuestion,
       },
     })
     const viewerMember = initialData.members[1]
     const session: MysterySessionDoc = {
-      id: 'mqs_preview_w1',
+      id: 'mqs_preview_w2',
       seasonId: DEFAULT_SEASON_1_SEED.id,
       seasonNumber: 1,
-      weekNumber: 1,
-      mysteryId: week1.id,
-      contentVersion: week1.version,
+      weekNumber: activeWeekNumber,
+      mysteryId: activeMystery.id,
+      contentVersion: activeMystery.version,
       familyId: fam.id,
       familyName: fam.name,
       meetingDate: todayAddisIsoDate(),
@@ -268,10 +271,10 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       representativeName: viewerMember.fullName,
       participantMemberIds: famMembers.map((m) => m.id),
       totalCluesCount: plan.assignments.length,
-      sharedCluesCount: 1,
+      sharedCluesCount: 0,
       answerSalt: 'preview-salt',
       acceptedAnswerHashes: [],
-      briefingSnapshot: buildFrozenBriefingSnapshot(week1),
+      briefingSnapshot: buildFrozenBriefingSnapshot(activeMystery),
       submittedAt: null,
       submittedByUid: null,
       submittedByName: null,
@@ -306,12 +309,33 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
     const solution: MysterySolutionDoc = {
       sessionId: session.id,
       familyId: fam.id,
-      mysteryId: week1.id,
-      contentVersion: week1.version,
-      solution: week1.solution,
+      mysteryId: activeMystery.id,
+      contentVersion: activeMystery.version,
+      solution: activeMystery.solution,
       createdAt: nowIso,
     }
     const priorHistory: MysteryHistoryDoc[] = [
+      {
+        id: 'mqh_preview_w1',
+        sessionId: 'mqs_preview_w1',
+        seasonId: DEFAULT_SEASON_1_SEED.id,
+        seasonNumber: 1,
+        weekNumber: 1,
+        mysteryId: week1.id,
+        mysteryTitle: week1.title,
+        category: week1.category,
+        contentVersion: week1.version,
+        familyId: fam.id,
+        familyName: fam.name,
+        meetingDate: '2026-10-12',
+        isCorrect: true,
+        hintsUsed: 1,
+        participantCount: famMembers.length,
+        cluesSharedCount: famMembers.length,
+        submittedAnswerDisplay: week1.answer.correctAnswer,
+        correctAnswerDisplay: week1.answer.correctAnswer,
+        completedAt: '2026-10-12T18:30:00.000Z',
+      },
       {
         id: 'mqh_preview_pilot',
         sessionId: 'mqs_preview_pilot',
@@ -335,7 +359,7 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       },
     ]
     const campusBoard: MysteryCampusFamilyCardDoc[] = initialData.families.map((f, idx) => {
-      const mForFam = SEASON_1_MYSTERIES[idx % 3] ?? week1
+      const mForFam = idx === 0 ? activeMystery : (SEASON_1_MYSTERIES[idx % 3] ?? activeMystery)
       const isGroup1 = idx === 0
       const isSolvedDemo = idx === 1
       return {
@@ -343,15 +367,15 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
         familyId: f.id,
         familyName: f.name,
         activeSessionId: isGroup1 ? session.id : `mqs_preview_f${idx + 1}`,
-        activeWeekNumber: 1,
-        activeMysteryTitle: isGroup1 ? week1.title : mForFam.title,
-        activeCategory: isGroup1 ? week1.category : mForFam.category,
+        activeWeekNumber: activeWeekNumber,
+        activeMysteryTitle: mForFam.title,
+        activeCategory: mForFam.category,
         status: isSolvedDemo ? 'completed' : 'active',
         currentStage: isSolvedDemo ? 4 : isGroup1 ? 1 : ((idx % 3) + 1 as 1 | 2 | 3),
-        sharedCluesCount: isSolvedDemo ? 4 : isGroup1 ? 1 : Math.min(4, idx + 1),
+        sharedCluesCount: isSolvedDemo ? 4 : isGroup1 ? 0 : Math.min(4, idx + 1),
         totalCluesCount: 4,
         solvedCount: isSolvedDemo ? 2 : isGroup1 ? 1 : idx % 2,
-        lastSolvedTitle: isSolvedDemo ? mForFam.title : isGroup1 ? 'የሙከራ ጨዋታ፡ የተጋራው ፋኖስ' : null,
+        lastSolvedTitle: isSolvedDemo ? mForFam.title : isGroup1 ? week1.title : null,
         cheerCount: 3 + (idx % 4),
         updatedAt: nowIso,
       }
@@ -366,7 +390,7 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
         toFamilyId: 'all',
         toFamilyName: 'ለሁሉም የፍቅር ማካፈል ቤተሰቦች',
         kind: 'celebration',
-        message: 'ቡድን 2 የሳምንት 1 ሚስጥርን ከእራት በኋላ አብረን ፈታነው (መልሱን ሳንናገር 😉)! ለሁሉም ቤተሰቦች መልካም ጨዋታ!',
+        message: 'ቡድን 2 የሳምንት 1 ሚስጥርን ከእራት በኋላ አብረን ፈታነው (መልሱን ሳንናገር 😉)! ለሳምንት 2 ዝግጁ ነን!',
         createdAt: '2026-10-12T17:15:00.000Z',
       },
       {
@@ -389,7 +413,7 @@ export function PreviewWorkbench({ role }: { role: PreviewRole }) {
       priorHistory,
       campusBoard,
       campusCheers,
-      canonicalAnswer: week1.answer.correctAnswer,
+      canonicalAnswer: activeMystery.answer.correctAnswer,
     }
   }, [initialData])
 

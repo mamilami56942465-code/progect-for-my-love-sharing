@@ -278,7 +278,7 @@ export function computeQuestGuideState(input: QuestGuideInput): QuestGuideSnapsh
     }
   }
 
-  // Phase 1: Discovery before Table is entered
+  // Phase 1: Private Discovery (1. Unseal Clue -> 2. Inspect Visual Stage -> 3. Open Table)
   if (input.phase === 'clue' || !input.isTableUnlocked) {
     if (input.hasPersonalClues && !input.hasUnsealedClue) {
       return {
@@ -287,11 +287,10 @@ export function computeQuestGuideState(input: QuestGuideInput): QuestGuideSnapsh
         totalSteps,
         progressPct: 14,
         badgeLabel: 'ደረጃ 1/7 · ማኅተም ስበር',
-        headline: 'መጀመሪያ የራስህን የምስጢር ፖስታ ክፈት!',
-        instruction:
-          'ወደ ታች ሸብልለህ ወርቃማውን ክብ ማኅተም ንካው — ግን ፍንጭህን በTelegram ወይም በስልክ አትላክ!',
-        whyTip: 'እያንዳንዱ አባል የተለየ አንድ ቁራጭ ይዟል። ፊት ለፊት ስትነጋገሩ ብቻ ነው ሚስጥሩ የሚፈታው።',
-        actionLabel: 'ወደ ፖስታዬ ሂድ',
+        headline: 'የራስህን የምስጢር ፖስታ ክፈት!',
+        instruction: 'ወርቃማውን ሰም ማኅተም ንካው — ግን ፍንጭህን በስልክ አትላክ!',
+        whyTip: 'እያንዳንዱ አባል የተለየ አንድ ቁራጭ ይዟል።',
+        actionLabel: 'ወደ ማኅተሙ ሂድ',
         actionKind: 'scroll-clue',
         isCelebration: false,
         readiness,
@@ -305,11 +304,10 @@ export function computeQuestGuideState(input: QuestGuideInput): QuestGuideSnapsh
         totalSteps,
         progressPct: 28,
         badgeLabel: 'ደረጃ 2/7 · ቦታውን መርምር',
-        headline: 'ምስሉ ላይ ያሉትን ወርቃማ ነጥቦች ንካና መርምር!',
-        instruction:
-          'በላይኛው ስዕል ላይ የሚያበሩትን ክብ ነጥቦች ነክተህ ተጠርጣሪዎቹንና ቦታውን ተዋወቅ።',
-        whyTip: 'ተጠርጣሪዎቹን አስቀድመህ ስታውቅ፣ ቡና ላይ የጓደኞችህ ፍንጭ ወዲያው ይገጣጠምልሃል።',
-        actionLabel: 'ምስሉን መርምር',
+        headline: 'ምስሉ ላይ የሚያበራ ነጥብ ንካ!',
+        instruction: 'ምስሉ ላይ የሚያበሩትን ሰዎችና ዕቃዎች ነክተህ ታሪኩን ተዋወቅ።',
+        whyTip: 'ተጠርጣሪዎቹን ስታይ ቡና ላይ የጓደኞችህ ፍንጭ ወዲያው ይገጣጠማል።',
+        actionLabel: 'ወደ ምስሉ ሂድ',
         actionKind: 'scroll-scene',
         isCelebration: false,
         readiness,
@@ -323,13 +321,13 @@ export function computeQuestGuideState(input: QuestGuideInput): QuestGuideSnapsh
       progressPct: 42,
       badgeLabel: 'ደረጃ 3/7 · ጠረጴዛ ክፈት',
       headline: input.isTableUnlocked
-        ? 'ጠረጴዛው ተከፍቷል — አሁን ከቤተሰብህ ጋር ግባ!'
+        ? 'ጠረጴዛው ተከፍቷል — አሁን ከቤተሰብ ጋር ግባ!'
         : 'ቡና ላይ ተገናኛችሁ? የቤተሰብ ጠረጴዛውን ክፈቱ!',
       instruction: input.isTableUnlocked
         ? 'ወደ የጋራ ጠረጴዛው ገብተህ የጓደኞችህን ፍንጭ አዳምጥ።'
-        : 'አብሮህ ያለውን የአንድ ጓደኛህን ባለ 2 አሃዝ ኮድ አስገብተህ (ወይም በወላጅ/መሪ ንኪ) ጠረጴዛውን ክፈት።',
-      whyTip: 'ጠረጴዛው የሚከፈተው ሰዎች በአካል አንድ ላይ ሲቀመጡ ብቻ ነው — ጨዋታው ሕያው የሚሆነው እዚያ ነው!',
-      actionLabel: input.isTableUnlocked ? 'ወደ ጠረጴዛው ግባ' : 'ጠረጴዛውን ክፈት',
+        : 'የጓደኛህን ባለ 2 አሃዝ ኮድ አስገብተህ (ወይም በወላጅ ንኪ) ጠረጴዛውን ክፈት።',
+      whyTip: 'ጨዋታው ሕያው የሚሆነው ሰዎች በአካል አንድ ላይ ሲቀመጡ ብቻ ነው!',
+      actionLabel: input.isTableUnlocked ? 'ወደ ጠረጴዛ ግባ' : 'ጠረጴዛ ክፈት',
       actionKind: input.isTableUnlocked ? 'enter-table' : 'open-gate',
       isCelebration: false,
       readiness,
@@ -406,134 +404,5 @@ export function computeQuestGuideState(input: QuestGuideInput): QuestGuideSnapsh
     isCelebration: true,
     readiness,
   }
-}
-
-export type SpotlightTargetId =
-  | 'wax-seal'
-  | 'hotspot-0'
-  | 'open-table'
-  | 'first-piece'
-  | 'first-suspect'
-  | 'truth-seal'
-  | 'heart-card'
-
-export type SpotlightStep = {
-  targetId: SpotlightTargetId
-  stepNumber: number
-  totalSteps: number
-  title: string
-  whatItDoes: string
-  tapHint: string
-}
-
-export type SpotlightInput = {
-  phase: QuestPhase
-  tutorialCompleted: boolean
-  isTableUnlocked: boolean
-  isRevealed: boolean
-  hasPersonalClues: boolean
-  hasUnsealedClue: boolean
-  inspectedHotspotCount: number
-  totalHotspots: number
-  assembledCount: number
-  totalPieces: number
-  markedSuspectsCount: number
-  openedHeartCardsCount: number
-  totalHeartCards: number
-}
-
-/**
- * First-time interactive "tap this actual button" spotlight guide.
- * Points directly at the exact control on screen, explains what it does
- * in 1 crisp sentence, and advances automatically as the user plays.
- */
-export function computeSpotlightStep(input: SpotlightInput): SpotlightStep | null {
-  if (input.tutorialCompleted || input.phase === 'history') return null
-
-  const totalSteps = 7
-
-  // Phase 1: Private Discovery
-  if (input.phase === 'clue' && !input.isTableUnlocked) {
-    if (input.hasPersonalClues && !input.hasUnsealedClue) {
-      return {
-        targetId: 'wax-seal',
-        stepNumber: 1,
-        totalSteps,
-        title: 'መጀመሪያ ይህን ማኅተም ንካ!',
-        whatItDoes: 'የአንተን ብቻ 1 ሚስጥር ፍንጭ ይከፍታል። በስልክ አትላክ — ቡና ላይ በድምፅ ታነበዋለህ!',
-        tapHint: 'ቀይ ማኅተሙን ንካ',
-      }
-    }
-
-    if (input.totalHotspots > 0 && input.inspectedHotspotCount === 0) {
-      return {
-        targetId: 'hotspot-0',
-        stepNumber: 2,
-        totalSteps,
-        title: 'ምስሉ ላይ የሚያበራውን ነጥብ ንካ',
-        whatItDoes: 'የታሪኩን ተጠርጣሪዎችና ቦታ በአጭሩ ያሳይሃል — ፍንጮችን ለማገናኘት ይረዳል።',
-        tapHint: 'ክብ ነጥቡን ንካ',
-      }
-    }
-
-    return {
-      targetId: 'open-table',
-      stepNumber: 3,
-      totalSteps,
-      title: 'ቡና ላይ ስትገናኙ ይህን ንኩ',
-      whatItDoes: 'ሁላችሁም ፍንጮቻችሁን አንድ ላይ የምታገናኙበትን የጋራ ጠረጴዛ ይከፍታል።',
-      tapHint: '«ጠረጴዛውን ክፈት» ንካ',
-    }
-  }
-
-  // Phase 2: Live Coffee Table
-  if (input.phase === 'table' && !input.isRevealed) {
-    if (input.totalPieces > 0 && input.assembledCount === 0) {
-      return {
-        targetId: 'first-piece',
-        stepNumber: 4,
-        totalSteps,
-        title: 'አባል ፍንጩን ሲናገር ስሙን ንኩ',
-        whatItDoes: 'ማን እንደተናገረ ይመዘግባል፤ ያልመጣ አባል ካለም ፍንጩን ከታች መክፈት ያስችላል።',
-        tapHint: 'የመጀመሪያውን ስም ንካ',
-      }
-    }
-
-    if (input.totalHotspots > 0 && input.markedSuspectsCount === 0) {
-      return {
-        targetId: 'first-suspect',
-        stepNumber: 5,
-        totalSteps,
-        title: 'ተጠርጣሪውን እዚህ አጣሩ',
-        whatItDoes: 'ስትነኩት «ተጠርጣሪ» ወይም «ነፃ» እያለ ትክክለኛውን መልስ በቀላሉ ያሳያል።',
-        tapHint: 'አንዱን ካርድ ንካ',
-      }
-    }
-
-    return {
-      targetId: 'truth-seal',
-      stepNumber: 6,
-      totalSteps,
-      title: 'መልሱ ላይ ስትስማሙ ይህን ንኩ',
-      whatItDoes: 'ቤተሰቡ መልሱን በድምፅ ከተናገረ በኋላ ትክክለኛውን ታሪክና የልብ ውይይት ይከፍታል።',
-      tapHint: '«እውነቱን ግለጥ!» ንካ',
-    }
-  }
-
-  // Phase 3: Truth & Heart Cards
-  if (input.phase === 'truth' || input.isRevealed) {
-    if (input.totalHeartCards > 0 && input.openedHeartCardsCount < input.totalHeartCards) {
-      return {
-        targetId: 'heart-card',
-        stepNumber: 7,
-        totalSteps,
-        title: 'የልብ ውይይት ካርዱን ንኩ',
-        whatItDoes: 'እያንዳንዱን ካርድ እየገለበጣችሁ የቃሉን ጥያቄና ጸሎቱን አብራችሁ ተወያዩ።',
-        tapHint: 'የተዘጋውን ካርድ ንካ',
-      }
-    }
-  }
-
-  return null
 }
 

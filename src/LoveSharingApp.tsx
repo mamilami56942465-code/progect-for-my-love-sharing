@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { AuthProvider, useAuth } from './firebase/authContext'
 import { extractUserFacingError } from './firebase/errorHandler'
+import { MomentsFeedView } from './moments/components/MomentsFeedView'
+import { LeaderMomentsView } from './moments/components/LeaderMomentsView'
 import {
   addMemberRecord,
   approveOrUpdateUserAccess,
@@ -152,6 +155,10 @@ function AuthenticatedWorkspace() {
   } = useAuth()
 
   const [activeTab, setActiveTab] = useState<LeaderTab>('overview')
+  const [showMomentsFront, setShowMomentsFront] = useState(() => {
+    if (typeof window === 'undefined') return true
+    return new URLSearchParams(window.location.search).get('view') !== 'portal'
+  })
   const [workspace, setWorkspace] = useState<LeaderWorkspaceData | null>(null)
   const [portal, setPortal] = useState<MemberPortalData | null>(null)
   const [activeMemberCode, setActiveMemberCode] = useState<string | null>(readSavedMemberCode)
@@ -441,6 +448,11 @@ function AuthenticatedWorkspace() {
   const memberMysteryFamilyId =
     profile?.memberFamilyId ?? portal?.ownFamily?.id ?? profile?.parentFamilyIds?.[0] ?? null
 
+  const memberPortalFamilyMembers = useMemo(
+    () => (portal?.familyPeers ?? []).map((m) => ({ memberId: m.id, fullName: m.fullName })),
+    [portal?.familyPeers],
+  )
+
   useEffect(() => {
     if (!isMemberOrParentActive || !profileUid || !memberMysteryFamilyId) return
     const unsub = subscribeMemberMysteryPortal(
@@ -480,19 +492,77 @@ function AuthenticatedWorkspace() {
     setCodeError('')
   }
 
+  const viewerDisplayName = profile?.displayName ?? codePortal?.fullName ?? ''
+  const viewerFamilyLabel = portal?.ownFamily?.name ?? codePortal?.familyName ?? null
+  const viewerFamilyOptions = useMemo(() => {
+    if (!workspace) return undefined
+    const names = workspace.families.filter((f) => f.status === 'active').map((f) => f.name)
+    return ['All Families', ...names]
+  }, [workspace])
+
+  if (showMomentsFront) {
+    const portalLabel = isLeaderActive
+      ? 'Leader'
+      : (isMemberOrParentActive && profile) || codePortal
+        ? 'My Portal'
+        : 'Portal'
+    const authorKind = isLeaderActive
+      ? 'leader'
+      : codePortal
+        ? codePortal.isFamilyParent
+          ? 'parent'
+          : 'portal'
+        : profile && profile.parentFamilyIds.length > 0
+          ? 'parent'
+          : 'member'
+
+    return (
+      <MomentsFeedView
+        portalLabel={portalLabel}
+        canPublishToCloud={Boolean(firebaseUser?.emailVerified)}
+        isLeader={isLeaderActive}
+        viewerDisplayName={viewerDisplayName}
+        viewerFamilyLabel={viewerFamilyLabel}
+        viewerMemberCode={codePortal?.code ?? null}
+        viewerMemberId={profile?.memberId ?? codePortal?.memberId ?? null}
+        authorKind={authorKind}
+        familyOptions={viewerFamilyOptions}
+        onOpenPortal={() => setShowMomentsFront(false)}
+        onRequestGoogleSignIn={() => setShowMomentsFront(false)}
+      />
+    )
+  }
+
+  const returnToMomentsBar = (
+    <div className="mm-portal-return-bar">
+      <button
+        type="button"
+        className="mm-portal-return-btn"
+        onClick={() => setShowMomentsFront(true)}
+      >
+        <ArrowLeft size={16} aria-hidden="true" />
+        <span>Back to Moments</span>
+      </button>
+      <span className="mm-portal-return-hint">Love Sharing · Portal</span>
+    </div>
+  )
+
   if (loading) {
     return (
-      <main className="ls-auth-shell" aria-busy="true">
-        <section className="ls-auth-card">
-          <div className="ls-auth-brand">
-            <img src="/pwa-192x192.png" alt="Love Sharing" className="ls-brand-icon" />
-            <div>
-              <h1 className="ls-auth-title">Love Sharing</h1>
-              <p className="ls-auth-sub">Loading…</p>
+      <>
+        {returnToMomentsBar}
+        <main className="ls-auth-shell" aria-busy="true">
+          <section className="ls-auth-card">
+            <div className="ls-auth-brand">
+              <img src="/pwa-192x192.png" alt="Love Sharing" className="ls-brand-icon" />
+              <div>
+                <h1 className="ls-auth-title">Love Sharing</h1>
+                <p className="ls-auth-sub">Loading…</p>
+              </div>
             </div>
-          </div>
-        </section>
-      </main>
+          </section>
+        </main>
+      </>
     )
   }
 
@@ -526,7 +596,9 @@ function AuthenticatedWorkspace() {
     const actorProof = { memberCode: codePortal.code, memberId: codePortal.memberId }
 
     return (
-      <CodeMemberProfileView
+      <>
+        {returnToMomentsBar}
+        <CodeMemberProfileView
         portal={codePortal}
         onUpdatePhoto={async (photoDataUrl) => {
           await updateMemberPortalPhoto(codePortal.code, photoDataUrl)
@@ -760,35 +832,42 @@ function AuthenticatedWorkspace() {
             />
           ) : null
         }
-      />
+        />
+      </>
     )
   }
 
   if (!firebaseUser) {
     return (
-      <AuthScreen
-        authError={authError}
-        codeError={codeError}
-        codeBusy={codeBusy}
-        onMemberCodeSubmit={handleMemberCodeSubmit}
-        onGoogleSignIn={signInWithGoogle}
-        onGoogleRedirectSignIn={signInWithGoogleRedirect}
-      />
+      <>
+        {returnToMomentsBar}
+        <AuthScreen
+          authError={authError}
+          codeError={codeError}
+          codeBusy={codeBusy}
+          onMemberCodeSubmit={handleMemberCodeSubmit}
+          onGoogleSignIn={signInWithGoogle}
+          onGoogleRedirectSignIn={signInWithGoogleRedirect}
+        />
+      </>
     )
   }
 
   if (!firebaseUser.emailVerified || !profile || profile.status !== 'active') {
     return (
-      <AccessPendingScreen
-        email={firebaseUser.email ?? ''}
-        emailVerified={firebaseUser.emailVerified}
-        profile={profile}
-        authError={authError}
-        canInitializeFirstLeader={canInitializeFirstLeader}
-        onInitializeFirstLeader={initializeAsFirstLeader}
-        onClaimInvitation={claimInvitationCode}
-        onSignOut={signOut}
-      />
+      <>
+        {returnToMomentsBar}
+        <AccessPendingScreen
+          email={firebaseUser.email ?? ''}
+          emailVerified={firebaseUser.emailVerified}
+          profile={profile}
+          authError={authError}
+          canInitializeFirstLeader={canInitializeFirstLeader}
+          onInitializeFirstLeader={initializeAsFirstLeader}
+          onClaimInvitation={claimInvitationCode}
+          onSignOut={signOut}
+        />
+      </>
     )
   }
 
@@ -816,7 +895,9 @@ function AuthenticatedWorkspace() {
     )
 
     return (
-      <MemberPortalView
+      <>
+        {returnToMomentsBar}
+        <MemberPortalView
         profile={profile}
         portal={portal}
         onSignOut={signOut}
@@ -849,7 +930,7 @@ function AuthenticatedWorkspace() {
               viewerName={portal.ownMember?.fullName ?? profile.displayName}
               viewerIsFamilyParent={viewerIsFamilyParent}
               viewerIsLeader={false}
-              familyMembers={portal.familyPeers.map((m) => ({ memberId: m.id, fullName: m.fullName }))}
+              familyMembers={memberPortalFamilyMembers}
               initialTab={memberMysteryInitialTab}
               session={memberMystery.activeSession}
               clues={memberMystery.clues}
@@ -919,7 +1000,8 @@ function AuthenticatedWorkspace() {
             />
           ) : null
         }
-      />
+        />
+      </>
     )
   }
 
@@ -968,6 +1050,7 @@ function AuthenticatedWorkspace() {
         setDataError('')
       }}
       onSignOut={signOut}
+      onBackToMoments={() => setShowMomentsFront(true)}
     >
       {!workspace ? (
         <section className="ls-sheet">
@@ -1330,6 +1413,15 @@ function AuthenticatedWorkspace() {
                   `ማበረታቻ ለ${payload.toFamilyName} ተልኳል።`,
                 )
               }}
+            />
+          ) : null}
+
+          {activeTab === 'moments' ? (
+            <LeaderMomentsView
+              leaderName={profile.displayName || 'Leadership Team'}
+              familyNames={workspace.families.filter((f) => f.status === 'active').map((f) => f.name)}
+              onBackToFeed={() => setShowMomentsFront(true)}
+              onFeedback={(msg) => setFeedback(msg)}
             />
           ) : null}
 

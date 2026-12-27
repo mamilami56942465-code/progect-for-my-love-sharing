@@ -30,7 +30,9 @@ export type LocalInstantBundle = {
   campusCheers: MysteryCampusCheerDoc[]
 }
 
-const STORAGE_PREFIX = 'mq_instant_am_v5_'
+export const DEFAULT_ACTIVE_WEEK_NUMBER = 2
+
+const STORAGE_PREFIX = 'mq_instant_am_v6_'
 
 function storageKey(familyId: string): string {
   return `${STORAGE_PREFIX}${familyId}`
@@ -57,7 +59,7 @@ export async function loadOrCreateInstantLocalBundle(params: {
     // Ignore storage access errors and construct fresh bundle
   }
 
-  const weekNum = params.weekNumber ?? 1
+  const weekNum = params.weekNumber ?? DEFAULT_ACTIVE_WEEK_NUMBER
   const mystery =
     SEASON_1_MYSTERIES.find((m) => m.weekSuggestion === weekNum) ?? SEASON_1_MYSTERIES[0]
   const nowIso = new Date().toISOString()

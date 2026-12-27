@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import './styles/workspace.css'
 import './mysteryQuest/styles/mysteryQuest.css'
+import './moments/styles/moments.css'
 import { ErrorBoundary } from './firebase/errorHandler'
 import { LoveSharingApp } from './LoveSharingApp'
 

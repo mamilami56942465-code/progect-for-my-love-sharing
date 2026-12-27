@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import {
   CalendarCheck,
   Compass,
+  Film,
   Home,
   LayoutGrid,
   LogOut,
@@ -17,6 +18,7 @@ export type LeaderTab =
   | 'families'
   | 'activities'
   | 'mystery'
+  | 'moments'
   | 'continuity'
 
 const NAV_ITEMS: Array<{
@@ -30,6 +32,7 @@ const NAV_ITEMS: Array<{
   { id: 'families', label: 'Families', shortLabel: 'Families', icon: Home },
   { id: 'activities', label: 'Activities', shortLabel: 'Events', icon: CalendarCheck },
   { id: 'mystery', label: 'Mystery Quest', shortLabel: 'Quest', icon: Compass },
+  { id: 'moments', label: 'Moments', shortLabel: 'Moments', icon: Film },
   { id: 'continuity', label: 'Access', shortLabel: 'Access', icon: Shield },
 ]
 
@@ -41,6 +44,7 @@ type LeaderShellProps = {
   feedback?: string
   onDismissFeedback?: () => void
   onSignOut: () => Promise<void>
+  onBackToMoments?: () => void
   previewBanner?: string
   children: ReactNode
 }
@@ -53,6 +57,7 @@ export function LeaderShell({
   feedback,
   onDismissFeedback,
   onSignOut,
+  onBackToMoments,
   previewBanner,
   children,
 }: LeaderShellProps) {
@@ -94,6 +99,16 @@ export function LeaderShell({
             <p className="ls-user-email">{leaderEmail}</p>
           </div>
           <PWAInstallButton variant="compact" fullWidth />
+          {onBackToMoments ? (
+            <button
+              type="button"
+              className="ls-btn ls-btn-ghost ls-btn-sm ls-btn-full"
+              onClick={onBackToMoments}
+            >
+              <Film size={15} aria-hidden="true" />
+              <span>View Moments</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="ls-btn ls-btn-ghost ls-btn-sm ls-btn-full"
@@ -118,6 +133,14 @@ export function LeaderShell({
             <h1 className="ls-page-title">{activeMeta.label}</h1>
           </div>
           <div className="ls-topbar-actions ls-mobile-only">
+            <button
+              type="button"
+              className="ls-icon-btn"
+              onClick={() => onSelectTab('moments')}
+              aria-label="Moderate Moments"
+            >
+              <Film size={18} aria-hidden="true" />
+            </button>
             <PWAInstallButton variant="compact" />
             <button
               type="button"
@@ -150,7 +173,7 @@ export function LeaderShell({
       </div>
 
       <nav className="ls-bottom-nav" aria-label="Mobile navigation">
-        {NAV_ITEMS.map((item) => {
+        {NAV_ITEMS.filter((item) => item.id !== 'moments' && item.id !== 'continuity').map((item) => {
           const Icon = item.icon
           const active = item.id === activeTab
           return (

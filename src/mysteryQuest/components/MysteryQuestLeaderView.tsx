@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
   BookOpen,
@@ -36,6 +36,7 @@ import {
   validateMysteryDefinition,
 } from '../engine'
 import { auditMysteryBalance, buildDefinitionFromAiPayload } from '../gamePsychology'
+import { computeNextUnlaunchedWeek } from '../warmupMystery'
 import {
   MYSTERY_CATEGORY_LABELS,
   MYSTERY_DIFFICULTY_LABELS,
@@ -184,10 +185,8 @@ export function MysteryQuestLeaderView({
 
   // 1-Click All-Family Weekly Launcher state
   const [batchMode, setBatchMode] = useState<MysteryDistributionMode>('same-for-all')
-  const [batchWeek, setBatchWeek] = useState(() => {
-    const maxWeek = sessions.reduce((acc, s) => Math.max(acc, s.weekNumber), 0)
-    return Math.min(52, maxWeek + 1)
-  })
+  const [batchWeek, setBatchWeek] = useState(() => computeNextUnlaunchedWeek(sessions, 52))
+  const batchWeekTouchedRef = useRef(false)
   const [batchDate, setBatchDate] = useState(() => new Date().toISOString().slice(0, 10))
   const [batchMysteryId, setBatchMysteryId] = useState('')
 
@@ -327,6 +326,20 @@ export function MysteryQuestLeaderView({
       },
     [scheduleSeasonId, seasons],
   )
+
+  useEffect(() => {
+    if (batchWeekTouchedRef.current) return
+    const nextWeek = computeNextUnlaunchedWeek(sessions, activeSeason.totalWeeks)
+    setBatchWeek(nextWeek)
+  }, [sessions, activeSeason.totalWeeks])
+
+  const selectedBatchMystery = useMemo(() => {
+    if (batchMysteryId) {
+      const explicit = library.find((m) => m.id === batchMysteryId)
+      if (explicit) return explicit
+    }
+    return library.find((m) => m.weekSuggestion === batchWeek) ?? library[0] ?? null
+  }, [batchMysteryId, batchWeek, library])
 
   const selectedFamily = useMemo(
     () => families.find((f) => f.id === scheduleFamilyId) ?? families[0] ?? null,
@@ -1034,7 +1047,15 @@ export function MysteryQuestLeaderView({
                         max={activeSeason.totalWeeks}
                         className="mq-input"
                         value={batchWeek}
-                        onChange={(e) => setBatchWeek(Math.max(1, Number(e.target.value) || 1))}
+                        onChange={(e) => {
+                          batchWeekTouchedRef.current = true
+                          const nextVal = Math.max(
+                            1,
+                            Math.min(activeSeason.totalWeeks, Number(e.target.value) || 1),
+                          )
+                          setBatchWeek(nextVal)
+                          setBatchMysteryId('')
+                        }}
                       />
                     </div>
                     <div>
@@ -1080,6 +1101,25 @@ export function MysteryQuestLeaderView({
                             </option>
                           ))}
                       </select>
+                    </div>
+                  )}
+
+                  {batchMode === 'same-for-all' && selectedBatchMystery && (
+                    <div
+                      className="mq-launch-preview"
+                      data-testid="mq-batch-mystery-preview"
+                    >
+                      <div className="mq-launch-preview-meta">
+                        <span>ሳምንት {batchWeek}</span>
+                        <span>·</span>
+                        <span>{MYSTERY_CATEGORY_LABELS[selectedBatchMystery.category]}</span>
+                        <span>·</span>
+                        <span>{MYSTERY_DIFFICULTY_LABELS[selectedBatchMystery.difficulty]}</span>
+                        <span>·</span>
+                        <span>{selectedBatchMystery.clues.length} ፍንጮች</span>
+                      </div>
+                      <strong>{selectedBatchMystery.title}</strong>
+                      <p>{selectedBatchMystery.subtitle}</p>
                     </div>
                   )}
 

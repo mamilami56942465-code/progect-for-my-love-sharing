@@ -5,6 +5,19 @@ import express from 'express'
 import { createAiMysteryRouter } from './server/aiMysteryRouter.ts'
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)))
+if (!process.env.GEMINI_API_KEY?.trim() && typeof process.loadEnvFile === 'function') {
+  for (const envName of ['.env.local', '.env']) {
+    const envPath = resolve(root, envName)
+    if (existsSync(envPath)) {
+      try {
+        process.loadEnvFile(envPath)
+      } catch {
+        // Ignore malformed optional local env file
+      }
+    }
+  }
+}
+
 const distRoot = resolve(root, 'dist')
 const port = Number(process.env.PORT ?? 3000)
 const isProd = process.env.NODE_ENV === 'production'

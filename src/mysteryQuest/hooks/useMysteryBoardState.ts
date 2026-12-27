@@ -14,25 +14,16 @@ import {
   type PersistedMysteryBoardState,
 } from '../questGuide'
 
-const TIMER_DEFAULT_SECONDS = 5 * 60
-
-export function formatTimerClock(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds))
-  const m = Math.floor(safe / 60)
-  const s = safe % 60
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-}
-
 export function useMysteryBoardState(
   sessionId: string | null | undefined,
   viewerMemberId: string | null,
 ) {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => readSoundEnabled())
+  const soundEnabledRef = useRef(soundEnabled)
+
   const [boardState, setBoardState] = useState<PersistedMysteryBoardState>(() =>
     loadPersistedBoardState(sessionId, viewerMemberId),
   )
-  const [timerSeconds, setTimerSeconds] = useState<number>(TIMER_DEFAULT_SECONDS)
-  const [timerRunning, setTimerRunning] = useState<boolean>(false)
 
   const activeKeyRef = useRef<string>(`${sessionId ?? ''}:${viewerMemberId ?? 'guest'}`)
 
@@ -40,9 +31,9 @@ export function useMysteryBoardState(
     const nextKey = `${sessionId ?? ''}:${viewerMemberId ?? 'guest'}`
     if (activeKeyRef.current !== nextKey) {
       activeKeyRef.current = nextKey
-      setBoardState(sessionId ? loadPersistedBoardState(sessionId, viewerMemberId) : createDefaultBoardState())
-      setTimerRunning(false)
-      setTimerSeconds(TIMER_DEFAULT_SECONDS)
+      setBoardState(
+        sessionId ? loadPersistedBoardState(sessionId, viewerMemberId) : createDefaultBoardState(),
+      )
     }
   }, [sessionId, viewerMemberId])
 
@@ -51,23 +42,10 @@ export function useMysteryBoardState(
     savePersistedBoardState(sessionId, viewerMemberId, boardState)
   }, [boardState, sessionId, viewerMemberId])
 
-  useEffect(() => {
-    if (!timerRunning) return
-    const id = window.setInterval(() => {
-      setTimerSeconds((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [timerRunning])
-
   const toggleSound = useCallback(() => {
     setSoundEnabled((prev) => {
       const next = !prev
+      soundEnabledRef.current = next
       saveSoundEnabled(next)
       if (next) playHotspotPing(true)
       return next
@@ -85,62 +63,60 @@ export function useMysteryBoardState(
     })
   }, [])
 
-  const togglePiece = useCallback(
-    (memberId: string) => {
-      setBoardState((prev) => {
-        const nextVal = !prev.assembledPieces[memberId]
-        if (nextVal) playPieceLockSound(soundEnabled)
-        else playCardFlipSound(soundEnabled)
-        return {
-          ...prev,
-          assembledPieces: { ...prev.assembledPieces, [memberId]: nextVal },
-        }
-      })
-    },
-    [soundEnabled],
-  )
-
-  const toggleSuspect = useCallback(
-    (leadId: string) => {
-      playHotspotPing(soundEnabled)
-      setBoardState((prev) => ({
+  const markPieceAssembled = useCallback((memberId: string) => {
+    setBoardState((prev) => {
+      if (prev.assembledPieces[memberId]) return prev
+      return {
         ...prev,
-        suspectMarks: {
-          ...prev.suspectMarks,
-          [leadId]: cycleSuspectStatus(prev.suspectMarks[leadId] ?? 'unknown'),
-        },
-      }))
-    },
-    [soundEnabled],
-  )
+        assembledPieces: { ...prev.assembledPieces, [memberId]: true },
+      }
+    })
+  }, [])
 
-  const toggleRescuedClue = useCallback(
-    (clueId: string) => {
-      playCardFlipSound(soundEnabled)
-      setBoardState((prev) => ({
+  const togglePiece = useCallback((memberId: string) => {
+    setBoardState((prev) => {
+      const nextVal = !prev.assembledPieces[memberId]
+      if (nextVal) playPieceLockSound(soundEnabledRef.current)
+      else playCardFlipSound(soundEnabledRef.current)
+      return {
         ...prev,
-        rescuedClueIds: {
-          ...prev.rescuedClueIds,
-          [clueId]: !prev.rescuedClueIds[clueId],
-        },
-      }))
-    },
-    [soundEnabled],
-  )
+        assembledPieces: { ...prev.assembledPieces, [memberId]: nextVal },
+      }
+    })
+  }, [])
 
-  const toggleHeartCard = useCallback(
-    (cardId: string) => {
-      playCardFlipSound(soundEnabled)
-      setBoardState((prev) => ({
-        ...prev,
-        flippedCards: {
-          ...prev.flippedCards,
-          [cardId]: !prev.flippedCards[cardId],
-        },
-      }))
-    },
-    [soundEnabled],
-  )
+  const toggleSuspect = useCallback((leadId: string) => {
+    playHotspotPing(soundEnabledRef.current)
+    setBoardState((prev) => ({
+      ...prev,
+      suspectMarks: {
+        ...prev.suspectMarks,
+        [leadId]: cycleSuspectStatus(prev.suspectMarks[leadId] ?? 'unknown'),
+      },
+    }))
+  }, [])
+
+  const toggleRescuedClue = useCallback((clueId: string) => {
+    playCardFlipSound(soundEnabledRef.current)
+    setBoardState((prev) => ({
+      ...prev,
+      rescuedClueIds: {
+        ...prev.rescuedClueIds,
+        [clueId]: !prev.rescuedClueIds[clueId],
+      },
+    }))
+  }, [])
+
+  const toggleHeartCard = useCallback((cardId: string) => {
+    playCardFlipSound(soundEnabledRef.current)
+    setBoardState((prev) => ({
+      ...prev,
+      flippedCards: {
+        ...prev.flippedCards,
+        [cardId]: !prev.flippedCards[cardId],
+      },
+    }))
+  }, [])
 
   const toggleGuideMinimized = useCallback(() => {
     setBoardState((prev) => ({ ...prev, guideMinimized: !prev.guideMinimized }))
@@ -154,11 +130,6 @@ export function useMysteryBoardState(
     setBoardState((prev) => ({ ...prev, completedTutorial: false }))
   }, [])
 
-  const resetTimer = useCallback(() => {
-    setTimerRunning(false)
-    setTimerSeconds(TIMER_DEFAULT_SECONDS)
-  }, [])
-
   const suspectMarks: Record<string, SuspectTokenStatus> = boardState.suspectMarks
 
   return {
@@ -166,12 +137,9 @@ export function useMysteryBoardState(
     toggleSound,
     boardState,
     suspectMarks,
-    timerSeconds,
-    timerRunning,
-    setTimerRunning,
-    resetTimer,
     markClueUnsealed,
     recordInspectedLead,
+    markPieceAssembled,
     togglePiece,
     toggleSuspect,
     toggleRescuedClue,

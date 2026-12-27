@@ -3,7 +3,6 @@ import {
   buildBoardStorageKey,
   computeEvidenceReadiness,
   computeQuestGuideState,
-  computeSpotlightStep,
   createDefaultBoardState,
   loadPersistedBoardState,
   savePersistedBoardState,
@@ -34,14 +33,14 @@ function makeInput(overrides: Partial<QuestGuideInput> = {}): QuestGuideInput {
 }
 
 describe('Family Mystery Quest — Guided First-Time Player Coach Engine', () => {
-  it('guides a brand-new player cleanly step-by-step from sealed envelope to completion', () => {
-    // 1. Sealed clue on arrival
+  it('guides a brand-new player cleanly step-by-step from unseal to completion', () => {
+    // 1. Brand-new player has sealed clue -> prompt to break wax seal
     const step1 = computeQuestGuideState(makeInput())
     expect(step1.stepId).toBe('unseal-clue')
     expect(step1.actionKind).toBe('scroll-clue')
     expect(step1.progressPct).toBeLessThan(25)
 
-    // 2. Clue unsealed -> encourage inspecting scene hotspots
+    // 2. Clue unsealed -> inspect visual scene hotspots
     const step2 = computeQuestGuideState(makeInput({ hasUnsealedClue: true }))
     expect(step2.stepId).toBe('inspect-scene')
     expect(step2.actionKind).toBe('scroll-scene')
@@ -187,65 +186,8 @@ describe('Family Mystery Quest — Guided First-Time Player Coach Engine', () =>
     expect(restored.suspectMarks['lead-2']).toBe('suspect')
     expect(restored.flippedCards.prayer).toBe(true)
 
-    // Different member gets clean state
     const otherMember = loadPersistedBoardState('sess-1', 'mem-99')
     expect(otherMember.hasUnsealedClue).toBe(false)
     expect(otherMember.assembledPieces).toEqual({})
-  })
-
-  it('targets each exact button during interactive first-time spotlight tour and hides when dismissed', () => {
-    const base = {
-      phase: 'clue' as const,
-      tutorialCompleted: false,
-      isTableUnlocked: false,
-      isRevealed: false,
-      hasPersonalClues: true,
-      hasUnsealedClue: false,
-      inspectedHotspotCount: 0,
-      totalHotspots: 4,
-      assembledCount: 0,
-      totalPieces: 11,
-      markedSuspectsCount: 0,
-      openedHeartCardsCount: 1,
-      totalHeartCards: 3,
-    }
-
-    expect(computeSpotlightStep(base)?.targetId).toBe('wax-seal')
-    expect(computeSpotlightStep({ ...base, hasUnsealedClue: true })?.targetId).toBe('hotspot-0')
-    expect(
-      computeSpotlightStep({ ...base, hasUnsealedClue: true, inspectedHotspotCount: 1 })?.targetId,
-    ).toBe('open-table')
-
-    expect(
-      computeSpotlightStep({ ...base, phase: 'table', isTableUnlocked: true })?.targetId,
-    ).toBe('first-piece')
-    expect(
-      computeSpotlightStep({
-        ...base,
-        phase: 'table',
-        isTableUnlocked: true,
-        assembledCount: 1,
-      })?.targetId,
-    ).toBe('first-suspect')
-    expect(
-      computeSpotlightStep({
-        ...base,
-        phase: 'table',
-        isTableUnlocked: true,
-        assembledCount: 2,
-        markedSuspectsCount: 1,
-      })?.targetId,
-    ).toBe('truth-seal')
-
-    expect(
-      computeSpotlightStep({
-        ...base,
-        phase: 'truth',
-        isTableUnlocked: true,
-        isRevealed: true,
-      })?.targetId,
-    ).toBe('heart-card')
-
-    expect(computeSpotlightStep({ ...base, tutorialCompleted: true })).toBeNull()
   })
 })
