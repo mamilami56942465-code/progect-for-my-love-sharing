@@ -114,7 +114,13 @@ export function validateMomentDraft(input: MomentDraftInput): MomentDraftValidat
 }
 
 export function isAcceptedImageFile(file: File): boolean {
-  return ['image/jpeg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())
+  const mime = (file.type || '').toLowerCase()
+  if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) return true
+  if (!mime || mime === 'application/octet-stream') {
+    const ext = file.name.split('.').pop()?.toLowerCase() || ''
+    return ['jpg', 'jpeg', 'png', 'webp'].includes(ext)
+  }
+  return false
 }
 
 export function isAcceptedVideoFile(file: File): boolean {
@@ -205,8 +211,8 @@ export async function compressImageForFirestore(
       el.src = objectUrl
     })
 
-    const dimensions = [840, 680, 560, 440]
-    const qualities = [0.76, 0.64, 0.52, 0.4, 0.3]
+    const dimensions = [840, 680, 560, 440, 360]
+    const qualities = [0.76, 0.64, 0.52, 0.4, 0.3, 0.24]
 
     let bestResult: FirestoreCompressedImageResult | null = null
 

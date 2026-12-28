@@ -10,6 +10,7 @@ import {
   isAcceptedVideoFile,
   validateMomentDraft,
 } from '../mediaUtils'
+import { extractUserFacingError } from '../../firebase/errorHandler'
 import { publishMomentToFirebase } from '../repository'
 import { saveLocalMomentDraft } from '../localStore'
 import {
@@ -34,6 +35,7 @@ interface MomentComposerSheetProps {
   classicalTracks?: ClassicalTrack[]
   onOpenMusicLibrary?: () => void
   onRequestGoogleSignIn?: () => void
+  authError?: string
 }
 
 const DEFAULT_FAMILY_OPTIONS = [
@@ -62,6 +64,7 @@ export function MomentComposerSheet({
   classicalTracks,
   onOpenMusicLibrary,
   onRequestGoogleSignIn,
+  authError = '',
 }: MomentComposerSheetProps) {
   const [step, setStep] = useState<1 | 2>(1)
   const [mediaType, setMediaType] = useState<'photos' | 'video'>('photos')
@@ -339,7 +342,7 @@ export function MomentComposerSheet({
         onClose()
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not publish this moment. Please try again.')
+      setError(extractUserFacingError(err))
     } finally {
       setBusy(false)
     }
@@ -715,9 +718,9 @@ export function MomentComposerSheet({
             </div>
           )}
 
-          {error ? (
+          {error || authError ? (
             <p className="mm-error-text" role="alert">
-              {error}
+              {error || authError}
             </p>
           ) : null}
 
@@ -778,7 +781,7 @@ export function MomentComposerSheet({
                       className="mm-btn-primary"
                       disabled={busy}
                       onClick={() => {
-                        onClose()
+                        setError('')
                         onRequestGoogleSignIn()
                       }}
                     >

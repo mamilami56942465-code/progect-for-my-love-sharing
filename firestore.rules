@@ -1523,7 +1523,11 @@ service cloud.firestore {
         && slide.dataUrl is string
         && slide.dataUrl.size() >= 30
         && slide.dataUrl.size() <= 220000
-        && slide.dataUrl.matches('^data:image/(webp|jpeg|png);base64,.*')
+        && (
+          slide.dataUrl[0:23] == 'data:image/webp;base64,' ||
+          slide.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          slide.dataUrl[0:22] == 'data:image/png;base64,'
+        )
         && (!('width' in slide) || slide.width == null || (slide.width is int && slide.width >= 1 && slide.width <= 1200))
         && (!('height' in slide) || slide.height == null || (slide.height is int && slide.height >= 1 && slide.height <= 1200))
         && (!('contentType' in slide) || slide.contentType in ['image/webp', 'image/jpeg', 'image/png']);

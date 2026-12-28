@@ -27,6 +27,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { extractUserFacingError } from '../../firebase/errorHandler'
 import {
   hasFlushedMomentMetric,
   loadLocalSavedMoments,
@@ -106,6 +107,8 @@ export interface MomentsFeedViewProps {
   viewerMemberId?: string | null
   authorKind?: MomentAuthorKind
   familyOptions?: string[]
+  authError?: string
+  onClearAuthError?: () => void
 }
 
 const SLIDESHOW_INTERVAL_MS = 4500
@@ -301,6 +304,8 @@ export function MomentsFeedView({
   viewerMemberId = null,
   authorKind = 'member',
   familyOptions,
+  authError = '',
+  onClearAuthError,
 }: MomentsFeedViewProps) {
   const [surface, setSurface] = useState<FeedSurface>('home')
   const [homeOrder, setHomeOrder] = useState<'for-you' | 'latest'>('for-you')
@@ -316,6 +321,7 @@ export function MomentsFeedView({
   const [loadingCloud, setLoadingCloud] = useState(true)
   const [refreshingCloud, setRefreshingCloud] = useState(false)
   const [cloudLoadError, setCloudLoadError] = useState<string | null>(null)
+  const [publishError, setPublishError] = useState<string | null>(null)
   const [uploadingDraftId, setUploadingDraftId] = useState<string | null>(null)
   const [bulkPublishProgress, setBulkPublishProgress] = useState<{
     done: number
@@ -1056,6 +1062,7 @@ export function MomentsFeedView({
   }
 
   const handlePublishLocalDraft = async (draft: MomentRecord) => {
+    setPublishError(null)
     if (!canPublishToCloud) {
       showToast('Sign in with Google first to publish this draft to the team feed.')
       ;(onRequestGoogleSignIn ?? onOpenPortal)()
@@ -1067,9 +1074,12 @@ export function MomentsFeedView({
       removeLocalMoment(draft.id)
       setLocalDrafts((prev) => prev.filter((m) => m.id !== draft.id))
       setCloudMoments((prev) => [created, ...prev.filter((m) => m.id !== created.id)])
+      setPublishError(null)
       showToast('Published to the shared team feed!')
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not publish this draft yet.')
+      const readable = extractUserFacingError(err)
+      setPublishError(readable)
+      showToast(readable)
     } finally {
       setUploadingDraftId(null)
     }
@@ -1088,6 +1098,7 @@ export function MomentsFeedView({
 
   const handlePublishAllLocalDrafts = async () => {
     if (uploadableLocalDrafts.length === 0 || bulkPublishProgress) return
+    setPublishError(null)
     if (!canPublishToCloud) {
       showToast('Sign in with Google first — your saved photos will stay safe on this phone.')
       ;(onRequestGoogleSignIn ?? onOpenPortal)()
@@ -1098,6 +1109,7 @@ export function MomentsFeedView({
     setBulkPublishProgress({ done: 0, total: batch.length })
     let publishedCount = 0
     let failedCount = 0
+    let firstError = ''
 
     for (let i = 0; i < batch.length; i++) {
       const draft = batch[i]
@@ -1108,8 +1120,9 @@ export function MomentsFeedView({
         setLocalDrafts((prev) => prev.filter((m) => m.id !== draft.id))
         setCloudMoments((prev) => [created, ...prev.filter((m) => m.id !== created.id)])
         publishedCount += 1
-      } catch {
+      } catch (err) {
         failedCount += 1
+        if (!firstError) firstError = extractUserFacingError(err)
       } finally {
         setBulkPublishProgress({ done: i + 1, total: batch.length })
       }
@@ -1119,15 +1132,24 @@ export function MomentsFeedView({
     setBulkPublishProgress(null)
 
     if (failedCount === 0) {
+      setPublishError(null)
       showToast(
         `Shared all ${publishedCount} photo post${publishedCount === 1 ? '' : 's'} with everyone!`,
       )
     } else if (publishedCount > 0) {
+      const detail = firstError ? ` (${firstError})` : ''
+      setPublishError(
+        `Shared ${publishedCount} post${publishedCount === 1 ? '' : 's'}, but ${failedCount} stayed on this device${detail}`,
+      )
       showToast(
-        `Shared ${publishedCount} post${publishedCount === 1 ? '' : 's'}. ${failedCount} stayed safely on this device — tap retry when online.`,
+        `Shared ${publishedCount} post${publishedCount === 1 ? '' : 's'}. ${failedCount} stayed on this device.`,
       )
     } else {
-      showToast('Could not upload right now. All your photos stayed safely on this device.')
+      const msg = firstError
+        ? `Could not publish yet: ${firstError}`
+        : 'Could not upload right now. All your photos stayed safely on this device.'
+      setPublishError(msg)
+      showToast(msg)
     }
   }
 
@@ -1198,11 +1220,7 @@ export function MomentsFeedView({
       setReportTarget(null)
       setReportReason('')
     } catch (err) {
-      showToast(
-        err instanceof Error
-          ? err.message
-          : 'Could not send report. Sign in with email and try again.',
-      )
+      showToast(extractUserFacingError(err))
     }
   }
 
@@ -1470,6 +1488,26 @@ export function MomentsFeedView({
                 <RefreshCw size={15} aria-hidden="true" />
               </button>
             </div>
+
+            {authError ? (
+              <div className="ig-sync-error" role="alert">
+                <span>{authError}</span>
+                {onClearAuthError ? (
+                  <button type="button" onClick={onClearAuthError}>
+                    Dismiss
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {publishError ? (
+              <div className="ig-sync-error" role="alert">
+                <span>{publishError}</span>
+                <button type="button" onClick={() => setPublishError(null)}>
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
 
             {cloudLoadError ? (
               <div className="ig-sync-error" role="alert">
@@ -2571,6 +2609,7 @@ export function MomentsFeedView({
           setMusicDrawerOpen(true)
         }}
         onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
+        authError={authError}
       />
 
       {/* Lightweight Report Dialog */}

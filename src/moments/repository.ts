@@ -632,7 +632,9 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     }
   } catch (error) {
     // Clean up any partial Storage uploads if publishing fails
-    await Promise.allSettled(uploadedPaths.map((p) => deleteObject(storageRef(storage, p))))
+    if (uploadedPaths.length > 0) {
+      await Promise.allSettled(uploadedPaths.map((p) => deleteObject(storageRef(storage, p))))
+    }
     const code =
       error && typeof error === 'object' && 'code' in error
         ? String((error as { code?: unknown }).code).toLowerCase()
@@ -674,7 +676,8 @@ function dataUrlToFile(dataUrl: string, filename: string): File {
     throw new Error('This local draft photo cannot be read for upload.')
   }
   const mimeMatch = parts[0].match(/data:([^;]+);base64/i)
-  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg'
+  const rawMime = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/jpeg'
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
   const binary = atob(parts[1])
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {

@@ -146,6 +146,7 @@ function AuthenticatedWorkspace() {
     profile,
     loading,
     authError,
+    clearAuthError,
     canInitializeFirstLeader,
     signInWithGoogle,
     signInWithGoogleRedirect,
@@ -532,6 +533,8 @@ function AuthenticatedWorkspace() {
         viewerMemberId={profile?.memberId ?? codePortal?.memberId ?? null}
         authorKind={authorKind}
         familyOptions={viewerFamilyOptions}
+        authError={authError}
+        onClearAuthError={clearAuthError}
         onOpenPortal={() => setShowMomentsFront(false)}
         onRequestGoogleSignIn={() => {
           void signInWithGoogle()
