@@ -4142,3 +4142,84 @@
   }
 }
 
+.ig-team-portal-link {
+  justify-self: start;
+  margin-top: 2px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.ig-mobile-signin-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 12px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #d5e2db;
+  background: #f4f8f5;
+  color: #243b31;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.ig-mobile-signin-btn {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (min-width: 1240px) {
+  .ig-mobile-signin-strip {
+    display: none;
+  }
+}
+
+@media (max-width: 440px) {
+  .ig-mobile-signin-strip {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ig-mobile-signin-btn {
+    justify-content: center;
+  }
+}
+
+.mm-confirm-copy {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #3d4c45;
+}
+
+.mm-btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid #b42318;
+  background: #c62828;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+
+.mm-btn-danger:hover:not(:disabled) {
+  background: #a31f1f;
+}
+
+.mm-btn-danger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+

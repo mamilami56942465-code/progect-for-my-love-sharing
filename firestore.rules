@@ -1513,10 +1513,7 @@ service cloud.firestore {
         && isValidClassicalTrack(trackId)
         && incoming().addedByUid == request.auth.uid;
       allow update: if false;
-      allow delete: if isValidId(trackId) && (
-        isLeader() ||
-        (isVerified() && existing().get('addedByUid', '') == request.auth.uid)
-      );
+      allow delete: if isValidId(trackId) && isLeader();
     }
 
     function isValidMomentMediaSlide(slide) {
@@ -1570,10 +1567,7 @@ service cloud.firestore {
         && isValidMomentMedia(momentId)
         && incoming().authorUid == request.auth.uid;
       allow update: if false;
-      allow delete: if isValidId(momentId) && (
-        isLeader() ||
-        (isVerified() && existing().get('authorUid', '') == request.auth.uid)
-      );
+      allow delete: if isValidId(momentId) && isLeader();
     }
   }
 }

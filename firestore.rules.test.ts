@@ -331,13 +331,16 @@ describe('Firestore Security Acceptance Matrix (Dirty Dozen + Role Isolation)', 
     )
   })
 
-  it('verifies firestore.rules secures zero-card momentMedia inline photos with immutability, size caps, and no bulk listing', () => {
+  it('verifies firestore.rules secures zero-card momentMedia inline photos with immutability, size caps, leader-only delete, and no bulk listing', () => {
     expect(rulesSource).toContain('isSafeFirestoreMediaRef(')
     expect(rulesSource).toContain('match /momentMedia/{momentId}')
     expect(rulesSource).toContain('allow list: if false;')
     expect(rulesSource).toContain('d.totalBytes <= 780000')
     expect(rulesSource).toContain('slide.dataUrl.size() <= 220000')
     expect(rulesSource).toContain('isValidMomentMediaSlide(d.slides[7])')
+    expect(rulesSource).toContain('allow delete: if isLeader() && isValidId(momentId);')
+    expect(rulesSource).toContain('allow delete: if isValidId(momentId) && isLeader();')
+    expect(rulesSource).toContain('allow delete: if isValidId(trackId) && isLeader();')
   })
 })
 

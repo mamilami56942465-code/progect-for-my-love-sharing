@@ -41,6 +41,7 @@ interface InstagramPostCardProps {
   onShowLess: (moment: MomentRecord) => void
   onReport: (moment: MomentRecord) => void
   onLeaderHide: (moment: MomentRecord) => void
+  onLeaderDelete?: (moment: MomentRecord) => void
   activeTrackId?: string | null
   isMusicPlaying?: boolean
   onToggleTrack?: (trackId: string) => void
@@ -93,6 +94,7 @@ export function InstagramPostCard({
   onShowLess,
   onReport,
   onLeaderHide,
+  onLeaderDelete,
   activeTrackId = null,
   isMusicPlaying = false,
   onToggleTrack,
@@ -320,19 +322,34 @@ export function InstagramPostCard({
                   <span>Report to leaders</span>
                 </button>
               ) : null}
-              {isLeader ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="is-danger"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    onLeaderHide(moment)
-                  }}
-                >
-                  <EyeOff size={15} aria-hidden="true" />
-                  <span>Hide moment</span>
-                </button>
+              {isLeader && !isLocalOnly && !moment.isShowcase ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      onLeaderHide(moment)
+                    }}
+                  >
+                    <EyeOff size={15} aria-hidden="true" />
+                    <span>Hide moment</span>
+                  </button>
+                  {onLeaderDelete ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="is-danger"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onLeaderDelete(moment)
+                      }}
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                      <span>Delete post</span>
+                    </button>
+                  ) : null}
+                </>
               ) : null}
               {isLocalOnly && onDeleteLocalDraft ? (
                 <button

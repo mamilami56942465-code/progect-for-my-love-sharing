@@ -492,7 +492,12 @@ function AuthenticatedWorkspace() {
     setCodeError('')
   }
 
-  const viewerDisplayName = profile?.displayName ?? codePortal?.fullName ?? ''
+  const viewerDisplayName =
+    profile?.displayName ??
+    codePortal?.fullName ??
+    firebaseUser?.displayName ??
+    firebaseUser?.email?.split('@')[0] ??
+    ''
   const viewerFamilyLabel = portal?.ownFamily?.name ?? codePortal?.familyName ?? null
   const viewerFamilyOptions = useMemo(() => {
     if (!workspace) return undefined
@@ -528,7 +533,9 @@ function AuthenticatedWorkspace() {
         authorKind={authorKind}
         familyOptions={viewerFamilyOptions}
         onOpenPortal={() => setShowMomentsFront(false)}
-        onRequestGoogleSignIn={() => setShowMomentsFront(false)}
+        onRequestGoogleSignIn={() => {
+          void signInWithGoogle()
+        }}
       />
     )
   }

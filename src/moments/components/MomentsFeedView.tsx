@@ -64,6 +64,7 @@ import {
 import { classicalPlayer } from '../classicalPlayer'
 import {
   deleteClassicalTrackByLeader,
+  deleteMomentByLeader,
   flushMomentWatchMetrics,
   loadClassicalTracksFromCloud,
   loadMomentCandidatePool,
@@ -335,6 +336,8 @@ export function MomentsFeedView({
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null)
   const [reportTarget, setReportTarget] = useState<MomentRecord | null>(null)
   const [reportReason, setReportReason] = useState('')
+  const [deleteTarget, setDeleteTarget] = useState<MomentRecord | null>(null)
+  const [deletingMoment, setDeletingMoment] = useState(false)
   const [composerOpen, setComposerOpen] = useState(false)
   const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null)
   const [toast, setToast] = useState('')
@@ -600,7 +603,11 @@ export function MomentsFeedView({
         try {
           await deleteClassicalTrackByLeader(track)
         } catch {
-          showToast('Could not remove that song right now.')
+          showToast(
+            isLeader
+              ? 'Could not remove that song right now.'
+              : 'Only leaders can remove shared songs.',
+          )
           return
         }
       }
@@ -616,7 +623,7 @@ export function MomentsFeedView({
       })
       showToast('Removed song.')
     },
-    [handleStopMusic, showToast],
+    [handleStopMusic, isLeader, showToast],
   )
 
   const allCandidates = useMemo(() => {
@@ -903,7 +910,7 @@ export function MomentsFeedView({
           otherActive,
         })
       } else if (nextActive && !moment.isShowcase && !moment.id.startsWith('local-')) {
-        showToast('Saved on this device — sign in via Portal to sync counts.')
+        showToast('Saved on this device — sign in with email to sync counts.')
       }
     },
     [canPublishToCloud, commitTasteUpdate, showToast],
@@ -920,8 +927,12 @@ export function MomentsFeedView({
   }, [activeMoment])
   useEffect(() => {
     modalOpenRef.current =
-      composerOpen || storyViewerIndex !== null || reportTarget !== null || musicDrawerOpen
-  }, [composerOpen, storyViewerIndex, reportTarget, musicDrawerOpen])
+      composerOpen ||
+      storyViewerIndex !== null ||
+      reportTarget !== null ||
+      deleteTarget !== null ||
+      musicDrawerOpen
+  }, [composerOpen, storyViewerIndex, reportTarget, deleteTarget, musicDrawerOpen])
 
   // Keyboard shortcuts on desktop inside dark Reels theater (ArrowUp/ArrowDown/Space/M/L)
   useEffect(() => {
@@ -989,6 +1000,27 @@ export function MomentsFeedView({
       showToast(`Hidden "${moment.title}".`)
     } catch {
       showToast('Could not hide moment right now.')
+    }
+  }
+
+  const handleConfirmLeaderDelete = async () => {
+    if (!deleteTarget || deletingMoment) return
+    const target = deleteTarget
+    if (!isLeader || target.isShowcase || target.id.startsWith('local-')) {
+      setDeleteTarget(null)
+      return
+    }
+    setDeletingMoment(true)
+    try {
+      await deleteMomentByLeader(target)
+      setCloudMoments((prev) => prev.filter((m) => m.id !== target.id))
+      setQueue((prev) => prev.filter((e) => e.moment.id !== target.id))
+      setDeleteTarget(null)
+      showToast('Post permanently deleted.')
+    } catch {
+      showToast('Could not delete post right now.')
+    } finally {
+      setDeletingMoment(false)
     }
   }
 
@@ -1169,7 +1201,7 @@ export function MomentsFeedView({
       showToast(
         err instanceof Error
           ? err.message
-          : 'Could not send report. Sign in via Portal and try again.',
+          : 'Could not send report. Sign in with email and try again.',
       )
     }
   }
@@ -1338,8 +1370,8 @@ export function MomentsFeedView({
               {canPublishToCloud
                 ? viewerDisplayName
                   ? `Signed in · ${viewerDisplayName}`
-                  : 'Verified team member'
-                : 'Open team feed · Enter code or sign in via Portal'}
+                  : 'Signed in · Ready to share'
+                : 'Sign in with email to post, like, and sync'}
             </p>
           </div>
         </aside>
@@ -1487,6 +1519,19 @@ export function MomentsFeedView({
               </div>
             ) : null}
 
+            {!canPublishToCloud && uploadableLocalDrafts.length === 0 ? (
+              <div className="ig-mobile-signin-strip" role="status">
+                <span>Sign in with your email to post, like, and sync with the team.</span>
+                <button
+                  type="button"
+                  className="mm-btn-primary ig-mobile-signin-btn"
+                  onClick={onRequestGoogleSignIn ?? onOpenPortal}
+                >
+                  Sign in with Email
+                </button>
+              </div>
+            ) : null}
+
             {!loadingCloud && cloudMoments.length === 0 ? (
               <div className="ig-preview-notice" role="status">
                 Sample preview feed shown until the first shared moment is published to the cloud.
@@ -1538,6 +1583,7 @@ export function MomentsFeedView({
                         setReportReason('')
                       }}
                       onLeaderHide={(target) => void handleLeaderHide(target)}
+                      onLeaderDelete={(target) => setDeleteTarget(target)}
                       activeTrackId={activeTrackId}
                       isMusicPlaying={isMusicPlaying}
                       onToggleTrack={handleToggleTrack}
@@ -1596,8 +1642,9 @@ export function MomentsFeedView({
                 </div>
               </div>
               <p className="ig-team-copy">
-                Browse team photos and recaps right away. Open Portal anytime for your 3-digit ID
-                dashboard, Mystery Quest, or Google sign-in to publish to everyone.
+                {canPublishToCloud
+                  ? 'You’re signed in and ready to post photos, like, save, and share moments with everyone.'
+                  : 'Sign in directly with your email to post, like, save, and push saved phone photos to everyone — no invite code needed.'}
               </p>
               <div className="ig-team-actions">
                 <button
@@ -1608,14 +1655,33 @@ export function MomentsFeedView({
                   <Plus size={15} aria-hidden="true" />
                   <span>Share Moment</span>
                 </button>
+                {canPublishToCloud ? (
+                  <button
+                    type="button"
+                    className="mm-btn-secondary"
+                    onClick={onOpenPortal}
+                  >
+                    {portalLabel}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="mm-btn-secondary"
+                    onClick={onRequestGoogleSignIn ?? onOpenPortal}
+                  >
+                    Sign in with Email
+                  </button>
+                )}
+              </div>
+              {!canPublishToCloud ? (
                 <button
                   type="button"
-                  className="mm-btn-secondary"
+                  className="ig-clear-link ig-team-portal-link"
                   onClick={onOpenPortal}
                 >
-                  {portalLabel === 'Portal' ? 'Enter Code' : portalLabel}
+                  {portalLabel === 'Portal' ? 'Enter 3-digit code / Open Portal' : portalLabel}
                 </button>
-              </div>
+              ) : null}
             </div>
 
             <div className="ig-music-card" aria-label="Today's Classicals">
@@ -2562,6 +2628,64 @@ export function MomentsFeedView({
               </button>
             </footer>
           </form>
+        </div>
+      ) : null}
+
+      {/* Leader-Only Permanent Delete Confirmation Dialog */}
+      {deleteTarget && isLeader ? (
+        <div
+          className="mm-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mm-delete-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !deletingMoment) setDeleteTarget(null)
+          }}
+        >
+          <div className="mm-sheet mm-sheet-compact">
+            <div className="mm-sheet-handle" aria-hidden="true" />
+            <header className="mm-sheet-header">
+              <div>
+                <h2 id="mm-delete-title" className="mm-sheet-title">
+                  Delete this post?
+                </h2>
+                <p className="mm-sheet-sub">{deleteTarget.title}</p>
+              </div>
+              <button
+                type="button"
+                className="mm-icon-btn-light"
+                onClick={() => setDeleteTarget(null)}
+                aria-label="Cancel delete"
+                disabled={deletingMoment}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="mm-sheet-body">
+              <p className="mm-confirm-copy">
+                This will permanently remove this post and its photos from the shared feed for
+                everyone. Only leaders have permission to delete posts.
+              </p>
+            </div>
+            <footer className="mm-sheet-footer">
+              <button
+                type="button"
+                className="mm-btn-secondary"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deletingMoment}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="mm-btn-danger"
+                onClick={() => void handleConfirmLeaderDelete()}
+                disabled={deletingMoment}
+              >
+                {deletingMoment ? 'Deleting…' : 'Delete Permanently'}
+              </button>
+            </footer>
+          </div>
         </div>
       ) : null}
     </div>
