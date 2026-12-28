@@ -33,6 +33,11 @@ import {
   resetLocalTastePreferences,
   saveLocalTasteProfile,
 } from '../localStore'
+import {
+  releaseCachedObjectUrls,
+  resolveCachedVideoUrl,
+  warmVideoIntoDeviceCache,
+} from '../localMediaCache'
 import { formatDurationLabel } from '../mediaUtils'
 import {
   buildStoriesTray,
@@ -134,9 +139,25 @@ function MomentMediaStage({
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const lastTapRef = useRef<number>(0)
   const [imgFailed, setImgFailed] = useState<Record<number, boolean>>({})
+  const [cachedVideoSrc, setCachedVideoSrc] = useState<string | null>(null)
   const slides = moment.mediaItems
   const safeSlideIdx = Math.min(Math.max(0, slideIndex), Math.max(0, slides.length - 1))
   const current = slides[safeSlideIdx]
+
+  useEffect(() => {
+    if (!current || current.kind !== 'video' || !current.url.startsWith('https://')) {
+      return
+    }
+    let cancelled = false
+    void resolveCachedVideoUrl(current.url).then((resolved) => {
+      if (!cancelled && resolved !== current.url) {
+        setCachedVideoSrc(resolved)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [current?.url, current?.kind]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const v = videoRef.current
@@ -204,13 +225,18 @@ function MomentMediaStage({
       {current.kind === 'video' ? (
         <video
           ref={videoRef}
-          src={current.url}
+          src={cachedVideoSrc ?? current.url}
           poster={current.posterUrl ?? undefined}
           muted={muted}
           playsInline
           loop
           preload={isActive ? 'metadata' : 'none'}
           className="mm-media-el"
+          onPlay={() => {
+            if (current.url.startsWith('https://')) {
+              void warmVideoIntoDeviceCache(current.url)
+            }
+          }}
           onEnded={() => {
             onSlideComplete()
             onRewatch()
@@ -472,6 +498,7 @@ export function MomentsFeedView({
     })
     return () => {
       classicalPlayer.pause()
+      releaseCachedObjectUrls()
     }
   }, [showToast])
 
@@ -1702,6 +1729,32 @@ export function MomentsFeedView({
                             ? ` · ${(slideMap[m.id] ?? 0) + 1}/${m.mediaItems.length}`
                             : ''}
                         </p>
+                        {m.bgTrackId && m.bgTrackTitle ? (
+                          <button
+                            type="button"
+                            className={`ig-audio-overlay-pill is-reel ${activeTrackId === m.bgTrackId && isMusicPlaying ? 'is-playing' : ''}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              handleToggleTrack(m.bgTrackId!)
+                            }}
+                            aria-label={
+                              activeTrackId === m.bgTrackId && isMusicPlaying
+                                ? `Pause ${m.bgTrackTitle}`
+                                : `Play ${m.bgTrackTitle}`
+                            }
+                          >
+                            {activeTrackId === m.bgTrackId && isMusicPlaying ? (
+                              <span className="ig-eq-bars" aria-hidden="true">
+                                <i />
+                                <i />
+                                <i />
+                              </span>
+                            ) : (
+                              <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
+                            )}
+                            <span>{m.bgTrackTitle}</span>
+                          </button>
+                        ) : null}
                       </div>
                     </div>
                   </section>
@@ -2234,6 +2287,10 @@ export function MomentsFeedView({
         authorMemberCode={viewerMemberCode}
         familyOptions={familyOptions}
         classicalTracks={availableTracks}
+        onOpenMusicLibrary={() => {
+          setComposerOpen(false)
+          setMusicDrawerOpen(true)
+        }}
         onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
       />
 

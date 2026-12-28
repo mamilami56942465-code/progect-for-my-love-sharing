@@ -1,0 +1,109 @@
+/**
+ * Lightweight on-device media cache using the browser Cache API.
+ * Once a viewer watches a video clip (or loads a remote Firebase Storage photo),
+ * subsequent replays read directly from the viewer's device storage — saving
+ * Firebase Spark free-tier download bandwidth (1 GB/day egress cap).
+ *
+ * Gracefully degrades to the original HTTPS URL on private tabs, older browsers,
+ * or cross-origin responses that forbid CORS caching.
+ */
+const CACHE_NAME = 'ls-moments-media-v1'
+const MAX_CACHED_ENTRIES = 36
+
+const inMemoryBlobUrls = new Map<string, string>()
+
+export function isCacheableRemoteVideo(url: string): boolean {
+  if (!url) return false
+  if (!url.startsWith('https://')) return false
+  return true
+}
+
+/**
+ * Returns a local object URL from device cache when already saved, or kicks off
+ * a non-blocking background fetch into Cache Storage for future rewatches.
+ */
+export async function resolveCachedVideoUrl(url: string): Promise<string> {
+  if (typeof window === 'undefined' || !isCacheableRemoteVideo(url)) {
+    return url
+  }
+
+  const memUrl = inMemoryBlobUrls.get(url)
+  if (memUrl) return memUrl
+
+  if (!('caches' in window)) return url
+
+  try {
+    const cache = await window.caches.open(CACHE_NAME)
+    const cached = await cache.match(url)
+    if (cached && cached.ok) {
+      const blob = await cached.blob()
+      if (blob.size > 0) {
+        const objUrl = URL.createObjectURL(blob)
+        inMemoryBlobUrls.set(url, objUrl)
+        return objUrl
+      }
+    }
+  } catch {
+    // Ignore Cache API denials (private browsing / quota)
+  }
+
+  return url
+}
+
+/**
+ * Saves a watched video into the viewer's device cache in the background (non-blocking)
+ * so watching it again and again costs 0 bytes of cloud egress.
+ */
+export async function warmVideoIntoDeviceCache(url: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !isCacheableRemoteVideo(url)) return false
+  if (!('caches' in window)) return false
+
+  try {
+    const cache = await window.caches.open(CACHE_NAME)
+    const existing = await cache.match(url)
+    if (existing) return true
+
+    const response = await fetch(url, { mode: 'cors', credentials: 'omit' })
+    if (!response.ok || response.type === 'opaque') return false
+
+    // Skip unexpectedly huge responses to protect phone storage
+    const contentLength = Number(response.headers.get('content-length') || 0)
+    if (Number.isFinite(contentLength) && contentLength > 26 * 1024 * 1024) {
+      return false
+    }
+
+    await cache.put(url, response.clone())
+
+    // Evict oldest entries beyond MAX_CACHED_ENTRIES
+    const keys = await cache.keys()
+    if (keys.length > MAX_CACHED_ENTRIES) {
+      const removeCount = keys.length - MAX_CACHED_ENTRIES
+      await Promise.allSettled(keys.slice(0, removeCount).map((req) => cache.delete(req)))
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+export async function getDeviceMediaCacheCount(): Promise<number> {
+  if (typeof window === 'undefined' || !('caches' in window)) return 0
+  try {
+    const cache = await window.caches.open(CACHE_NAME)
+    const keys = await cache.keys()
+    return keys.length
+  } catch {
+    return 0
+  }
+}
+
+export function releaseCachedObjectUrls(): void {
+  inMemoryBlobUrls.forEach((objUrl) => {
+    try {
+      URL.revokeObjectURL(objUrl)
+    } catch {
+      // Ignore
+    }
+  })
+  inMemoryBlobUrls.clear()
+}

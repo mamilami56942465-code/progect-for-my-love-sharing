@@ -2725,8 +2725,8 @@
   }
 
   .ig-feed-col {
-    max-width: 488px;
-    gap: 16px;
+    max-width: 520px;
+    gap: 18px;
   }
 
   .ig-stories-card {
@@ -3615,5 +3615,361 @@
   gap: 10px;
   color: #5b6963;
   font-size: 13px;
+}
+
+/* ============================================================================
+   INSTAGRAM-STYLE AUDIO PILL, EQUALIZER, PHOTO REEL MOTION & VISUAL PICKER
+   ============================================================================ */
+
+.ig-media-scrim-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 76px;
+  background: linear-gradient(to top, rgba(10, 16, 13, 0.56), transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ig-audio-overlay-pill {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 68px);
+  min-height: 32px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(11, 15, 13, 0.68);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms ease;
+}
+
+.ig-audio-overlay-pill:hover {
+  background: rgba(11, 15, 13, 0.84);
+}
+
+.ig-audio-overlay-pill:active {
+  transform: scale(0.96);
+}
+
+.ig-audio-overlay-pill.is-playing {
+  background: rgba(20, 58, 47, 0.9);
+  border-color: rgba(214, 140, 62, 0.72);
+}
+
+.ig-audio-overlay-pill.is-reel {
+  position: static;
+  margin-top: 8px;
+  max-width: fit-content;
+}
+
+.ig-audio-overlay-pill.is-composer {
+  left: 12px;
+  bottom: 12px;
+}
+
+.ig-mute-btn {
+  z-index: 4;
+}
+
+.ig-mute-btn.is-playing {
+  background: rgba(20, 58, 47, 0.92);
+  border: 1px solid rgba(214, 140, 62, 0.65);
+}
+
+/* 3-bar equalizer animated strictly with compositor transform */
+.ig-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.ig-eq-bars i {
+  display: block;
+  width: 2.5px;
+  height: 11px;
+  border-radius: 2px;
+  background: #f0b265;
+  transform-origin: bottom center;
+  animation: igEqBounce 820ms ease-in-out infinite;
+}
+
+.ig-eq-bars i:nth-child(2) {
+  animation-delay: 180ms;
+}
+
+.ig-eq-bars i:nth-child(3) {
+  animation-delay: 360ms;
+}
+
+@keyframes igEqBounce {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* Gentle Ken Burns breathing motion while a photo post's classical song plays */
+.ig-media-el.is-breathing,
+.mm-composer-hero-preview img.is-breathing {
+  animation: igGentleZoom 10s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+@keyframes igGentleZoom {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.06);
+  }
+}
+
+/* Thin Story-style progress bars on multi-photo posts while music is playing */
+.ig-photo-reel-bars {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  z-index: 4;
+  display: flex;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.ig-photo-reel-bar-track {
+  flex: 1;
+  height: 2.5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.36);
+  overflow: hidden;
+}
+
+.ig-photo-reel-bar-fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: #ffffff;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.ig-photo-reel-bar-fill.is-done {
+  transform: scaleX(1);
+}
+
+.ig-photo-reel-bar-fill.is-running {
+  animation: igProgressFill 4.5s linear forwards;
+}
+
+@keyframes igProgressFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+/* Composer Step 2 Live Cover Preview */
+.mm-composer-hero-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0f1613;
+}
+
+.mm-composer-hero-preview img,
+.mm-composer-hero-preview video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mm-composer-hero-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(10, 16, 13, 0.52), transparent 55%);
+  pointer-events: none;
+}
+
+.mm-composer-hero-top {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: rgba(11, 15, 13, 0.65);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+/* Composer Visual "Add Music" Picker */
+.mm-music-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mm-music-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mm-music-picker-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #101915;
+}
+
+.mm-music-picker-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mm-picker-add-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #9b5816;
+  cursor: pointer;
+}
+
+.mm-music-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 224px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mm-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e5eae7;
+  border-radius: 12px;
+  background: #ffffff;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.mm-picker-row.is-selected {
+  background: #f1f6f3;
+  border-color: #143a2f;
+}
+
+.mm-picker-disc {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid #d4dcd8;
+  background: #f4f7f5;
+  color: #143a2f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mm-picker-disc.is-playing {
+  background: #143a2f;
+  border-color: #143a2f;
+  color: #ffffff;
+}
+
+.mm-picker-copy {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+
+.mm-picker-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #101915;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mm-picker-copy span {
+  font-size: 11px;
+  color: #5b6963;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mm-picker-select-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid #d0d9d4;
+  background: #ffffff;
+  color: #143a2f;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mm-picker-select-btn.is-selected {
+  background: #143a2f;
+  border-color: #143a2f;
+  color: #ffffff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ig-eq-bars i,
+  .ig-media-el.is-breathing,
+  .mm-composer-hero-preview img.is-breathing,
+  .ig-photo-reel-bar-fill.is-running {
+    animation: none !important;
+  }
 }
 

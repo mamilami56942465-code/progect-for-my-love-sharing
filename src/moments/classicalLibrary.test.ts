@@ -7,6 +7,9 @@ import {
   type ClassicalTrack,
 } from './classicalLibrary'
 import { buildShowcaseMoments } from './seedShowcase'
+import { formatBytesLabel } from './mediaUtils'
+import { isCacheableRemoteVideo } from './localMediaCache'
+import { MOMENT_LIMITS } from './types'
 
 describe('Classical background music library', () => {
   it('provides 6 built-in zero-bandwidth classical tracks with unique IDs', () => {
@@ -74,5 +77,31 @@ describe('Classical background music library', () => {
     expect(isAcceptedAudioFile({ type: 'audio/webm' } as File)).toBe(true)
     expect(isAcceptedAudioFile({ type: 'text/html' } as File)).toBe(false)
     expect(isAcceptedAudioFile({ type: 'application/javascript' } as File)).toBe(false)
+  })
+})
+
+describe('Free-tier video compression & device cache helpers', () => {
+  it('formats byte labels cleanly in KB and MB', () => {
+    expect(formatBytesLabel(0)).toBe('0 KB')
+    expect(formatBytesLabel(-100)).toBe('0 KB')
+    expect(formatBytesLabel(500)).toBe('1 KB')
+    expect(formatBytesLabel(512 * 1024)).toBe('512 KB')
+    expect(formatBytesLabel(1024 * 1024)).toBe('1.0 MB')
+    expect(formatBytesLabel(25 * 1024 * 1024)).toBe('25.0 MB')
+    expect(formatBytesLabel(100 * 1024 * 1024)).toBe('100.0 MB')
+  })
+
+  it('allows only https:// URLs in the on-device video cache', () => {
+    expect(isCacheableRemoteVideo('https://firebasestorage.googleapis.com/v0/b/demo/clip.mp4')).toBe(true)
+    expect(isCacheableRemoteVideo('http://example.com/clip.mp4')).toBe(false)
+    expect(isCacheableRemoteVideo('blob:https://example.com/123')).toBe(false)
+    expect(isCacheableRemoteVideo('data:video/mp4;base64,AAA')).toBe(false)
+    expect(isCacheableRemoteVideo('')).toBe(false)
+  })
+
+  it('accepts larger raw video clips while keeping Firebase upload cap at 25 MB', () => {
+    expect(MOMENT_LIMITS.maxRawVideoFileBytes).toBe(100 * 1024 * 1024)
+    expect(MOMENT_LIMITS.maxVideoFileBytes).toBe(25 * 1024 * 1024)
+    expect(MOMENT_LIMITS.maxRawVideoFileBytes).toBeGreaterThan(MOMENT_LIMITS.maxVideoFileBytes)
   })
 })

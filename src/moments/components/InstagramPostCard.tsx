@@ -12,13 +12,13 @@ import {
   Link2,
   MoreHorizontal,
   Music2,
-  Pause,
   Play,
   Send,
   ThumbsDown,
   Volume2,
   VolumeX,
 } from 'lucide-react'
+import { resolveCachedVideoUrl, warmVideoIntoDeviceCache } from '../localMediaCache'
 import { formatDurationLabel } from '../mediaUtils'
 import { formatRelativeMomentTime } from '../ranking'
 import { MOMENT_CATEGORY_MAP, type MomentReactionKind, type MomentRecord } from '../types'
@@ -103,6 +103,11 @@ export function InstagramPostCard({
   const [videoMuted, setVideoMuted] = useState(true)
   const [videoPaused, setVideoPaused] = useState(false)
   const [failedSlides, setFailedSlides] = useState<Record<number, boolean>>({})
+  const [cachedVideoSrcs, setCachedVideoSrcs] = useState<Record<string, string>>({})
+
+  const isThisTrackPlaying = Boolean(
+    moment.bgTrackId && activeTrackId === moment.bgTrackId && isMusicPlaying,
+  )
 
   useEffect(() => {
     if (!menuOpen) return
@@ -122,8 +127,44 @@ export function InstagramPostCard({
     }
   }, [menuOpen])
 
+  // Check device Cache API for video clips so repeat watches use 0 bytes of Firebase bandwidth
+  useEffect(() => {
+    const videoUrls = moment.mediaItems
+      .filter((s) => s.kind === 'video' && s.url.startsWith('https://'))
+      .map((s) => s.url)
+    if (videoUrls.length === 0) return
+    let cancelled = false
+    videoUrls.forEach((rawUrl) => {
+      void resolveCachedVideoUrl(rawUrl).then((resolved) => {
+        if (!cancelled && resolved !== rawUrl) {
+          setCachedVideoSrcs((prev) => ({ ...prev, [rawUrl]: resolved }))
+        }
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [moment.mediaItems])
+
   const slides = moment.mediaItems
   const totalSlides = slides.length
+
+  // Gentle auto-advance on multi-photo posts while their classical song is actively playing
+  useEffect(() => {
+    if (!isThisTrackPlaying || totalSlides <= 1) return
+    const activeSlide = slides[slideIdx]
+    if (!activeSlide || activeSlide.kind === 'video') return
+    const timer = window.setTimeout(() => {
+      const next = (slideIdx + 1) % totalSlides
+      setSlideIdx(next)
+      const el = scrollerRef.current
+      if (el) {
+        el.scrollTo({ left: next * el.clientWidth, behavior: 'smooth' })
+      }
+    }, 4500)
+    return () => window.clearTimeout(timer)
+  }, [isThisTrackPlaying, slideIdx, totalSlides, slides])
+
   const tone = getAvatarTone(moment.familyLabel)
   const initials = getInitials(moment.authorDisplayName)
   const relativeTime = formatRelativeMomentTime(moment.createdAtMs)
@@ -209,25 +250,6 @@ export function InstagramPostCard({
           >
             {moment.familyLabel} · {MOMENT_CATEGORY_MAP[moment.category].label}
           </button>
-          {moment.bgTrackId && moment.bgTrackTitle && onToggleTrack ? (
-            <button
-              type="button"
-              className={`ig-music-chip ${activeTrackId === moment.bgTrackId && isMusicPlaying ? 'is-playing' : ''}`}
-              onClick={() => onToggleTrack(moment.bgTrackId!)}
-              aria-label={
-                activeTrackId === moment.bgTrackId && isMusicPlaying
-                  ? `Pause ${moment.bgTrackTitle}`
-                  : `Play ${moment.bgTrackTitle}`
-              }
-            >
-              {activeTrackId === moment.bgTrackId && isMusicPlaying ? (
-                <Pause size={12} strokeWidth={2.2} aria-hidden="true" />
-              ) : (
-                <Music2 size={12} strokeWidth={2.1} aria-hidden="true" />
-              )}
-              <span>{moment.bgTrackTitle}</span>
-            </button>
-          ) : null}
         </div>
 
         <div className="ig-menu-anchor" ref={menuRef}>
@@ -329,13 +351,18 @@ export function InstagramPostCard({
               {slide.kind === 'video' ? (
                 <>
                   <video
-                    src={slide.url}
+                    src={cachedVideoSrcs[slide.url] ?? slide.url}
                     poster={slide.posterUrl ?? undefined}
                     playsInline
                     loop
                     muted={videoMuted}
                     autoPlay
                     className="ig-media-el"
+                    onPlay={() => {
+                      if (slide.url.startsWith('https://')) {
+                        void warmVideoIntoDeviceCache(slide.url)
+                      }
+                    }}
                   />
                   {videoPaused ? (
                     <span className="ig-play-indicator" aria-hidden="true">
@@ -370,7 +397,7 @@ export function InstagramPostCard({
                   alt={slide.alt}
                   referrerPolicy="no-referrer"
                   loading={idx === 0 ? 'eager' : 'lazy'}
-                  className="ig-media-el"
+                  className={`ig-media-el ${isThisTrackPlaying && idx === slideIdx ? 'is-breathing' : ''}`}
                   style={{ objectPosition: slide.focalPosition ?? 'center center' }}
                   onError={() => setFailedSlides((prev) => ({ ...prev, [idx]: true }))}
                 />
@@ -378,6 +405,77 @@ export function InstagramPostCard({
             </div>
           ))}
         </div>
+
+        {/* Auto-advancing Story-style progress bars while background music is playing */}
+        {isThisTrackPlaying && totalSlides > 1 ? (
+          <div className="ig-photo-reel-bars" aria-hidden="true">
+            {slides.map((_, idx) => (
+              <span key={idx} className="ig-photo-reel-bar-track">
+                <span
+                  className={`ig-photo-reel-bar-fill ${
+                    idx < slideIdx ? 'is-done' : idx === slideIdx ? 'is-running' : ''
+                  }`}
+                />
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Subtle bottom contrast scrim when music overlay is shown */}
+        {moment.bgTrackId && moment.bgTrackTitle && onToggleTrack ? (
+          <div className="ig-media-scrim-bottom" aria-hidden="true" />
+        ) : null}
+
+        {/* Instagram-style Floating Audio Overlay Pill (bottom-left) */}
+        {moment.bgTrackId && moment.bgTrackTitle && onToggleTrack ? (
+          <button
+            type="button"
+            className={`ig-audio-overlay-pill ${isThisTrackPlaying ? 'is-playing' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onToggleTrack(moment.bgTrackId!)
+            }}
+            aria-label={
+              isThisTrackPlaying
+                ? `Pause ${moment.bgTrackTitle}`
+                : `Play ${moment.bgTrackTitle}`
+            }
+          >
+            {isThisTrackPlaying ? (
+              <span className="ig-eq-bars" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+            ) : (
+              <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
+            )}
+            <span>{moment.bgTrackTitle}</span>
+          </button>
+        ) : null}
+
+        {/* Instagram-style circular Sound Toggle (bottom-right) for photo posts with music */}
+        {moment.bgTrackId && moment.bgTrackTitle && onToggleTrack && slides[slideIdx]?.kind !== 'video' ? (
+          <button
+            type="button"
+            className={`ig-mute-btn ${isThisTrackPlaying ? 'is-playing' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              onToggleTrack(moment.bgTrackId!)
+            }}
+            aria-label={
+              isThisTrackPlaying
+                ? `Mute ${moment.bgTrackTitle}`
+                : `Play sound: ${moment.bgTrackTitle}`
+            }
+          >
+            {isThisTrackPlaying ? (
+              <Volume2 size={15} aria-hidden="true" />
+            ) : (
+              <VolumeX size={15} aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
 
         {totalSlides > 1 ? (
           <>

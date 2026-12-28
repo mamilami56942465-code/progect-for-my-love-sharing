@@ -131,6 +131,7 @@ class ClassicalAudioEngine {
   private volume = 0.65
   private muted = false
   private step = 0
+  private fadeTimer: number | null = null
   private listeners: PlayerStateListener = {}
 
   private ensureContext(): AudioContext | null {
@@ -213,7 +214,31 @@ class ClassicalAudioEngine {
     osc.stop(now + durationSec + 0.08)
   }
 
+  private clearFadeTimer(): void {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer)
+      this.fadeTimer = null
+    }
+  }
+
+  private fadeHtmlAudio(audio: HTMLAudioElement, targetVol: number, durationMs = 180): void {
+    this.clearFadeTimer()
+    const startVol = audio.volume
+    const steps = 6
+    const stepMs = Math.max(16, Math.round(durationMs / steps))
+    let i = 0
+    this.fadeTimer = window.setInterval(() => {
+      i += 1
+      const ratio = Math.min(1, i / steps)
+      audio.volume = Math.max(0, Math.min(1, startVol + (targetVol - startVol) * ratio))
+      if (i >= steps) {
+        this.clearFadeTimer()
+      }
+    }, stepMs)
+  }
+
   private stopInternal(): void {
+    this.clearFadeTimer()
     if (this.schedulerTimer !== null) {
       window.clearInterval(this.schedulerTimer)
       this.schedulerTimer = null
@@ -238,7 +263,8 @@ class ClassicalAudioEngine {
         return false
       }
       const audio = new Audio(track.audioUrl)
-      audio.volume = this.muted ? 0 : this.volume
+      const targetVol = this.muted ? 0 : this.volume
+      audio.volume = 0
       audio.muted = this.muted
       audio.onended = () => {
         this.playing = false
@@ -250,10 +276,15 @@ class ClassicalAudioEngine {
       }
       this.activeAudio = audio
       this.playing = true
-      void audio.play().catch(() => {
-        this.playing = false
-        this.listeners.onError?.('Tap play again to enable sound on your browser.')
-      })
+      void audio
+        .play()
+        .then(() => {
+          this.fadeHtmlAudio(audio, targetVol, 220)
+        })
+        .catch(() => {
+          this.playing = false
+          this.listeners.onError?.('Tap play again to enable sound on your browser.')
+        })
       return true
     }
 
@@ -265,6 +296,11 @@ class ClassicalAudioEngine {
     const score = SCORES[track.id] ?? SCORES['canon-in-d']
     if (this.filter) {
       this.filter.frequency.setTargetAtTime(score.cutoffHz, ctx.currentTime, 0.1)
+    }
+    if (this.masterGain) {
+      this.masterGain.gain.cancelScheduledValues(ctx.currentTime)
+      this.masterGain.gain.setValueAtTime(0.0001, ctx.currentTime)
+      this.masterGain.gain.linearRampToValueAtTime(this.getTargetGain(), ctx.currentTime + 0.22)
     }
     const beatMs = Math.round((60 / score.bpm) * 1000)
     const tickSec = beatMs / 1000
@@ -305,9 +341,13 @@ class ClassicalAudioEngine {
   }
 
   pause(): void {
+    this.clearFadeTimer()
     if (this.schedulerTimer !== null) {
       window.clearInterval(this.schedulerTimer)
       this.schedulerTimer = null
+    }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05)
     }
     if (this.activeAudio) {
       this.activeAudio.pause()

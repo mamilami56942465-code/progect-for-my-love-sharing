@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Image as ImageIcon, Loader2, Music2, Pause, Play, Upload, Video, X } from 'lucide-react'
+import { Check, Image as ImageIcon, Loader2, Music2, Pause, Play, Plus, Upload, Video, X } from 'lucide-react'
 import { todayAddisIsoDate } from '../../data/dateUtils'
 import { BUILT_IN_CLASSICAL_TRACKS, type ClassicalTrack } from '../classicalLibrary'
 import { classicalPlayer } from '../classicalPlayer'
 import {
   compressImageForMoment,
+  formatBytesLabel,
   isAcceptedImageFile,
   isAcceptedVideoFile,
   validateMomentDraft,
@@ -31,6 +32,7 @@ interface MomentComposerSheetProps {
   authorMemberCode?: string | null
   familyOptions?: string[]
   classicalTracks?: ClassicalTrack[]
+  onOpenMusicLibrary?: () => void
   onRequestGoogleSignIn?: () => void
 }
 
@@ -58,6 +60,7 @@ export function MomentComposerSheet({
   authorMemberCode = null,
   familyOptions,
   classicalTracks,
+  onOpenMusicLibrary,
   onRequestGoogleSignIn,
 }: MomentComposerSheetProps) {
   const [step, setStep] = useState<1 | 2>(1)
@@ -142,14 +145,15 @@ export function MomentComposerSheet({
     onClose()
   }
 
-  const handleTogglePreviewSong = () => {
-    if (!selectedTrack) return
-    if (previewingTrackId === selectedTrack.id && classicalPlayer.isPlaying()) {
+  const handleTogglePreviewSong = (trackToPreview?: ClassicalTrack) => {
+    const target = trackToPreview ?? selectedTrack
+    if (!target) return
+    if (previewingTrackId === target.id && classicalPlayer.isPlaying()) {
       classicalPlayer.pause()
       setPreviewingTrackId(null)
     } else {
-      const ok = classicalPlayer.play(selectedTrack)
-      setPreviewingTrackId(ok ? selectedTrack.id : null)
+      const ok = classicalPlayer.play(target)
+      setPreviewingTrackId(ok ? target.id : null)
     }
   }
 
@@ -193,8 +197,8 @@ export function MomentComposerSheet({
         setError('Only MP4, WebM, or MOV video clips are supported.')
         return
       }
-      if (clip.size > MOMENT_LIMITS.maxVideoFileBytes) {
-        setError('Video clip must be 25 MB or smaller.')
+      if (clip.size > MOMENT_LIMITS.maxRawVideoFileBytes) {
+        setError('Choose a video clip 100 MB or smaller so your phone can shrink it safely.')
         return
       }
       setFiles([clip])
@@ -281,7 +285,12 @@ export function MomentComposerSheet({
       authorDisplayName: authorName,
       mediaType,
       fileCount: files.length,
-      videoSizeBytes: mediaType === 'video' ? files[0]?.size : undefined,
+      videoSizeBytes:
+        mediaType === 'video' && files[0] && files[0].size <= MOMENT_LIMITS.maxRawVideoFileBytes
+          ? undefined
+          : mediaType === 'video'
+            ? files[0]?.size
+            : undefined,
     })
     if (!check.valid) {
       setError(check.errors[0])
@@ -393,7 +402,7 @@ export function MomentComposerSheet({
                   }}
                 >
                   <Video size={16} aria-hidden="true" />
-                  <span>Short Video (≤ 25 MB)</span>
+                  <span>Video (auto-shrink)</span>
                 </button>
               </div>
 
@@ -417,15 +426,15 @@ export function MomentComposerSheet({
                   {files.length > 0
                     ? mediaType === 'photos'
                       ? `${files.length} photo${files.length === 1 ? '' : 's'} selected — tap to change`
-                      : `${files[0].name} — tap to change`
+                      : `${files[0].name} (${formatBytesLabel(files[0].size)}) — tap to change`
                     : mediaType === 'photos'
                       ? 'Choose up to 8 fellowship photos'
-                      : 'Choose 1 short vertical video clip'}
+                      : 'Choose 1 video clip (up to 100 MB raw)'}
                 </strong>
                 <span>
                   {mediaType === 'photos'
-                    ? 'Auto-compressed on your phone for fast campus loading.'
-                    : 'MP4, WebM, or MOV · 25 MB maximum.'}
+                    ? 'Tip: Pair 2–8 photos with classical music for a lively Reel (~1 MB total!).'
+                    : 'Shrunk on your phone before upload (≤ 25 MB cloud limit, free tier safe).'}
                 </span>
               </button>
 
@@ -453,6 +462,52 @@ export function MomentComposerSheet({
             </>
           ) : (
             <div className="mm-form-stack">
+              {/* Live Instagram-style Cover Preview with Audio Overlay */}
+              {previewUrls.length > 0 ? (
+                <div className="mm-composer-hero-preview">
+                  {previewUrls[0].type.startsWith('video/') ? (
+                    <video src={previewUrls[0].url} muted playsInline loop autoPlay />
+                  ) : (
+                    <img
+                      src={previewUrls[0].url}
+                      alt="Post cover preview"
+                      className={previewingTrackId ? 'is-breathing' : ''}
+                    />
+                  )}
+                  <div className="mm-composer-hero-scrim" aria-hidden="true" />
+                  <div className="mm-composer-hero-top">
+                    {mediaType === 'photos' && previewUrls.length > 1
+                      ? `${previewUrls.length} slides`
+                      : mediaType === 'video'
+                        ? 'Video clip'
+                        : 'Photo post'}
+                  </div>
+                  {selectedTrack ? (
+                    <button
+                      type="button"
+                      className={`ig-audio-overlay-pill is-composer ${previewingTrackId === selectedTrack.id ? 'is-playing' : ''}`}
+                      onClick={() => handleTogglePreviewSong(selectedTrack)}
+                      aria-label={
+                        previewingTrackId === selectedTrack.id
+                          ? `Pause ${selectedTrack.title}`
+                          : `Preview ${selectedTrack.title}`
+                      }
+                    >
+                      {previewingTrackId === selectedTrack.id ? (
+                        <span className="ig-eq-bars" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      ) : (
+                        <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
+                      )}
+                      <span>{selectedTrack.title}</span>
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
               <label className="mm-field">
                 <span>Title</span>
                 <input
@@ -526,51 +581,112 @@ export function MomentComposerSheet({
                 </label>
               </div>
 
-              <label className="mm-field">
-                <span>
-                  <Music2 size={13} aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                  Background song (optional)
-                </span>
-                <div className="mm-song-row">
-                  <select
-                    value={selectedTrackId}
-                    onChange={(e) => {
-                      stopPreviewIfRunning()
-                      setSelectedTrackId(e.target.value)
-                    }}
-                  >
-                    <option value="">No background music</option>
-                    {songOptions.map((track) => (
-                      <option key={track.id} value={track.id}>
-                        {track.title} — {track.composer}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="mm-song-preview-btn"
-                    onClick={handleTogglePreviewSong}
-                    disabled={!selectedTrack}
-                    aria-label={
-                      previewingTrackId === selectedTrackId && selectedTrackId
-                        ? 'Stop song preview'
-                        : 'Preview selected song'
-                    }
-                  >
-                    {previewingTrackId === selectedTrackId && selectedTrackId ? (
-                      <>
-                        <Pause size={14} aria-hidden="true" />
-                        <span>Stop</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play size={14} aria-hidden="true" />
-                        <span>Preview</span>
-                      </>
-                    )}
-                  </button>
+              <div className="mm-music-picker">
+                <div className="mm-music-picker-head">
+                  <span className="mm-music-picker-title">
+                    <Music2 size={14} aria-hidden="true" />
+                    <span>Add Music (like Instagram)</span>
+                  </span>
+                  <div className="mm-music-picker-head-actions">
+                    {selectedTrackId ? (
+                      <button
+                        type="button"
+                        className="ig-clear-link"
+                        onClick={() => {
+                          stopPreviewIfRunning()
+                          setSelectedTrackId('')
+                        }}
+                      >
+                        Remove
+                      </button>
+                    ) : null}
+                    {onOpenMusicLibrary ? (
+                      <button
+                        type="button"
+                        className="mm-picker-add-link"
+                        onClick={() => {
+                          stopPreviewIfRunning()
+                          onOpenMusicLibrary()
+                        }}
+                      >
+                        <Plus size={13} aria-hidden="true" />
+                        <span>Add song</span>
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
-              </label>
+
+                <div className="mm-music-picker-list" role="listbox" aria-label="Choose background music">
+                  {songOptions.map((track) => {
+                    const isSelected = selectedTrackId === track.id
+                    const isPreviewing = previewingTrackId === track.id
+                    return (
+                      <div
+                        key={track.id}
+                        className={`mm-picker-row ${isSelected ? 'is-selected' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className={`mm-picker-disc ${isPreviewing ? 'is-playing' : ''}`}
+                          onClick={() => handleTogglePreviewSong(track)}
+                          aria-label={
+                            isPreviewing ? `Pause ${track.title}` : `Preview ${track.title}`
+                          }
+                        >
+                          {isPreviewing ? (
+                            <Pause size={14} strokeWidth={2.2} aria-hidden="true" />
+                          ) : (
+                            <Play size={14} strokeWidth={2.2} aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          className="mm-picker-copy"
+                          onClick={() => {
+                            if (isSelected) {
+                              stopPreviewIfRunning()
+                              setSelectedTrackId('')
+                            } else {
+                              setSelectedTrackId(track.id)
+                            }
+                          }}
+                        >
+                          <strong>{track.title}</strong>
+                          <span>
+                            {track.composer} · {track.mood}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`mm-picker-select-btn ${isSelected ? 'is-selected' : ''}`}
+                          onClick={() => {
+                            if (isSelected) {
+                              stopPreviewIfRunning()
+                              setSelectedTrackId('')
+                            } else {
+                              setSelectedTrackId(track.id)
+                            }
+                          }}
+                          aria-label={
+                            isSelected ? `Remove ${track.title}` : `Use ${track.title}`
+                          }
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check size={13} strokeWidth={2.5} aria-hidden="true" />
+                              <span>Added</span>
+                            </>
+                          ) : (
+                            <span>Use</span>
+                          )}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
 
               <p className="mm-privacy-note">
                 Only your display name and optional family label are shown. Phone numbers, emails,

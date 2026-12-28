@@ -50,7 +50,8 @@ export const MOMENT_LIMITS = {
   maxMediaItems: 8,
   maxPhotoDimensionPx: 1080,
   maxPhotoFileBytes: 10 * 1024 * 1024, // raw input limit before compression
-  maxVideoFileBytes: 25 * 1024 * 1024, // 25 MB compressed clip
+  maxRawVideoFileBytes: 100 * 1024 * 1024, // raw phone clip accepted before on-device compression
+  maxVideoFileBytes: 25 * 1024 * 1024, // 25 MB compressed clip uploaded to Firebase Storage
   storagePathMaxLength: 400,
   urlMaxLength: 1200,
   altMaxLength: 180,

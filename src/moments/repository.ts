@@ -25,7 +25,9 @@ import { auth, db, storage } from '../firebase/config'
 import { handleFirestoreError, OperationType } from '../firebase/errorHandler'
 import {
   compressImageForMoment,
+  compressVideoForMoment,
   extractVideoPoster,
+  formatBytesLabel,
   isSafeMediaUrl,
   validateMomentDraft,
 } from './mediaUtils'
@@ -323,7 +325,12 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     authorDisplayName: params.authorDisplayName,
     mediaType: params.mediaType,
     fileCount: params.files.length,
-    videoSizeBytes: params.mediaType === 'video' ? params.files[0]?.size : undefined,
+    videoSizeBytes:
+      params.mediaType === 'video' && params.files[0] && params.files[0].size <= MOMENT_LIMITS.maxRawVideoFileBytes
+        ? undefined
+        : params.mediaType === 'video'
+          ? params.files[0]?.size
+          : undefined,
   })
   if (!validation.valid) {
     throw new Error(validation.errors[0])
@@ -361,8 +368,22 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         })
       }
     } else {
-      const file = params.files[0]
-      params.onProgress?.(8, 'Capturing cover preview…')
+      const rawFile = params.files[0]
+      if (rawFile.size > MOMENT_LIMITS.maxRawVideoFileBytes) {
+        throw new Error('Choose a video clip 100 MB or smaller so your phone can shrink it safely.')
+      }
+
+      const compressedVideo = await compressVideoForMoment(rawFile, (pct, lbl) => {
+        params.onProgress?.(Math.round(pct * 0.4), lbl)
+      })
+      const file = compressedVideo.file
+      if (file.size > MOMENT_LIMITS.maxVideoFileBytes) {
+        throw new Error(
+          `Clip is still ${formatBytesLabel(file.size)} after shrinking (limit 25 MB). Trim it slightly or post a Photo Reel with music.`,
+        )
+      }
+
+      params.onProgress?.(44, compressedVideo.compressed ? `Saved ${formatBytesLabel(compressedVideo.originalBytes - compressedVideo.finalBytes)} — creating cover…` : 'Capturing cover preview…')
       const meta = await extractVideoPoster(file)
       let posterUrl: string | null = null
       let posterStoragePath: string | null = null
@@ -388,7 +409,7 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         file.type || 'video/mp4',
         user.uid,
         (ratio) => {
-          params.onProgress?.(12 + Math.round(ratio * 78), 'Uploading video clip…')
+          params.onProgress?.(48 + Math.round(ratio * 44), 'Uploading video clip…')
         },
       )
       uploadedPaths.push(videoPath)

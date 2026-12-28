@@ -275,3 +275,223 @@ export function formatDurationLabel(durationSec: number | null | undefined): str
   const secs = Math.floor(durationSec % 60)
   return `${mins}:${String(secs).padStart(2, '0')}`
 }
+
+export function formatBytesLabel(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB'
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function canCompressVideoInBrowser(): boolean {
+  if (typeof window === 'undefined' || typeof MediaRecorder === 'undefined') return false
+  const canvas = document.createElement('canvas')
+  return typeof canvas.captureStream === 'function'
+}
+
+function pickSupportedVideoMime(): string | null {
+  if (typeof MediaRecorder === 'undefined') return null
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ]
+  for (const mime of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) return mime
+    } catch {
+      // Continue checking
+    }
+  }
+  return null
+}
+
+export interface VideoCompressionResult {
+  file: File
+  compressed: boolean
+  originalBytes: number
+  finalBytes: number
+}
+
+/**
+ * Compresses large smartphone video clips directly on the uploader's device
+ * (<= 720p, ~950 kbps video bitrate, 24–30 fps) using Canvas + MediaRecorder
+ * so clips fit well inside the free Firebase Spark tier (25 MB storage rule /
+ * 1 GB total / 1 GB/day download egress) with zero server expense.
+ *
+ * If the clip is already compact (<= 10 MB) or the browser cannot transcode,
+ * safely returns the original file (validated against the 25 MB upload limit).
+ */
+export async function compressVideoForMoment(
+  file: File,
+  onProgress?: (percent: number, label: string) => void,
+): Promise<VideoCompressionResult> {
+  const originalBytes = file.size
+  if (!isAcceptedVideoFile(file)) {
+    throw new Error('Only MP4, WebM, or MOV video clips are supported.')
+  }
+
+  // Already lightweight enough for campus phones & free tier
+  if (originalBytes <= 10 * 1024 * 1024) {
+    return { file, compressed: false, originalBytes, finalBytes: originalBytes }
+  }
+
+  const mimeType = pickSupportedVideoMime()
+  if (!canCompressVideoInBrowser() || !mimeType) {
+    if (originalBytes > MOMENT_LIMITS.maxVideoFileBytes) {
+      throw new Error(
+        'This browser cannot shrink videos over 25 MB automatically. Trim the clip to under 25 MB or share a Photo Reel with music (only ~1 MB!).',
+      )
+    }
+    return { file, compressed: false, originalBytes, finalBytes: originalBytes }
+  }
+
+  const objectUrl = URL.createObjectURL(file)
+  const video = document.createElement('video')
+  video.muted = true
+  video.playsInline = true
+  video.preload = 'auto'
+  video.src = objectUrl
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error('Video took too long to load.')), 10000)
+      video.onloadedmetadata = () => {
+        window.clearTimeout(timeout)
+        resolve()
+      }
+      video.onerror = () => {
+        window.clearTimeout(timeout)
+        reject(new Error('Could not read the selected video clip.'))
+      }
+    })
+
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0
+    // Cap max duration safely at 75 seconds so compression finishes reasonably fast
+    const effectiveDuration = Math.min(duration || 60, 75)
+    const maxEdge = originalBytes > 35 * 1024 * 1024 ? 640 : 720
+    const vw = video.videoWidth || 720
+    const vh = video.videoHeight || 1280
+    const scale = Math.min(1, maxEdge / Math.max(vw, vh, 1))
+    // Keep even dimensions for encoder compatibility
+    const width = Math.max(2, Math.floor((vw * scale) / 2) * 2)
+    const height = Math.max(2, Math.floor((vh * scale) / 2) * 2)
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      return { file, compressed: false, originalBytes, finalBytes: originalBytes }
+    }
+
+    const canvasStream = canvas.captureStream(24)
+    // Preserve original video audio track when supported by browser
+    const maybeCapture = video as HTMLVideoElement & { captureStream?: () => MediaStream }
+    if (typeof maybeCapture.captureStream === 'function') {
+      try {
+        const audioTracks = maybeCapture.captureStream().getAudioTracks()
+        audioTracks.forEach((t) => canvasStream.addTrack(t))
+      } catch {
+        // Proceed silent if audio capture is restricted
+      }
+    }
+
+    const targetBps = originalBytes > 35 * 1024 * 1024 ? 750_000 : 1_000_000
+    const recorder = new MediaRecorder(canvasStream, {
+      mimeType,
+      videoBitsPerSecond: targetBps,
+      audioBitsPerSecond: 64_000,
+    })
+
+    const chunks: BlobPart[] = []
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data)
+    }
+
+    const finishedPromise = new Promise<Blob>((resolve, reject) => {
+      recorder.onstop = () => {
+        const baseMime = mimeType.split(';')[0] || 'video/webm'
+        resolve(new Blob(chunks, { type: baseMime }))
+      }
+      recorder.onerror = () => reject(new Error('Could not compress video in this browser.'))
+    })
+
+    onProgress?.(5, `Shrinking video on your device (${formatBytesLabel(originalBytes)})…`)
+    recorder.start(250)
+    await video.play()
+
+    let rafId = 0
+    const drawFrame = () => {
+      if (video.paused || video.ended || video.currentTime >= effectiveDuration) {
+        if (recorder.state !== 'inactive') recorder.stop()
+        return
+      }
+      ctx.drawImage(video, 0, 0, width, height)
+      const pct = Math.min(96, Math.round((video.currentTime / Math.max(effectiveDuration, 1)) * 96))
+      onProgress?.(pct, `Optimizing clip on your phone… ${pct}%`)
+      rafId = window.requestAnimationFrame(drawFrame)
+    }
+    rafId = window.requestAnimationFrame(drawFrame)
+
+    const compressedBlob = await new Promise<Blob>((resolve, reject) => {
+      const safetyTimer = window.setTimeout(() => {
+        if (recorder.state !== 'inactive') recorder.stop()
+      }, (effectiveDuration + 6) * 1000)
+
+      video.onended = () => {
+        window.clearTimeout(safetyTimer)
+        window.cancelAnimationFrame(rafId)
+        if (recorder.state !== 'inactive') recorder.stop()
+      }
+
+      finishedPromise
+        .then((blob) => {
+          window.clearTimeout(safetyTimer)
+          window.cancelAnimationFrame(rafId)
+          resolve(blob)
+        })
+        .catch((err) => {
+          window.clearTimeout(safetyTimer)
+          window.cancelAnimationFrame(rafId)
+          reject(err)
+        })
+    })
+
+    canvasStream.getTracks().forEach((t) => t.stop())
+
+    const isMp4 = compressedBlob.type.includes('mp4')
+    const ext = isMp4 ? 'mp4' : 'webm'
+    const baseName = file.name.replace(/\.[^.]+$/, '') || 'moment-clip'
+    const resultFile = new File([compressedBlob], `${baseName}-compact.${ext}`, {
+      type: isMp4 ? 'video/mp4' : 'video/webm',
+    })
+
+    // Keep whichever file is smaller
+    if (resultFile.size > 0 && resultFile.size < originalBytes) {
+      return {
+        file: resultFile,
+        compressed: true,
+        originalBytes,
+        finalBytes: resultFile.size,
+      }
+    }
+    return { file, compressed: false, originalBytes, finalBytes: originalBytes }
+  } catch (err) {
+    if (originalBytes > MOMENT_LIMITS.maxVideoFileBytes) {
+      throw new Error(
+        err instanceof Error
+          ? `${err.message} Try trimming under 25 MB or share a Photo Reel with music.`
+          : 'Could not shrink video under 25 MB. Try trimming or sharing a Photo Reel with music.',
+      )
+    }
+    return { file, compressed: false, originalBytes, finalBytes: originalBytes }
+  } finally {
+    video.pause()
+    video.src = ''
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
