@@ -52,23 +52,53 @@ export function resetLocalTastePreferences(existing: LocalTasteProfile): LocalTa
   return next
 }
 
+function isPersistableLocalMoment(val: unknown): val is MomentRecord {
+  if (!val || typeof val !== 'object') return false
+  const m = val as Partial<MomentRecord>
+  if (typeof m.id !== 'string' || !m.id.startsWith('local-')) return false
+  if (typeof m.title !== 'string' || !Array.isArray(m.mediaItems)) return false
+  // Filter out ephemeral blob: URLs that expire across browser reloads
+  const usableMedia = m.mediaItems.filter(
+    (item) =>
+      item &&
+      typeof item === 'object' &&
+      typeof item.url === 'string' &&
+      (item.url.startsWith('https://') || item.url.startsWith('data:image/')),
+  )
+  return usableMedia.length > 0
+}
+
 export function loadLocalSavedMoments(): MomentRecord[] {
   try {
     const raw = localStorage.getItem(LOCAL_MOMENTS_STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as MomentRecord[]).slice(0, 20) : []
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter(isPersistableLocalMoment)
+      .map((m) => ({
+        ...m,
+        mediaItems: m.mediaItems.filter(
+          (item) =>
+            item &&
+            typeof item.url === 'string' &&
+            (item.url.startsWith('https://') || item.url.startsWith('data:image/')),
+        ),
+      }))
+      .slice(0, 20)
   } catch {
     return []
   }
 }
 
-export function saveLocalMomentDraft(moment: MomentRecord): void {
+export function saveLocalMomentDraft(moment: MomentRecord): boolean {
   try {
     const existing = loadLocalSavedMoments().filter((m) => m.id !== moment.id)
     localStorage.setItem(LOCAL_MOMENTS_STORAGE_KEY, JSON.stringify([moment, ...existing].slice(0, 20)))
+    return true
   } catch {
-    // Ignore storage quota errors (e.g., large local media)
+    // Storage quota full (e.g., too many local data-URL images) or private mode
+    return false
   }
 }
 

@@ -324,10 +324,15 @@ export function MomentComposerSheet({
         onClose()
       } else {
         setProgress(50)
-        setProgressLabel('Saving preview to this device…')
+        setProgressLabel('Saving private draft on this device…')
         const localMoment = await buildLocalDeviceMoment()
         if (mediaType === 'photos') {
-          saveLocalMomentDraft(localMoment)
+          const saved = saveLocalMomentDraft(localMoment)
+          if (!saved) {
+            throw new Error(
+              'Device storage is full, so this private draft could not be saved. Remove an older draft or sign in with Google to publish to the shared feed.',
+            )
+          }
         }
         resetForm()
         onPublished(localMoment, true)
@@ -433,8 +438,8 @@ export function MomentComposerSheet({
                 </strong>
                 <span>
                   {mediaType === 'photos'
-                    ? 'Tip: Pair 2–8 photos with classical music for a lively Reel (~1 MB total!).'
-                    : 'Shrunk on your phone before upload (≤ 25 MB cloud limit, free tier safe).'}
+                    ? 'Free & fast on mobile data — compressed (~60–120 KB) and shared across all phones. Pair with classical music for a lively Reel!'
+                    : 'Note: Short videos require external video storage (Cloudinary Free or Firebase Blaze). For free zero-card sharing right now, use Photos + Classical Music.'}
                 </span>
               </button>
 
@@ -694,22 +699,16 @@ export function MomentComposerSheet({
               </p>
 
               {!canPublishToCloud ? (
-                <div className="mm-cloud-notice">
+                <div className="mm-cloud-notice is-warn" role="note">
                   <p>
-                    Sign in once with Google to share this moment with the entire fellowship, or
-                    preview it on this device right now.
+                    <strong>Not shared with other phones yet.</strong> Sign in once with Google to
+                    publish this moment to the shared Love Sharing feed. If you save as a device
+                    draft, only this browser will see it.
                   </p>
-                  {onRequestGoogleSignIn ? (
-                    <button
-                      type="button"
-                      className="mm-btn-text"
-                      onClick={() => {
-                        onClose()
-                        onRequestGoogleSignIn()
-                      }}
-                    >
-                      Open Portal to sign in with Google
-                    </button>
+                  {mediaType === 'video' ? (
+                    <p className="mm-cloud-subnote">
+                      Device video previews also disappear after refreshing the page.
+                    </p>
                   ) : null}
                 </div>
               ) : null}
@@ -761,17 +760,32 @@ export function MomentComposerSheet({
                   disabled={busy}
                   onClick={() => void handleSubmit('cloud')}
                 >
-                  {busy ? 'Publishing…' : 'Publish Moment'}
+                  {busy ? 'Publishing…' : 'Publish to Team Feed'}
                 </button>
               ) : (
-                <button
-                  type="button"
-                  className="mm-btn-primary"
-                  disabled={busy}
-                  onClick={() => void handleSubmit('local')}
-                >
-                  {busy ? 'Saving…' : 'Preview on Device'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="mm-btn-secondary"
+                    disabled={busy}
+                    onClick={() => void handleSubmit('local')}
+                  >
+                    {busy ? 'Saving…' : 'Save Device Draft'}
+                  </button>
+                  {onRequestGoogleSignIn ? (
+                    <button
+                      type="button"
+                      className="mm-btn-primary"
+                      disabled={busy}
+                      onClick={() => {
+                        onClose()
+                        onRequestGoogleSignIn()
+                      }}
+                    >
+                      Sign In to Publish
+                    </button>
+                  ) : null}
+                </>
               )}
             </>
           )}

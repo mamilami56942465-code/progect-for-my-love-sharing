@@ -330,5 +330,14 @@ describe('Firestore Security Acceptance Matrix (Dirty Dozen + Role Isolation)', 
       "(!('childrenContacts' in d) || d.childrenContacts.size() == 0 || ('isFamilyParent' in d && d.isFamilyParent == true))",
     )
   })
+
+  it('verifies firestore.rules secures zero-card momentMedia inline photos with immutability, size caps, and no bulk listing', () => {
+    expect(rulesSource).toContain('isSafeFirestoreMediaRef(')
+    expect(rulesSource).toContain('match /momentMedia/{momentId}')
+    expect(rulesSource).toContain('allow list: if false;')
+    expect(rulesSource).toContain('d.totalBytes <= 780000')
+    expect(rulesSource).toContain('slide.dataUrl.size() <= 220000')
+    expect(rulesSource).toContain('isValidMomentMediaSlide(d.slides[7])')
+  })
 })
 

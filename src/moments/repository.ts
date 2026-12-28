@@ -6,6 +6,7 @@ import {
   getDocs,
   increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -24,13 +25,21 @@ import {
 import { auth, db, storage } from '../firebase/config'
 import { handleFirestoreError, OperationType } from '../firebase/errorHandler'
 import {
-  compressImageForMoment,
+  compressImageForFirestore,
   compressVideoForMoment,
   extractVideoPoster,
   formatBytesLabel,
+  isSafeFirestoreMediaRef,
   isSafeMediaUrl,
+  isSafeMomentMediaUrl,
+  parseFirestoreMediaRef,
   validateMomentDraft,
 } from './mediaUtils'
+import {
+  getCachedMomentMediaSlides,
+  saveCachedMomentMediaSlides,
+  type CachedMomentSlide,
+} from './localMediaCache'
 import {
   AUDIO_LIMITS,
   isAcceptedAudioFile,
@@ -48,6 +57,7 @@ import {
 } from './types'
 
 const MOMENTS_COLLECTION = 'moments'
+const MOMENT_MEDIA_COLLECTION = 'momentMedia'
 const REPORTS_COLLECTION = 'momentReports'
 const CLASSICAL_TRACKS_COLLECTION = 'classicalTracks'
 
@@ -80,7 +90,7 @@ function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord
       const rawUrl = typeof item.url === 'string' ? item.url : ''
       const rawPoster = typeof item.posterUrl === 'string' ? item.posterUrl : null
       return {
-        url: isSafeMediaUrl(rawUrl) ? rawUrl : '',
+        url: isSafeMomentMediaUrl(rawUrl) ? rawUrl : '',
         storagePath: typeof item.storagePath === 'string' ? item.storagePath : null,
         posterUrl: rawPoster && isSafeMediaUrl(rawPoster) ? rawPoster : null,
         posterStoragePath:
@@ -153,6 +163,82 @@ function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord
 }
 
 /**
+ * Hydrates `fs-media://<momentId>/<index>` photo references from the viewer's
+ * local Cache API / memory cache first, fetching `momentMedia/{momentId}` from
+ * Firestore ONCE per device on cache miss (saving reads and Ethiopian mobile data).
+ */
+async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promise<MomentRecord[]> {
+  const neededIds = new Set<string>()
+  for (const m of moments) {
+    for (const item of m.mediaItems) {
+      const parsed = parseFirestoreMediaRef(item.url)
+      if (parsed) neededIds.add(parsed.momentId)
+    }
+  }
+  if (neededIds.size === 0) return moments
+
+  const slidesByMomentId = new Map<string, CachedMomentSlide[]>()
+  const missingFromCache: string[] = []
+
+  await Promise.all(
+    Array.from(neededIds).map(async (momentId) => {
+      const cached = await getCachedMomentMediaSlides(momentId)
+      if (cached) {
+        slidesByMomentId.set(momentId, cached)
+      } else {
+        missingFromCache.push(momentId)
+      }
+    }),
+  )
+
+  if (missingFromCache.length > 0) {
+    await Promise.allSettled(
+      missingFromCache.map(async (momentId) => {
+        const snap = await getDoc(doc(db, MOMENT_MEDIA_COLLECTION, momentId))
+        if (!snap.exists()) return
+        const raw = snap.data() as { slides?: unknown }
+        if (!Array.isArray(raw.slides)) return
+        const validSlides: CachedMomentSlide[] = raw.slides
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+          .map((s) => ({
+            dataUrl: typeof s.dataUrl === 'string' ? s.dataUrl : '',
+            width: typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : null,
+            height: typeof s.height === 'number' && Number.isFinite(s.height) ? s.height : null,
+            contentType: typeof s.contentType === 'string' ? s.contentType : undefined,
+          }))
+          .filter((s) => s.dataUrl.startsWith('data:image/'))
+        if (validSlides.length > 0) {
+          slidesByMomentId.set(momentId, validSlides)
+          await saveCachedMomentMediaSlides(momentId, validSlides)
+        }
+      }),
+    )
+  }
+
+  return moments
+    .map((m) => {
+      const hasFsRef = m.mediaItems.some((item) => isSafeFirestoreMediaRef(item.url))
+      if (!hasFsRef) return m
+      const nextItems = m.mediaItems
+        .map((item) => {
+          const parsed = parseFirestoreMediaRef(item.url)
+          if (!parsed) return item
+          const slide = slidesByMomentId.get(parsed.momentId)?.[parsed.slideIndex]
+          if (!slide) return null
+          return {
+            ...item,
+            url: slide.dataUrl,
+            width: item.width ?? slide.width ?? null,
+            height: item.height ?? slide.height ?? null,
+          }
+        })
+        .filter((item): item is MomentMediaItem => item !== null)
+      return { ...m, mediaItems: nextItems }
+    })
+    .filter((m) => m.mediaItems.length > 0)
+}
+
+/**
  * Quota-safe bounded candidate retrieval:
  * - Recent pool (limit 25 published ordered by createdAt desc)
  * - Evergreen pool (limit 15 published ordered by saveCount desc)
@@ -204,11 +290,49 @@ export async function loadMomentCandidatePool(): Promise<MomentRecord[]> {
       })
     }
 
-    return Array.from(byId.values())
+    const sorted = Array.from(byId.values())
       .filter((m) => m.mediaItems.length > 0)
       .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    return hydrateMomentsWithFirestoreMedia(sorted)
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, MOMENTS_COLLECTION)
+  }
+}
+
+/**
+ * Quota-safe live listener for published moments so posts published on one device
+ * appear immediately on every other open device without full-page refreshes.
+ */
+export function subscribeToPublishedMoments(
+  onData: (moments: MomentRecord[]) => void,
+  onError: (err: unknown) => void,
+): () => void {
+  const colRef = collection(db, MOMENTS_COLLECTION)
+  const liveQuery = query(
+    colRef,
+    where('status', '==', 'published'),
+    orderBy('createdAt', 'desc'),
+    limit(MOMENT_LIMITS.recentCandidatePoolLimit),
+  )
+  let active = true
+  const unsub = onSnapshot(
+    liveQuery,
+    (snapshot) => {
+      const items = snapshot.docs
+        .map((docSnap) => mapDocToMoment(docSnap.id, docSnap.data() as Record<string, unknown>))
+        .filter((m) => m.mediaItems.length > 0)
+        .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      void hydrateMomentsWithFirestoreMedia(items).then((hydrated) => {
+        if (active) onData(hydrated)
+      })
+    },
+    (err) => {
+      if (active) onError(err)
+    },
+  )
+  return () => {
+    active = false
+    unsub()
   }
 }
 
@@ -220,7 +344,8 @@ export async function loadSinglePublishedMoment(momentId: string): Promise<Momen
     if (!snap.exists()) return null
     const mapped = mapDocToMoment(snap.id, snap.data() as Record<string, unknown>)
     if (mapped.status !== 'published' || mapped.mediaItems.length === 0) return null
-    return mapped
+    const [hydrated] = await hydrateMomentsWithFirestoreMedia([mapped])
+    return hydrated ?? null
   } catch {
     return null
   }
@@ -230,7 +355,8 @@ export async function loadAllMomentsForLeader(): Promise<MomentRecord[]> {
   try {
     const q = query(collection(db, MOMENTS_COLLECTION), orderBy('createdAt', 'desc'), limit(60))
     const snap = await getDocs(q)
-    return snap.docs.map((d) => mapDocToMoment(d.id, d.data() as Record<string, unknown>))
+    const raw = snap.docs.map((d) => mapDocToMoment(d.id, d.data() as Record<string, unknown>))
+    return hydrateMomentsWithFirestoreMedia(raw)
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, MOMENTS_COLLECTION)
   }
@@ -339,33 +465,40 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
   const momentId = makeSafeId('mom')
   const uploadedPaths: string[] = []
   const mediaItems: MomentMediaItem[] = []
+  const firestoreSlides: CachedMomentSlide[] = []
+  let firestoreTotalBytes = 0
 
   try {
     if (params.mediaType === 'photos') {
+      // Zero-card free-tier path: compress photos adaptively into `momentMedia/{momentId}`
+      // while keeping `moments/{momentId}` tiny (~1.5 KB) for cheap counter updates.
       const files = params.files.slice(0, MOMENT_LIMITS.maxMediaItems)
+      const perSlideBudget = Math.min(185_000, Math.floor(700_000 / Math.max(1, files.length)))
       for (let i = 0; i < files.length; i++) {
-        params.onProgress?.(Math.round((i / files.length) * 80), `Preparing photo ${i + 1}/${files.length}…`)
-        const compressed = await compressImageForMoment(files[i])
-        const path = `moments/${momentId}/slide_${i + 1}.${compressed.extension}`
-        const url = await uploadBlobWithProgress(
-          path,
-          compressed.blob,
-          compressed.contentType,
-          user.uid,
-          (ratio) => {
-            const overall = Math.round(((i + ratio) / files.length) * 85)
-            params.onProgress?.(overall, `Uploading photo ${i + 1}/${files.length}…`)
-          },
+        params.onProgress?.(
+          Math.round(((i + 0.3) / files.length) * 75),
+          `Compressing photo ${i + 1}/${files.length} for fast mobile loading…`,
         )
-        uploadedPaths.push(path)
+        const compressed = await compressImageForFirestore(files[i], perSlideBudget)
+        firestoreTotalBytes += compressed.bytes
+        firestoreSlides.push({
+          dataUrl: compressed.dataUrl,
+          width: compressed.width,
+          height: compressed.height,
+          contentType: compressed.contentType,
+        })
         mediaItems.push({
-          url,
-          storagePath: path,
+          url: `fs-media://${momentId}/${i}`,
           alt: `${params.title.trim()} (${i + 1})`.slice(0, MOMENT_LIMITS.altMaxLength),
           kind: 'image',
           width: compressed.width,
           height: compressed.height,
         })
+      }
+      if (firestoreTotalBytes > 760_000) {
+        throw new Error(
+          'These photos together are slightly too large for free cloud storage. Try posting fewer photos at once.',
+        )
       }
     } else {
       const rawFile = params.files[0]
@@ -464,12 +597,36 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       updatedAt: serverTimestamp(),
     }
 
-    await setDoc(doc(db, MOMENTS_COLLECTION, momentId), payload)
+    if (firestoreSlides.length > 0) {
+      const batch = writeBatch(db)
+      batch.set(doc(db, MOMENT_MEDIA_COLLECTION, momentId), {
+        id: momentId,
+        momentId,
+        authorUid: user.uid,
+        slides: firestoreSlides,
+        totalBytes: firestoreTotalBytes,
+        createdAt: serverTimestamp(),
+      })
+      batch.set(doc(db, MOMENTS_COLLECTION, momentId), payload)
+      await batch.commit()
+      await saveCachedMomentMediaSlides(momentId, firestoreSlides)
+    } else {
+      await setDoc(doc(db, MOMENTS_COLLECTION, momentId), payload)
+    }
     params.onProgress?.(100, 'Published!')
 
     const nowMs = Date.now()
+    const hydratedMediaItems =
+      firestoreSlides.length > 0
+        ? mediaItems.map((item, idx) => ({
+            ...item,
+            url: firestoreSlides[idx]?.dataUrl ?? item.url,
+          }))
+        : mediaItems
+
     return {
       ...payload,
+      mediaItems: hydratedMediaItems,
       createdAtMs: nowMs,
       updatedAtMs: nowMs,
     }
@@ -482,11 +639,18 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         : ''
     const msg = error instanceof Error ? error.message.toLowerCase() : ''
     if (
+      code.includes('storage/bucket-not-found') ||
+      msg.includes('storage/bucket-not-found') ||
+      msg.includes('not found') && code.includes('storage/')
+    ) {
+      throw new Error(
+        'Cloud photo storage is not enabled yet for this Firebase project (emerald-sphere-cg33w). Open Firebase Console → Storage → Get Started (free Spark plan, US region), then publish storage.rules.',
+      )
+    }
+    if (
       code.includes('storage/unauthorized') ||
       code.includes('storage/unauthenticated') ||
-      code.includes('storage/bucket-not-found') ||
-      msg.includes('storage/unauthorized') ||
-      msg.includes('storage/bucket-not-found')
+      msg.includes('storage/unauthorized')
     ) {
       throw new Error(
         'Firebase Storage rules need to be enabled once in the Firebase Console before cloud uploads can complete.',
@@ -502,6 +666,78 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     }
     handleFirestoreError(error, OperationType.CREATE, `${MOMENTS_COLLECTION}/${momentId}`)
   }
+}
+
+function dataUrlToFile(dataUrl: string, filename: string): File {
+  const parts = dataUrl.split(',')
+  if (parts.length < 2) {
+    throw new Error('This local draft photo cannot be read for upload.')
+  }
+  const mimeMatch = parts[0].match(/data:([^;]+);base64/i)
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg'
+  const binary = atob(parts[1])
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return new File([bytes], filename, { type: mimeType })
+}
+
+/**
+ * Migrates a device-only photo draft (`local-*`) into Firebase Storage + Firestore
+ * so every team member on every device can see it.
+ */
+export async function publishLocalDraftToFirebase(
+  draft: MomentRecord,
+  onProgress?: (percent: number, label: string) => void,
+): Promise<MomentRecord> {
+  if (!draft.id.startsWith('local-')) {
+    throw new Error('Only device-only drafts can be uploaded this way.')
+  }
+  if (draft.mediaType === 'video') {
+    throw new Error(
+      'Local video drafts must be selected again from your device to upload to the shared feed.',
+    )
+  }
+  const imageItems = draft.mediaItems.filter((item) => item.url.startsWith('data:image/'))
+  if (imageItems.length === 0) {
+    throw new Error('No uploadable photos were found in this local draft.')
+  }
+  const files = imageItems.map((item, idx) => {
+    const ext = item.url.startsWith('data:image/png')
+      ? 'png'
+      : item.url.startsWith('data:image/webp')
+        ? 'webp'
+        : 'jpg'
+    return dataUrlToFile(item.url, `draft_${idx + 1}.${ext}`)
+  })
+  const safeTitle = (draft.title || 'Fellowship Moment').trim().slice(0, MOMENT_LIMITS.titleMaxLength)
+  const safeEventDate = /^\d{4}-\d{2}-\d{2}$/.test(draft.eventDate)
+    ? draft.eventDate
+    : new Date(draft.createdAtMs || Date.now()).toISOString().slice(0, 10)
+  const safeAuthor = (
+    draft.authorDisplayName ||
+    auth.currentUser?.displayName ||
+    'Fellowship Member'
+  )
+    .trim()
+    .slice(0, MOMENT_LIMITS.authorDisplayNameMaxLength)
+
+  return publishMomentToFirebase({
+    title: safeTitle,
+    caption: draft.caption || '',
+    category: draft.category,
+    eventDate: safeEventDate,
+    familyLabel: (draft.familyLabel || 'All Families').trim(),
+    authorDisplayName: safeAuthor,
+    authorKind: draft.authorKind,
+    authorMemberCode: draft.authorMemberCode,
+    mediaType: 'photos',
+    files,
+    bgTrackId: draft.bgTrackId,
+    bgTrackTitle: draft.bgTrackTitle,
+    onProgress,
+  })
 }
 
 export interface WatchMetricsDelta {
@@ -692,6 +928,7 @@ export async function resolveMomentReportByLeader(reportId: string): Promise<voi
 export async function deleteMomentByLeader(moment: MomentRecord): Promise<void> {
   try {
     await deleteDoc(doc(db, MOMENTS_COLLECTION, moment.id))
+    await deleteDoc(doc(db, MOMENT_MEDIA_COLLECTION, moment.id)).catch(() => {})
     const expectedPrefix = `moments/${moment.id}/`
     const paths = moment.mediaItems
       .flatMap((item) => [item.storagePath, item.posterStoragePath])
@@ -838,6 +1075,11 @@ export async function addCustomClassicalTrackToCloud(
       error && typeof error === 'object' && 'code' in error
         ? String((error as { code?: unknown }).code).toLowerCase()
         : ''
+    if (code.includes('storage/bucket-not-found')) {
+      throw new Error(
+        'Cloud audio storage is not enabled yet for emerald-sphere-cg33w. Enable Firebase Storage (free Spark plan) in Firebase Console, or paste an https:// audio link.',
+      )
+    }
     if (code.includes('storage/unauthorized') || code.includes('storage/unauthenticated')) {
       throw new Error(
         'Audio uploads need the updated Firebase Storage rules enabled once in Firebase Console. You can also paste an https:// audio link or save locally.',

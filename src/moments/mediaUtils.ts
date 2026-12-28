@@ -129,6 +129,139 @@ export interface CompressedImageResult {
   extension: string
 }
 
+export interface FirestoreCompressedImageResult {
+  dataUrl: string
+  width: number
+  height: number
+  contentType: 'image/webp' | 'image/jpeg' | 'image/png'
+  bytes: number
+}
+
+const FS_MEDIA_REF_RE = /^fs-media:\/\/[a-zA-Z0-9_-]+\/[0-7]$/
+
+export function isSafeFirestoreMediaRef(url: string): boolean {
+  return typeof url === 'string' && url.length >= 14 && url.length <= 160 && FS_MEDIA_REF_RE.test(url)
+}
+
+export function isSafeMomentMediaUrl(url: string, allowRelative = false): boolean {
+  if (isSafeFirestoreMediaRef(url)) return true
+  if (isSafeMediaUrl(url, allowRelative)) return true
+  return false
+}
+
+export function parseFirestoreMediaRef(ref: string): { momentId: string; slideIndex: number } | null {
+  if (!isSafeFirestoreMediaRef(ref)) return null
+  const body = ref.slice('fs-media://'.length)
+  const slashIdx = body.lastIndexOf('/')
+  if (slashIdx <= 0) return null
+  const momentId = body.slice(0, slashIdx)
+  const slideIndex = Number(body.slice(slashIdx + 1))
+  if (!Number.isInteger(slideIndex) || slideIndex < 0 || slideIndex > 7) return null
+  return { momentId, slideIndex }
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result ?? ''))
+    reader.onerror = () => reject(new Error('Could not encode compressed photo.'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+function encodeCanvasBlob(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((result) => resolve(result), mimeType, quality)
+  })
+}
+
+/**
+ * Adaptive on-device photo compression for free zero-card Firestore photo storage.
+ * Keeps every photo crisp on mobile screens (~50–120 KB) while strictly respecting
+ * per-slide base64 budgets so multi-photo posts stay safely under Firestore's 1 MB doc limit
+ * and load rapidly on metered Ethiopian mobile data.
+ */
+export async function compressImageForFirestore(
+  file: File,
+  maxBase64Bytes = 180_000,
+): Promise<FirestoreCompressedImageResult> {
+  if (!isAcceptedImageFile(file)) {
+    throw new Error('Only JPG, PNG, and WebP photos are supported.')
+  }
+  if (file.size > MOMENT_LIMITS.maxPhotoFileBytes) {
+    throw new Error('Each photo must be 10 MB or smaller before compression.')
+  }
+
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image()
+      el.onload = () => resolve(el)
+      el.onerror = () => reject(new Error('Could not read the selected photo.'))
+      el.src = objectUrl
+    })
+
+    const dimensions = [840, 680, 560, 440]
+    const qualities = [0.76, 0.64, 0.52, 0.4, 0.3]
+
+    let bestResult: FirestoreCompressedImageResult | null = null
+
+    for (const maxEdge of dimensions) {
+      const ratio = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight, 1))
+      const width = Math.max(1, Math.min(1200, Math.round(img.naturalWidth * ratio)))
+      const height = Math.max(1, Math.min(1200, Math.round(img.naturalHeight * ratio)))
+
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Canvas is unavailable for image compression.')
+      ctx.drawImage(img, 0, 0, width, height)
+
+      for (const quality of qualities) {
+        let blob = await encodeCanvasBlob(canvas, 'image/webp', quality)
+        if (!blob || (blob.type !== 'image/webp' && blob.type !== 'image/jpeg')) {
+          blob = await encodeCanvasBlob(canvas, 'image/jpeg', quality)
+        }
+        if (!blob || blob.size === 0) continue
+        const dataUrl = await blobToDataUrl(blob)
+        const contentType: 'image/webp' | 'image/jpeg' | 'image/png' =
+          blob.type === 'image/webp'
+            ? 'image/webp'
+            : blob.type === 'image/png'
+              ? 'image/png'
+              : 'image/jpeg'
+
+        const candidate: FirestoreCompressedImageResult = {
+          dataUrl,
+          width,
+          height,
+          contentType,
+          bytes: dataUrl.length,
+        }
+
+        if (!bestResult || candidate.bytes < bestResult.bytes) {
+          bestResult = candidate
+        }
+        if (candidate.bytes <= maxBase64Bytes) {
+          return candidate
+        }
+      }
+    }
+
+    if (bestResult && bestResult.bytes <= 215_000) {
+      return bestResult
+    }
+    throw new Error('This photo is too detailed to fit in free cloud storage. Try cropping it or picking fewer photos.')
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
 /**
  * Compresses uploaded photos on-device to <= 1080px max edge (~180–300 KB WebP/JPEG)
  * so campus phones load Moments rapidly and stay well within Firebase Storage quotas.

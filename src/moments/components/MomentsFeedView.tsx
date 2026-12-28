@@ -15,10 +15,12 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   SkipForward,
   ThumbsDown,
+  UploadCloud,
   UserCircle,
   Users,
   Volume2,
@@ -30,6 +32,7 @@ import {
   loadLocalSavedMoments,
   loadLocalTasteProfile,
   markMomentMetricFlushed,
+  removeLocalMoment,
   resetLocalTastePreferences,
   saveLocalTasteProfile,
 } from '../localStore'
@@ -66,8 +69,10 @@ import {
   loadMomentCandidatePool,
   loadSinglePublishedMoment,
   loadUserSavedMomentIdsFromCloud,
+  publishLocalDraftToFirebase,
   setMomentStatusByLeader,
   submitMomentReport,
+  subscribeToPublishedMoments,
   toggleMomentBookmarkInCloud,
   toggleMomentReactionInCloud,
 } from '../repository'
@@ -308,6 +313,13 @@ export function MomentsFeedView({
   const [cloudMoments, setCloudMoments] = useState<MomentRecord[]>([])
   const [localDrafts, setLocalDrafts] = useState<MomentRecord[]>(() => loadLocalSavedMoments())
   const [loadingCloud, setLoadingCloud] = useState(true)
+  const [refreshingCloud, setRefreshingCloud] = useState(false)
+  const [cloudLoadError, setCloudLoadError] = useState<string | null>(null)
+  const [uploadingDraftId, setUploadingDraftId] = useState<string | null>(null)
+  const [bulkPublishProgress, setBulkPublishProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
   const [taste, setTaste] = useState<LocalTasteProfile>(() => loadLocalTasteProfile())
   const [showcaseMoments, setShowcaseMoments] = useState<MomentRecord[]>(() => buildShowcaseMoments())
   const [mountNowMs] = useState(() => Date.now())
@@ -377,43 +389,91 @@ export function MomentsFeedView({
     return () => window.clearTimeout(t)
   }, [toast])
 
-  // Load bounded candidate pool once on mount (+ cloud saved IDs & shared classical songs)
-  useEffect(() => {
-    let cancelled = false
-    Promise.all([
-      loadMomentCandidatePool(),
-      loadUserSavedMomentIdsFromCloud(),
-      loadClassicalTracksFromCloud(),
-    ])
-      .then(([pool, cloudSavedIds, cloudTracks]) => {
-        if (cancelled) return
-        setCloudMoments(pool)
-        if (cloudTracks.length > 0) {
-          setCustomTracks((prev) => {
-            const localOnly = prev.filter((t) => t.id.startsWith('localtrk-'))
-            const merged = [...cloudTracks, ...localOnly]
-            return merged
-          })
+  // Reusable bounded refresh for evergreen pool, saved IDs, and shared classical songs
+  const refreshCloudData = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshingCloud(true)
+    try {
+      const [pool, cloudSavedIds, cloudTracks] = await Promise.all([
+        loadMomentCandidatePool(),
+        loadUserSavedMomentIdsFromCloud(),
+        loadClassicalTracksFromCloud(),
+      ])
+      setCloudMoments((prev) => {
+        const byId = new Map<string, MomentRecord>()
+        for (const m of pool) byId.set(m.id, m)
+        for (const m of prev) {
+          if (!byId.has(m.id) && m.status === 'published') byId.set(m.id, m)
         }
-        if (cloudSavedIds.length > 0) {
-          setTaste((prev) => {
-            const merged = Array.from(new Set([...prev.savedIds, ...cloudSavedIds]))
-            const next = { ...prev, savedIds: merged }
-            saveLocalTasteProfile(next)
-            return next
-          })
-        }
+        return Array.from(byId.values()).sort((a, b) => b.createdAtMs - a.createdAtMs)
       })
-      .catch(() => {
-        // Gracefully remain on showcase + local drafts when offline or rules restrict list
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingCloud(false)
-      })
-    return () => {
-      cancelled = true
+      setCloudLoadError(null)
+      if (cloudTracks.length > 0) {
+        setCustomTracks((prev) => {
+          const localOnly = prev.filter((t) => t.id.startsWith('localtrk-'))
+          return [...cloudTracks, ...localOnly]
+        })
+      }
+      if (cloudSavedIds.length > 0) {
+        setTaste((prev) => {
+          const merged = Array.from(new Set([...prev.savedIds, ...cloudSavedIds]))
+          const next = { ...prev, savedIds: merged }
+          saveLocalTasteProfile(next)
+          return next
+        })
+      }
+    } catch {
+      setCloudLoadError('Could not load the latest team feed right now. Check your connection and retry.')
+    } finally {
+      setLoadingCloud(false)
+      if (showSpinner) setRefreshingCloud(false)
     }
   }, [])
+
+  // Live cross-device feed sync + bounded initial pool fetch + reconnect/tab-focus refresh
+  useEffect(() => {
+    void refreshCloudData(false)
+
+    const unsubscribe = subscribeToPublishedMoments(
+      (liveMoments) => {
+        setCloudMoments((prev) => {
+          const byId = new Map<string, MomentRecord>()
+          for (const m of liveMoments) byId.set(m.id, m)
+          // Keep evergreen items outside the latest-25 live window
+          for (const m of prev) {
+            if (!byId.has(m.id) && !m.id.startsWith('local-') && !m.id.startsWith('showcase-')) {
+              if (liveMoments.length === 0 || m.saveCount > 0) {
+                byId.set(m.id, m)
+              }
+            }
+          }
+          return Array.from(byId.values()).sort((a, b) => b.createdAtMs - a.createdAtMs)
+        })
+        setCloudLoadError(null)
+        setLoadingCloud(false)
+      },
+      () => {
+        setCloudLoadError('Live updates paused. Tap Refresh to check for new team posts.')
+        setLoadingCloud(false)
+      },
+    )
+
+    const handleOnline = () => {
+      void refreshCloudData(false)
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshCloudData(false)
+      }
+    }
+    window.addEventListener('online', handleOnline)
+    document.addEventListener('visibilitychange', handleVisibility)
+
+    return () => {
+      unsubscribe()
+      window.removeEventListener('online', handleOnline)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [refreshCloudData])
 
   const availableTracks = useMemo<ClassicalTrack[]>(
     () => [...BUILT_IN_CLASSICAL_TRACKS, ...customTracks],
@@ -565,15 +625,15 @@ export function MomentsFeedView({
     for (const m of localDrafts) {
       if (!byId.has(m.id)) byId.set(m.id, m)
     }
-    // Starter previews appear ONLY when zero real cloud posts exist yet.
-    // As soon as the team uploads even 1 real moment, live team media takes over completely.
-    if (cloudMoments.length === 0) {
+    // Starter previews appear ONLY after cloud check finishes with zero real posts.
+    // As soon as the team publishes even 1 real moment, live team media takes over completely.
+    if (!loadingCloud && cloudMoments.length === 0) {
       for (const m of showcaseMoments) {
         if (!byId.has(m.id)) byId.set(m.id, m)
       }
     }
     return Array.from(byId.values())
-  }, [cloudMoments, localDrafts, showcaseMoments])
+  }, [cloudMoments, localDrafts, showcaseMoments, loadingCloud])
 
   const viewerContext = useMemo(
     () => ({ viewerFamilyLabel, nowMs: mountNowMs }),
@@ -942,6 +1002,10 @@ export function MomentsFeedView({
   }
 
   const handleCopyMomentLink = async (moment: MomentRecord) => {
+    if (moment.id.startsWith('local-')) {
+      showToast('This draft is only on your device — publish to team first to share a link.')
+      return
+    }
     try {
       const shareUrl = `${window.location.origin}${window.location.pathname}?moment=${encodeURIComponent(moment.id)}`
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -950,6 +1014,88 @@ export function MomentsFeedView({
       showToast('Link copied — share with your team.')
     } catch {
       showToast('Copy the URL to share with your team.')
+    }
+  }
+
+  const handleDeleteLocalDraft = (draftId: string) => {
+    removeLocalMoment(draftId)
+    setLocalDrafts((prev) => prev.filter((m) => m.id !== draftId))
+    showToast('Removed device draft.')
+  }
+
+  const handlePublishLocalDraft = async (draft: MomentRecord) => {
+    if (!canPublishToCloud) {
+      showToast('Sign in with Google first to publish this draft to the team feed.')
+      ;(onRequestGoogleSignIn ?? onOpenPortal)()
+      return
+    }
+    setUploadingDraftId(draft.id)
+    try {
+      const created = await publishLocalDraftToFirebase(draft)
+      removeLocalMoment(draft.id)
+      setLocalDrafts((prev) => prev.filter((m) => m.id !== draft.id))
+      setCloudMoments((prev) => [created, ...prev.filter((m) => m.id !== created.id)])
+      showToast('Published to the shared team feed!')
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not publish this draft yet.')
+    } finally {
+      setUploadingDraftId(null)
+    }
+  }
+
+  const uploadableLocalDrafts = useMemo(
+    () =>
+      localDrafts.filter(
+        (m) =>
+          m.id.startsWith('local-') &&
+          m.mediaType === 'photos' &&
+          m.mediaItems.some((item) => item.url.startsWith('data:image/')),
+      ),
+    [localDrafts],
+  )
+
+  const handlePublishAllLocalDrafts = async () => {
+    if (uploadableLocalDrafts.length === 0 || bulkPublishProgress) return
+    if (!canPublishToCloud) {
+      showToast('Sign in with Google first — your saved photos will stay safe on this phone.')
+      ;(onRequestGoogleSignIn ?? onOpenPortal)()
+      return
+    }
+
+    const batch = [...uploadableLocalDrafts]
+    setBulkPublishProgress({ done: 0, total: batch.length })
+    let publishedCount = 0
+    let failedCount = 0
+
+    for (let i = 0; i < batch.length; i++) {
+      const draft = batch[i]
+      setUploadingDraftId(draft.id)
+      try {
+        const created = await publishLocalDraftToFirebase(draft)
+        removeLocalMoment(draft.id)
+        setLocalDrafts((prev) => prev.filter((m) => m.id !== draft.id))
+        setCloudMoments((prev) => [created, ...prev.filter((m) => m.id !== created.id)])
+        publishedCount += 1
+      } catch {
+        failedCount += 1
+      } finally {
+        setBulkPublishProgress({ done: i + 1, total: batch.length })
+      }
+    }
+
+    setUploadingDraftId(null)
+    setBulkPublishProgress(null)
+
+    if (failedCount === 0) {
+      showToast(
+        `Shared all ${publishedCount} photo post${publishedCount === 1 ? '' : 's'} with everyone!`,
+      )
+    } else if (publishedCount > 0) {
+      showToast(
+        `Shared ${publishedCount} post${publishedCount === 1 ? '' : 's'}. ${failedCount} stayed safely on this device — tap retry when online.`,
+      )
+    } else {
+      showToast('Could not upload right now. All your photos stayed safely on this device.')
     }
   }
 
@@ -984,10 +1130,10 @@ export function MomentsFeedView({
   const handlePublished = (created: MomentRecord, savedLocallyOnly: boolean) => {
     if (savedLocallyOnly) {
       setLocalDrafts((prev) => [created, ...prev])
-      showToast('Preview added on this device.')
+      showToast('Saved only on this device. Sign in with Google to share with everyone.')
     } else {
-      setCloudMoments((prev) => [created, ...prev])
-      showToast('Moment published to Love Sharing.')
+      setCloudMoments((prev) => [created, ...prev.filter((m) => m.id !== created.id)])
+      showToast('Published to the shared Love Sharing feed!')
     }
     setSurface('home')
     setFamilyFilter('all')
@@ -1281,7 +1427,71 @@ export function MomentsFeedView({
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                className={`ig-refresh-btn ${refreshingCloud ? 'is-spinning' : ''}`}
+                onClick={() => void refreshCloudData(true)}
+                aria-label="Refresh team feed"
+                title="Refresh team feed"
+                disabled={refreshingCloud}
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+              </button>
             </div>
+
+            {cloudLoadError ? (
+              <div className="ig-sync-error" role="alert">
+                <span>{cloudLoadError}</span>
+                <button
+                  type="button"
+                  onClick={() => void refreshCloudData(true)}
+                  disabled={refreshingCloud}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
+
+            {uploadableLocalDrafts.length > 0 ? (
+              <div className="ig-bulk-sync-banner" role="status">
+                <div className="ig-bulk-sync-copy">
+                  <strong>
+                    {uploadableLocalDrafts.length} photo post
+                    {uploadableLocalDrafts.length === 1 ? '' : 's'} saved only on this phone
+                  </strong>
+                  <span>
+                    {bulkPublishProgress
+                      ? `Uploading ${Math.min(bulkPublishProgress.done + 1, bulkPublishProgress.total)} of ${bulkPublishProgress.total} to the shared feed…`
+                      : canPublishToCloud
+                        ? 'Push them to everyone now without re-posting.'
+                        : 'Sign in with Google once, then tap here to share them all without re-posting.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="ig-local-upload-btn"
+                  disabled={Boolean(bulkPublishProgress) || Boolean(uploadingDraftId)}
+                  onClick={() => void handlePublishAllLocalDrafts()}
+                >
+                  <UploadCloud size={15} aria-hidden="true" />
+                  <span>
+                    {bulkPublishProgress
+                      ? `${bulkPublishProgress.done}/${bulkPublishProgress.total}`
+                      : canPublishToCloud
+                        ? uploadableLocalDrafts.length === 1
+                          ? 'Publish to Team'
+                          : `Publish All (${uploadableLocalDrafts.length})`
+                        : 'Sign In & Publish All'}
+                  </span>
+                </button>
+              </div>
+            ) : null}
+
+            {!loadingCloud && cloudMoments.length === 0 ? (
+              <div className="ig-preview-notice" role="status">
+                Sample preview feed shown until the first shared moment is published to the cloud.
+              </div>
+            ) : null}
 
             {homeFeedEntries.length === 0 ? (
               <div className="mm-empty-card">
@@ -1331,6 +1541,9 @@ export function MomentsFeedView({
                       activeTrackId={activeTrackId}
                       isMusicPlaying={isMusicPlaying}
                       onToggleTrack={handleToggleTrack}
+                      onPublishLocalDraft={(target) => void handlePublishLocalDraft(target)}
+                      onDeleteLocalDraft={handleDeleteLocalDraft}
+                      uploadingDraft={uploadingDraftId === m.id}
                     />
                   )
                 })}

@@ -107,3 +107,72 @@ export function releaseCachedObjectUrls(): void {
   })
   inMemoryBlobUrls.clear()
 }
+
+export interface CachedMomentSlide {
+  dataUrl: string
+  width?: number | null
+  height?: number | null
+  contentType?: string
+}
+
+const FS_MEDIA_CACHE_NAME = 'ls-moments-fs-media-v1'
+const MAX_CACHED_FS_MOMENTS = 100
+const inMemoryFsSlides = new Map<string, CachedMomentSlide[]>()
+
+function makeFsCacheKey(momentId: string): string {
+  return `https://local-cache.lovesharing/moment-media/${encodeURIComponent(momentId)}.json`
+}
+
+export async function getCachedMomentMediaSlides(
+  momentId: string,
+): Promise<CachedMomentSlide[] | null> {
+  const mem = inMemoryFsSlides.get(momentId)
+  if (mem) return mem
+  if (typeof window === 'undefined' || !('caches' in window)) return null
+  try {
+    const cache = await window.caches.open(FS_MEDIA_CACHE_NAME)
+    const hit = await cache.match(makeFsCacheKey(momentId))
+    if (!hit || !hit.ok) return null
+    const parsed = (await hit.json()) as unknown
+    if (!Array.isArray(parsed) || parsed.length === 0) return null
+    const valid = parsed.filter(
+      (s): s is CachedMomentSlide =>
+        Boolean(
+          s &&
+            typeof s === 'object' &&
+            typeof (s as CachedMomentSlide).dataUrl === 'string' &&
+            (s as CachedMomentSlide).dataUrl.startsWith('data:image/'),
+        ),
+    )
+    if (valid.length === 0) return null
+    inMemoryFsSlides.set(momentId, valid)
+    return valid
+  } catch {
+    return null
+  }
+}
+
+export async function saveCachedMomentMediaSlides(
+  momentId: string,
+  slides: CachedMomentSlide[],
+): Promise<void> {
+  if (slides.length === 0) return
+  inMemoryFsSlides.set(momentId, slides)
+  if (typeof window === 'undefined' || !('caches' in window)) return
+  try {
+    const cache = await window.caches.open(FS_MEDIA_CACHE_NAME)
+    const response = new Response(JSON.stringify(slides), {
+      headers: { 'Content-Type': 'application/json' },
+    })
+    await cache.put(makeFsCacheKey(momentId), response)
+
+    const keys = await cache.keys()
+    if (keys.length > MAX_CACHED_FS_MOMENTS) {
+      const removeCount = keys.length - MAX_CACHED_FS_MOMENTS
+      await Promise.allSettled(keys.slice(0, removeCount).map((req) => cache.delete(req)))
+    }
+  } catch {
+    // Gracefully fall back to in-memory cache in private browsing / quota full
+  }
+}
+

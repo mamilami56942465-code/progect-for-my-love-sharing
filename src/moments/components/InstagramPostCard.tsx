@@ -15,6 +15,8 @@ import {
   Play,
   Send,
   ThumbsDown,
+  Trash2,
+  UploadCloud,
   Volume2,
   VolumeX,
 } from 'lucide-react'
@@ -42,6 +44,9 @@ interface InstagramPostCardProps {
   activeTrackId?: string | null
   isMusicPlaying?: boolean
   onToggleTrack?: (trackId: string) => void
+  onPublishLocalDraft?: (moment: MomentRecord) => void
+  onDeleteLocalDraft?: (momentId: string) => void
+  uploadingDraft?: boolean
 }
 
 const AVATAR_TONES = [
@@ -91,7 +96,11 @@ export function InstagramPostCard({
   activeTrackId = null,
   isMusicPlaying = false,
   onToggleTrack,
+  onPublishLocalDraft,
+  onDeleteLocalDraft,
+  uploadingDraft = false,
 }: InstagramPostCardProps) {
+  const isLocalOnly = moment.id.startsWith('local-')
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const lastTapRef = useRef<number>(0)
@@ -325,10 +334,44 @@ export function InstagramPostCard({
                   <span>Hide moment</span>
                 </button>
               ) : null}
+              {isLocalOnly && onDeleteLocalDraft ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="is-danger"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    onDeleteLocalDraft(moment.id)
+                  }}
+                >
+                  <Trash2 size={15} aria-hidden="true" />
+                  <span>Remove device draft</span>
+                </button>
+              ) : null}
             </div>
           ) : null}
         </div>
       </header>
+
+      {isLocalOnly ? (
+        <div className="ig-local-banner" role="status">
+          <div className="ig-local-banner-copy">
+            <strong>Only on this device</strong>
+            <span>Not visible to other members yet</span>
+          </div>
+          {onPublishLocalDraft && moment.mediaType === 'photos' ? (
+            <button
+              type="button"
+              className="ig-local-upload-btn"
+              disabled={uploadingDraft}
+              onClick={() => onPublishLocalDraft(moment)}
+            >
+              <UploadCloud size={14} aria-hidden="true" />
+              <span>{uploadingDraft ? 'Uploading…' : 'Publish to Team'}</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Media Carousel */}
       <div className="ig-media-wrap">

@@ -1313,6 +1313,14 @@ service cloud.firestore {
       return val is string && val.size() >= 10 && val.size() <= 1200 && val.matches('^https://[^\\s]+$');
     }
 
+    function isSafeFirestoreMediaRef(val) {
+      return val is string && val.size() >= 14 && val.size() <= 160 && val.matches('^fs-media://[a-zA-Z0-9_\\-]+/[0-7]$');
+    }
+
+    function isSafeMomentMediaRef(val) {
+      return isSafeHttpsUrl(val) || isSafeFirestoreMediaRef(val);
+    }
+
     function isValidMoment(momentId, isCreate) {
       let d = incoming();
       return d.keys().hasAll(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
@@ -1334,7 +1342,7 @@ service cloud.firestore {
         && d.mediaItems is list && d.mediaItems.size() >= 1 && d.mediaItems.size() <= 8
         && d.mediaItems[0] is map
         && ('url' in d.mediaItems[0])
-        && isSafeHttpsUrl(d.mediaItems[0].url)
+        && isSafeMomentMediaRef(d.mediaItems[0].url)
         && d.status in ['published', 'pending', 'hidden']
         && isNonNegInt(d.viewCount, 10000000)
         && isNonNegInt(d.completeCount, 10000000)
@@ -1508,6 +1516,63 @@ service cloud.firestore {
       allow delete: if isValidId(trackId) && (
         isLeader() ||
         (isVerified() && existing().get('addedByUid', '') == request.auth.uid)
+      );
+    }
+
+    function isValidMomentMediaSlide(slide) {
+      return slide is map
+        && slide.keys().hasAll(['dataUrl'])
+        && slide.keys().hasOnly(['dataUrl', 'width', 'height', 'contentType'])
+        && slide.dataUrl is string
+        && slide.dataUrl.size() >= 30
+        && slide.dataUrl.size() <= 220000
+        && slide.dataUrl.matches('^data:image/(webp|jpeg|png);base64,.*')
+        && (!('width' in slide) || slide.width == null || (slide.width is int && slide.width >= 1 && slide.width <= 1200))
+        && (!('height' in slide) || slide.height == null || (slide.height is int && slide.height >= 1 && slide.height <= 1200))
+        && (!('contentType' in slide) || slide.contentType in ['image/webp', 'image/jpeg', 'image/png']);
+    }
+
+    function isValidMomentMedia(momentId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'momentId', 'authorUid', 'slides', 'totalBytes', 'createdAt'])
+        && d.keys().hasOnly(['id', 'momentId', 'authorUid', 'slides', 'totalBytes', 'createdAt'])
+        && d.id == momentId
+        && d.momentId == momentId
+        && isValidId(d.id)
+        && isValidId(d.authorUid)
+        && d.slides is list
+        && d.slides.size() >= 1
+        && d.slides.size() <= 8
+        && isValidMomentMediaSlide(d.slides[0])
+        && (d.slides.size() < 2 || isValidMomentMediaSlide(d.slides[1]))
+        && (d.slides.size() < 3 || isValidMomentMediaSlide(d.slides[2]))
+        && (d.slides.size() < 4 || isValidMomentMediaSlide(d.slides[3]))
+        && (d.slides.size() < 5 || isValidMomentMediaSlide(d.slides[4]))
+        && (d.slides.size() < 6 || isValidMomentMediaSlide(d.slides[5]))
+        && (d.slides.size() < 7 || isValidMomentMediaSlide(d.slides[6]))
+        && (d.slides.size() < 8 || isValidMomentMediaSlide(d.slides[7]))
+        && d.totalBytes is int
+        && d.totalBytes > 0
+        && d.totalBytes <= 780000
+        && d.createdAt == request.time;
+    }
+
+    // 32. MOMENT MEDIA (Zero-Card Free Compressed Photos — Public Read of Published Only, Immutable)
+    match /momentMedia/{momentId} {
+      allow get: if isValidId(momentId) && (
+        isLeader() ||
+        (exists(/databases/$(database)/documents/moments/$(momentId)) &&
+          get(/databases/$(database)/documents/moments/$(momentId)).data.status == 'published')
+      );
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(momentId)
+        && isValidMomentMedia(momentId)
+        && incoming().authorUid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(momentId) && (
+        isLeader() ||
+        (isVerified() && existing().get('authorUid', '') == request.auth.uid)
       );
     }
   }
