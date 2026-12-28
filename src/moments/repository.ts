@@ -157,6 +157,17 @@ function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord
     bgTrackId: typeof data.bgTrackId === 'string' && data.bgTrackId.length > 0 ? data.bgTrackId : null,
     bgTrackTitle:
       typeof data.bgTrackTitle === 'string' && data.bgTrackTitle.length > 0 ? data.bgTrackTitle : null,
+    bgTrackArtist:
+      typeof data.bgTrackArtist === 'string' && data.bgTrackArtist.length > 0 ? data.bgTrackArtist : null,
+    bgTrackStartSec:
+      typeof data.bgTrackStartSec === 'number' && Number.isFinite(data.bgTrackStartSec) && data.bgTrackStartSec >= 0
+        ? Math.floor(data.bgTrackStartSec)
+        : null,
+    bgTrackDurationSec:
+      typeof data.bgTrackDurationSec === 'number' && Number.isFinite(data.bgTrackDurationSec) && data.bgTrackDurationSec > 0
+        ? Math.floor(data.bgTrackDurationSec)
+        : null,
+    commentCount: toNonNegInt(data.commentCount),
     createdAtMs: toMs(data.createdAt),
     updatedAtMs: toMs(data.updatedAt),
   }
@@ -433,6 +444,9 @@ export interface PublishMomentParams {
   files: File[]
   bgTrackId?: string | null
   bgTrackTitle?: string | null
+  bgTrackArtist?: string | null
+  bgTrackStartSec?: number | null
+  bgTrackDurationSec?: number | null
   onProgress?: (percent: number, label: string) => void
 }
 
@@ -560,6 +574,27 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     }
 
     params.onProgress?.(94, 'Publishing moment…')
+    const safeAuthorKind: MomentAuthorKind =
+      params.authorKind === 'leader' ||
+      params.authorKind === 'member' ||
+      params.authorKind === 'parent' ||
+      params.authorKind === 'portal'
+        ? params.authorKind
+        : 'member'
+    const normalizedTrackStartSec =
+      params.bgTrackId &&
+      typeof params.bgTrackStartSec === 'number' &&
+      Number.isFinite(params.bgTrackStartSec) &&
+      params.bgTrackStartSec > 0
+        ? Math.floor(params.bgTrackStartSec)
+        : null
+    const normalizedTrackDurationSec =
+      params.bgTrackId &&
+      typeof params.bgTrackDurationSec === 'number' &&
+      Number.isFinite(params.bgTrackDurationSec) &&
+      params.bgTrackDurationSec > 0
+        ? Math.floor(params.bgTrackDurationSec)
+        : null
     const payload = {
       id: momentId,
       title: params.title.trim().slice(0, MOMENT_LIMITS.titleMaxLength),
@@ -571,7 +606,7 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         MOMENT_LIMITS.familyLabelMaxLength,
       ),
       authorDisplayName: params.authorDisplayName.trim().slice(0, MOMENT_LIMITS.authorDisplayNameMaxLength),
-      authorKind: params.authorKind,
+      authorKind: safeAuthorKind,
       authorUid: user.uid,
       ...(params.authorMemberCode && /^\d{3}$/.test(params.authorMemberCode)
         ? { authorMemberCode: params.authorMemberCode }
@@ -582,6 +617,11 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       ...(params.bgTrackId && params.bgTrackTitle
         ? { bgTrackTitle: params.bgTrackTitle.trim().slice(0, AUDIO_LIMITS.titleMaxLength) }
         : {}),
+      ...(params.bgTrackId && params.bgTrackArtist
+        ? { bgTrackArtist: params.bgTrackArtist.trim().slice(0, AUDIO_LIMITS.composerMaxLength) }
+        : {}),
+      ...(normalizedTrackStartSec !== null ? { bgTrackStartSec: normalizedTrackStartSec } : {}),
+      ...(normalizedTrackDurationSec !== null ? { bgTrackDurationSec: normalizedTrackDurationSec } : {}),
       mediaType: params.mediaType,
       mediaItems,
       status: 'published' as const,
@@ -597,21 +637,42 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       updatedAt: serverTimestamp(),
     }
 
+    const commitMomentWrite = async () => {
+      if (firestoreSlides.length > 0) {
+        const batch = writeBatch(db)
+        batch.set(doc(db, MOMENT_MEDIA_COLLECTION, momentId), {
+          id: momentId,
+          momentId,
+          authorUid: user.uid,
+          slides: firestoreSlides,
+          totalBytes: firestoreTotalBytes,
+          createdAt: serverTimestamp(),
+        })
+        batch.set(doc(db, MOMENTS_COLLECTION, momentId), payload)
+        await batch.commit()
+      } else {
+        await setDoc(doc(db, MOMENTS_COLLECTION, momentId), payload)
+      }
+    }
+
+    try {
+      await commitMomentWrite()
+    } catch (writeErr) {
+      const writeCode =
+        writeErr && typeof writeErr === 'object' && 'code' in writeErr
+          ? String((writeErr as { code?: unknown }).code).toLowerCase()
+          : ''
+      if (writeCode.includes('permission-denied')) {
+        // Refresh ID token once in case mobile email_verified claim was stale
+        await user.getIdToken(true)
+        await commitMomentWrite()
+      } else {
+        throw writeErr
+      }
+    }
+
     if (firestoreSlides.length > 0) {
-      const batch = writeBatch(db)
-      batch.set(doc(db, MOMENT_MEDIA_COLLECTION, momentId), {
-        id: momentId,
-        momentId,
-        authorUid: user.uid,
-        slides: firestoreSlides,
-        totalBytes: firestoreTotalBytes,
-        createdAt: serverTimestamp(),
-      })
-      batch.set(doc(db, MOMENTS_COLLECTION, momentId), payload)
-      await batch.commit()
       await saveCachedMomentMediaSlides(momentId, firestoreSlides)
-    } else {
-      await setDoc(doc(db, MOMENTS_COLLECTION, momentId), payload)
     }
     params.onProgress?.(100, 'Published!')
 
@@ -626,6 +687,7 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
 
     return {
       ...payload,
+      commentCount: 0,
       mediaItems: hydratedMediaItems,
       createdAtMs: nowMs,
       updatedAtMs: nowMs,
@@ -739,6 +801,9 @@ export async function publishLocalDraftToFirebase(
     files,
     bgTrackId: draft.bgTrackId,
     bgTrackTitle: draft.bgTrackTitle,
+    bgTrackArtist: draft.bgTrackArtist,
+    bgTrackStartSec: draft.bgTrackStartSec,
+    bgTrackDurationSec: draft.bgTrackDurationSec,
     onProgress,
   })
 }
@@ -955,11 +1020,28 @@ export async function loadClassicalTracksFromCloud(): Promise<ClassicalTrack[]> 
       const raw = docSnap.data() as Record<string, unknown>
       const audioUrl = typeof raw.audioUrl === 'string' ? raw.audioUrl : ''
       if (!isSafeMediaUrl(audioUrl)) return
+      const validCategories = ['worship', 'praise', 'traditional', 'contemporary', 'prayer', 'choir', 'instrumental']
+      const validLanguages = ['amharic', 'oromo', 'english', 'tigrinya', 'instrumental', 'other']
+      const validLicenses = ['built-in', 'public-domain', 'artist-direct', 'authorized-community', 'pending-rights']
       out.push({
         id: docSnap.id,
-        title: typeof raw.title === 'string' ? raw.title : 'Classical Track',
-        composer: typeof raw.composer === 'string' ? raw.composer : 'Classical',
+        title: typeof raw.title === 'string' ? raw.title : 'Fellowship Track',
+        composer: typeof raw.composer === 'string' ? raw.composer : 'Artist',
         mood: typeof raw.mood === 'string' ? raw.mood : 'Peaceful',
+        category:
+          typeof raw.category === 'string' && validCategories.includes(raw.category)
+            ? (raw.category as ClassicalTrack['category'])
+            : 'instrumental',
+        language:
+          typeof raw.language === 'string' && validLanguages.includes(raw.language)
+            ? (raw.language as ClassicalTrack['language'])
+            : 'instrumental',
+        licenseStatus:
+          typeof raw.licenseStatus === 'string' && validLicenses.includes(raw.licenseStatus)
+            ? (raw.licenseStatus as ClassicalTrack['licenseStatus'])
+            : 'authorized-community',
+        rightsConfirmed: Boolean(raw.rightsConfirmed),
+        rightsNote: typeof raw.rightsNote === 'string' ? raw.rightsNote : null,
         source: 'audio',
         audioUrl,
         storagePath: typeof raw.storagePath === 'string' ? raw.storagePath : null,
@@ -983,6 +1065,11 @@ export interface AddClassicalTrackParams {
   title: string
   composer: string
   mood: string
+  category?: ClassicalTrack['category']
+  language?: ClassicalTrack['language']
+  licenseStatus?: ClassicalTrack['licenseStatus']
+  rightsConfirmed?: boolean
+  rightsNote?: string | null
   addedByName: string
   audioFile?: File | null
   audioUrl?: string | null
@@ -994,18 +1081,29 @@ export async function addCustomClassicalTrackToCloud(
 ): Promise<ClassicalTrack> {
   const user = auth.currentUser
   if (!user || !user.emailVerified) {
-    throw new Error('Sign in with Google to share a classical song with everyone.')
+    throw new Error('Sign in with Google to share a song with the fellowship.')
   }
   const title = params.title.trim().slice(0, AUDIO_LIMITS.titleMaxLength)
   if (!title) {
     throw new Error('Please enter a song title.')
   }
-  const composer = (params.composer.trim() || 'Classical').slice(0, AUDIO_LIMITS.composerMaxLength)
-  const mood = (params.mood.trim() || 'Peaceful').slice(0, AUDIO_LIMITS.moodMaxLength)
+  const composer = (params.composer.trim() || 'Ministry Artist').slice(0, AUDIO_LIMITS.composerMaxLength)
+  const mood = (params.mood.trim() || 'Worshipful').slice(0, AUDIO_LIMITS.moodMaxLength)
+  const category = params.category ?? 'worship'
+  const language = params.language ?? 'amharic'
+  const licenseStatus = params.licenseStatus ?? 'artist-direct'
+  const rightsConfirmed = Boolean(params.rightsConfirmed)
+  const rightsNote = (params.rightsNote ?? '').trim().slice(0, AUDIO_LIMITS.rightsNoteMaxLength)
   const addedByName = (params.addedByName.trim() || 'Fellowship Member').slice(
     0,
     MOMENT_LIMITS.authorDisplayNameMaxLength,
   )
+
+  if (!rightsConfirmed) {
+    throw new Error(
+      'Please confirm that you own or have permission to share this recording with Love Sharing.',
+    )
+  }
 
   const trackId = makeSafeId('trk')
   let finalUrl = ''
@@ -1015,22 +1113,22 @@ export async function addCustomClassicalTrackToCloud(
     if (params.audioFile) {
       const file = params.audioFile
       if (!isAcceptedAudioFile(file)) {
-        throw new Error('Please choose an MP3, M4A, WAV, OGG, or WebM audio file.')
+        throw new Error('Please choose an MP3, M4A, AAC, WAV, OGG, or WebM audio file.')
       }
       if (file.size <= 0 || file.size > AUDIO_LIMITS.maxAudioFileBytes) {
         throw new Error('Audio file must be 8 MB or smaller.')
       }
       const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp3'
-      const safeExt = ['mp3', 'm4a', 'mp4', 'wav', 'ogg', 'webm'].includes(ext) ? ext : 'mp3'
+      const safeExt = ['mp3', 'm4a', 'mp4', 'aac', 'wav', 'ogg', 'webm'].includes(ext) ? ext : 'mp3'
       storagePath = `moments/audio/${trackId}/track.${safeExt}`
-      params.onProgress?.(10, 'Uploading classical audio…')
+      params.onProgress?.(10, 'Uploading authorized audio…')
       finalUrl = await uploadBlobWithProgress(
         storagePath,
         file,
         file.type || 'audio/mpeg',
         user.uid,
         (ratio) => {
-          params.onProgress?.(10 + Math.round(ratio * 80), 'Uploading classical audio…')
+          params.onProgress?.(10 + Math.round(ratio * 80), 'Uploading authorized audio…')
         },
       )
     } else {
@@ -1047,6 +1145,11 @@ export async function addCustomClassicalTrackToCloud(
       title,
       composer,
       mood,
+      category,
+      language,
+      licenseStatus,
+      rightsConfirmed,
+      ...(rightsNote ? { rightsNote } : {}),
       source: 'audio' as const,
       audioUrl: finalUrl,
       ...(storagePath ? { storagePath } : {}),
@@ -1062,6 +1165,11 @@ export async function addCustomClassicalTrackToCloud(
       title,
       composer,
       mood,
+      category,
+      language,
+      licenseStatus,
+      rightsConfirmed,
+      rightsNote: rightsNote || null,
       source: 'audio',
       audioUrl: finalUrl,
       storagePath,

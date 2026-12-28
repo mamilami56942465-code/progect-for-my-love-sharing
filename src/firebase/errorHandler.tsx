@@ -118,7 +118,23 @@ export function extractUserFacingError(error: unknown): string {
     if (typeof parsed.error === 'string') {
       const inner = parsed.error.toLowerCase()
       if (inner.includes('permission-denied') || inner.includes('missing or insufficient permissions')) {
-        return 'Permission denied for this operation. Confirm your account role and try again.'
+        if (parsed.authInfo?.emailVerified === false) {
+          return 'Please sign in with a verified Google account to continue.'
+        }
+        const rawPath = typeof parsed.path === 'string' ? parsed.path.toLowerCase() : ''
+        if (rawPath.startsWith('moments/') && rawPath.includes('/comments/')) {
+          return 'Could not save this comment right now. Please sign in again and try once more.'
+        }
+        if (rawPath.startsWith('moments/') || rawPath.startsWith('momentmedia/')) {
+          return 'Could not publish this post because the server rejected the upload permissions. Please refresh the page (or sign out and back in with Google) and try again.'
+        }
+        if (rawPath.startsWith('stories/') || rawPath.startsWith('storymedia/')) {
+          return 'Could not publish this Story right now. Please refresh the page (or sign out and back in with Google) and try again.'
+        }
+        if (rawPath.startsWith('classicaltracks/')) {
+          return 'Could not save this song to the shared library. Please refresh and try again.'
+        }
+        return 'Permission denied for this action. Please refresh the page or sign in again with Google.'
       }
       if (inner.includes('resource-exhausted') || inner.includes('quota exceeded')) {
         return 'The database is temporarily busy or at its daily limit. Please wait a moment and try again.'

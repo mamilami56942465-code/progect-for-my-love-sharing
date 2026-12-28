@@ -10,6 +10,7 @@ import {
   Heart,
   HeartHandshake,
   Link2,
+  MessageCircle,
   MoreHorizontal,
   Music2,
   Play,
@@ -44,7 +45,9 @@ interface InstagramPostCardProps {
   onLeaderDelete?: (moment: MomentRecord) => void
   activeTrackId?: string | null
   isMusicPlaying?: boolean
-  onToggleTrack?: (trackId: string) => void
+  onToggleTrack?: (trackId: string, startSec?: number | null, durationSec?: number | null) => void
+  onOpenComments?: (moment: MomentRecord) => void
+  onOpenAudioPage?: (trackId: string) => void
   onPublishLocalDraft?: (moment: MomentRecord) => void
   onDeleteLocalDraft?: (momentId: string) => void
   uploadingDraft?: boolean
@@ -98,6 +101,8 @@ export function InstagramPostCard({
   activeTrackId = null,
   isMusicPlaying = false,
   onToggleTrack,
+  onOpenComments,
+  onOpenAudioPage,
   onPublishLocalDraft,
   onDeleteLocalDraft,
   uploadingDraft = false,
@@ -488,30 +493,55 @@ export function InstagramPostCard({
 
         {/* Instagram-style Floating Audio Overlay Pill (bottom-left) */}
         {moment.bgTrackId && moment.bgTrackTitle && onToggleTrack ? (
-          <button
-            type="button"
+          <div
             className={`ig-audio-overlay-pill ${isThisTrackPlaying ? 'is-playing' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation()
-              onToggleTrack(moment.bgTrackId!)
-            }}
-            aria-label={
-              isThisTrackPlaying
-                ? `Pause ${moment.bgTrackTitle}`
-                : `Play ${moment.bgTrackTitle}`
-            }
+            onClick={(e) => e.stopPropagation()}
           >
-            {isThisTrackPlaying ? (
-              <span className="ig-eq-bars" aria-hidden="true">
-                <i />
-                <i />
-                <i />
+            <button
+              type="button"
+              className="ls-pill-play-trigger"
+              onClick={() =>
+                onToggleTrack(
+                  moment.bgTrackId!,
+                  moment.bgTrackStartSec,
+                  moment.bgTrackDurationSec,
+                )
+              }
+              aria-label={
+                isThisTrackPlaying
+                  ? `Pause ${moment.bgTrackTitle}`
+                  : `Play ${moment.bgTrackTitle}`
+              }
+            >
+              {isThisTrackPlaying ? (
+                <span className="ig-eq-bars" aria-hidden="true">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+              ) : (
+                <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              className="ls-pill-title-trigger"
+              onClick={() =>
+                onOpenAudioPage
+                  ? onOpenAudioPage(moment.bgTrackId!)
+                  : onToggleTrack(
+                      moment.bgTrackId!,
+                      moment.bgTrackStartSec,
+                      moment.bgTrackDurationSec,
+                    )
+              }
+            >
+              <span>
+                {moment.bgTrackTitle}
+                {moment.bgTrackArtist ? ` · ${moment.bgTrackArtist}` : ''}
               </span>
-            ) : (
-              <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
-            )}
-            <span>{moment.bgTrackTitle}</span>
-          </button>
+            </button>
+          </div>
         ) : null}
 
         {/* Instagram-style circular Sound Toggle (bottom-right) for photo posts with music */}
@@ -597,12 +627,20 @@ export function InstagramPostCard({
           </button>
           <button
             type="button"
+            className="ig-action-btn"
+            onClick={() => onOpenComments?.(moment)}
+            aria-label={`Comments on ${moment.title}`}
+          >
+            <MessageCircle size={23} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className={`ig-action-btn ${amenActive ? 'is-amen' : ''}`}
             onClick={() => onReaction(moment, 'amen')}
             aria-label={amenActive ? `Remove Amen on ${moment.title}` : `Say Amen to ${moment.title}`}
             aria-pressed={amenActive}
           >
-            <HeartHandshake size={24} strokeWidth={1.9} aria-hidden="true" />
+            <HeartHandshake size={23} strokeWidth={1.9} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -671,6 +709,16 @@ export function InstagramPostCard({
             </>
           ) : null}
         </p>
+
+        {(moment.commentCount ?? 0) > 0 && onOpenComments ? (
+          <button
+            type="button"
+            className="ls-view-comments-btn"
+            onClick={() => onOpenComments(moment)}
+          >
+            View {moment.commentCount === 1 ? '1 comment' : `all ${moment.commentCount} comments`}
+          </button>
+        ) : null}
 
         <p className="ig-footer-meta">
           <span>{reason}</span>

@@ -1,0 +1,178 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { extractUserFacingError } from '../firebase/errorHandler'
+import { BUILT_IN_ETHIOPIAN_WORSHIP_TRACKS } from './classicalLibrary'
+
+const rulesText = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8')
+
+function extractRuleKeyList(fnSignature: string, op: 'hasAll' | 'hasOnly'): string[] {
+  const start = rulesText.indexOf(fnSignature)
+  expect(start, `Missing rule helper ${fnSignature}`).toBeGreaterThan(-1)
+  const slice = rulesText.slice(start, start + 2400)
+  const re = new RegExp(`d\\.keys\\(\\)\\.${op}\\(\\[([^\\]]+)\\]\\)`)
+  const match = slice.match(re)
+  expect(match, `Missing ${op} list inside ${fnSignature}`).not.toBeNull()
+  return (match?.[1] ?? '')
+    .split(',')
+    .map((s) => s.trim().replace(/^'|'$/g, ''))
+    .filter(Boolean)
+}
+
+function assertMatchesKeyLists(fnSignature: string, payload: Record<string, unknown>) {
+  const required = extractRuleKeyList(fnSignature, 'hasAll')
+  const allowed = new Set(extractRuleKeyList(fnSignature, 'hasOnly'))
+  for (const key of required) {
+    expect(key in payload, `${fnSignature} requires "${key}"`).toBe(true)
+  }
+  for (const key of Object.keys(payload)) {
+    expect(allowed.has(key), `${fnSignature} forbids unexpected key "${key}"`).toBe(true)
+  }
+}
+
+describe('Moment, Story & Music payload alignment with firestore.rules', () => {
+  it('validates Moment create payload without music (omitting optional commentCount)', () => {
+    const momentId = 'mom-abc123-def45678'
+    const payload = {
+      id: momentId,
+      title: 'Sunday Worship',
+      caption: 'Blessed time together.',
+      category: 'worship',
+      eventDate: '2026-12-28',
+      familyLabel: 'All Families',
+      authorDisplayName: 'Samuel',
+      authorKind: 'leader',
+      authorUid: 'uid123456',
+      mediaType: 'photos',
+      mediaItems: [{ url: `fs-media://${momentId}/0`, alt: 'Sunday Worship (1)', kind: 'image' }],
+      status: 'published',
+      viewCount: 0,
+      completeCount: 0,
+      rewatchCount: 0,
+      skipCount: 0,
+      amenCount: 0,
+      loveCount: 0,
+      saveCount: 0,
+      reportCount: 0,
+      createdAt: 'SERVER_TS',
+      updatedAt: 'SERVER_TS',
+    }
+    assertMatchesKeyLists('function isValidMoment(', payload)
+    expect('commentCount' in payload).toBe(false)
+    expect(payload.mediaItems[0].url).toMatch(/^fs-media:\/\/[a-zA-Z0-9_-]+\/[0-7]$/)
+  })
+
+  it('validates Moment create payload with Ethiopian Qenet worship music metadata', () => {
+    for (const track of BUILT_IN_ETHIOPIAN_WORSHIP_TRACKS) {
+      const momentId = 'mom-abc123-tracktest'
+      const payload = {
+        id: momentId,
+        title: 'Prayer Night',
+        caption: '',
+        category: 'worship',
+        eventDate: '2026-12-28',
+        familyLabel: 'All Families',
+        authorDisplayName: 'Eden',
+        authorKind: 'member',
+        authorUid: 'uidMember1',
+        bgTrackId: track.id,
+        bgTrackTitle: track.title.slice(0, 100),
+        bgTrackArtist: track.composer.slice(0, 100),
+        bgTrackStartSec: 12,
+        bgTrackDurationSec: 15,
+        mediaType: 'photos',
+        mediaItems: [{ url: `fs-media://${momentId}/0`, alt: 'Prayer Night (1)', kind: 'image' }],
+        status: 'published',
+        viewCount: 0,
+        completeCount: 0,
+        rewatchCount: 0,
+        skipCount: 0,
+        amenCount: 0,
+        loveCount: 0,
+        saveCount: 0,
+        reportCount: 0,
+        createdAt: 'SERVER_TS',
+        updatedAt: 'SERVER_TS',
+      }
+      assertMatchesKeyLists('function isValidMoment(', payload)
+      expect(track.id).toMatch(/^[a-zA-Z0-9_-]{1,128}$/)
+      expect(track.title.length).toBeLessThanOrEqual(100)
+      expect(track.composer.length).toBeLessThanOrEqual(100)
+    }
+  })
+
+  it('validates momentMedia and storyMedia slide prefix slicing rules', () => {
+    const momentId = 'mom-abc123-media'
+    const slideDataUrl = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA='
+    const momentMedia = {
+      id: momentId,
+      momentId,
+      authorUid: 'uid123456',
+      slides: [
+        {
+          dataUrl: slideDataUrl,
+          width: 680,
+          height: 850,
+          contentType: 'image/webp',
+        },
+      ],
+      totalBytes: slideDataUrl.length,
+      createdAt: 'SERVER_TS',
+    }
+    assertMatchesKeyLists('function isValidMomentMedia(', momentMedia)
+    expect(slideDataUrl.slice(0, 23)).toBe('data:image/webp;base64,')
+    expect('data:image/jpeg;base64,'.length).toBe(23)
+    expect('data:image/png;base64,'.length).toBe(22)
+
+    const storyId = 'sty-abc123-media'
+    const storyMedia = {
+      id: storyId,
+      storyId,
+      authorUid: 'uid123456',
+      dataUrl: slideDataUrl,
+      width: 680,
+      height: 850,
+      contentType: 'image/webp',
+      totalBytes: slideDataUrl.length,
+      createdAt: 'SERVER_TS',
+    }
+    assertMatchesKeyLists('function isValidStoryMedia(', storyMedia)
+  })
+
+  it('formats permission-denied errors cleanly without misleading role instructions or raw JSON', () => {
+    const unverifiedErr = new Error(
+      JSON.stringify({
+        error: 'Missing or insufficient permissions.',
+        operationType: 'create',
+        path: 'moments/mom-123',
+        authInfo: { emailVerified: false },
+      }),
+    )
+    expect(extractUserFacingError(unverifiedErr)).toBe(
+      'Please sign in with a verified Google account to continue.',
+    )
+
+    const momentErr = new Error(
+      JSON.stringify({
+        error: 'Missing or insufficient permissions.',
+        operationType: 'create',
+        path: 'moments/mom-123',
+        authInfo: { emailVerified: true },
+      }),
+    )
+    const msg = extractUserFacingError(momentErr)
+    expect(msg).toContain('Could not publish this post')
+    expect(msg).not.toContain('Confirm your account role')
+    expect(msg).not.toContain('{')
+
+    const storyErr = new Error(
+      JSON.stringify({
+        error: 'Missing or insufficient permissions.',
+        operationType: 'create',
+        path: 'stories/sty-123',
+        authInfo: { emailVerified: true },
+      }),
+    )
+    expect(extractUserFacingError(storyErr)).toContain('Could not publish this Story')
+  })
+})

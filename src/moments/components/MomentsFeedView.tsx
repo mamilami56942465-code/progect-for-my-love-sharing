@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Archive,
   Bookmark,
   CheckCircle2,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   Heart,
   HeartHandshake,
   Home,
+  MessageCircle,
   MoreHorizontal,
   Music2,
   Pause,
@@ -18,6 +20,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   SkipForward,
   ThumbsDown,
   UploadCloud,
@@ -27,6 +30,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
+import { auth } from '../../firebase/config'
 import { extractUserFacingError } from '../../firebase/errorHandler'
 import {
   hasFlushedMomentMetric,
@@ -79,6 +83,7 @@ import {
   toggleMomentReactionInCloud,
 } from '../repository'
 import { buildShowcaseMoments } from '../seedShowcase'
+import { groupStoriesByAuthor, loadActiveStories } from '../storiesRepository'
 import {
   MOMENT_CATEGORIES,
   MOMENT_CATEGORY_MAP,
@@ -89,10 +94,16 @@ import {
   type MomentReactionKind,
   type MomentRecord,
   type RankedMomentEntry,
+  type StoryRecord,
 } from '../types'
+import { AudioPageSheet } from './AudioPageSheet'
 import { ClassicalPlaylistSheet } from './ClassicalPlaylistSheet'
+import { CommentsSheet } from './CommentsSheet'
 import { InstagramPostCard } from './InstagramPostCard'
+import { LiveStoryViewerModal } from './LiveStoryViewerModal'
 import { MomentComposerSheet } from './MomentComposerSheet'
+import { StoryArchiveSheet } from './StoryArchiveSheet'
+import { StoryComposerModal } from './StoryComposerModal'
 import { StoryViewerModal } from './StoryViewerModal'
 
 export interface MomentsFeedViewProps {
@@ -345,10 +356,18 @@ export function MomentsFeedView({
   const [deleteTarget, setDeleteTarget] = useState<MomentRecord | null>(null)
   const [deletingMoment, setDeletingMoment] = useState(false)
   const [composerOpen, setComposerOpen] = useState(false)
+  const [composerInitialTrackId, setComposerInitialTrackId] = useState<string | null>(null)
   const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null)
+  const [liveStories, setLiveStories] = useState<StoryRecord[]>([])
+  const [storyComposerOpen, setStoryComposerOpen] = useState(false)
+  const [storyComposerInitialTrackId, setStoryComposerInitialTrackId] = useState<string | null>(null)
+  const [liveStoryViewerGroupIdx, setLiveStoryViewerGroupIdx] = useState<number | null>(null)
+  const [storyArchiveOpen, setStoryArchiveOpen] = useState(false)
+  const [commentsTarget, setCommentsTarget] = useState<MomentRecord | null>(null)
+  const [audioPageTrackId, setAudioPageTrackId] = useState<string | null>(null)
   const [toast, setToast] = useState('')
 
-  // Classical background music & "Today's Classicals" state
+  // Classical & gospel background music state
   const [customTracks, setCustomTracks] = useState<ClassicalTrack[]>(() => loadLocalCustomTracks())
   const [todaysPlaylistIds, setTodaysPlaylistIds] = useState<string[]>(() =>
     loadLocalTodaysPlaylistIds(),
@@ -500,14 +519,54 @@ export function MomentsFeedView({
     return resolveTrackById(firstId, customTracks) ?? BUILT_IN_CLASSICAL_TRACKS[0]
   }, [activeTrack, todaysPlaylistIds, customTracks])
 
+  const currentUid = auth.currentUser?.uid ?? null
+
+  const refreshLiveStories = useCallback(async () => {
+    const items = await loadActiveStories()
+    setLiveStories(items)
+  }, [])
+
+  useEffect(() => {
+    void refreshLiveStories()
+  }, [refreshLiveStories])
+
+  const liveStoryGroups = useMemo(
+    () => groupStoriesByAuthor(liveStories, taste.seenStoryIds, currentUid),
+    [liveStories, taste.seenStoryIds, currentUid],
+  )
+
+  const handleCommentCountChange = useCallback((momentId: string, delta: number) => {
+    setCloudMoments((prev) =>
+      prev.map((m) =>
+        m.id === momentId
+          ? { ...m, commentCount: Math.max(0, (m.commentCount ?? 0) + delta) }
+          : m,
+      ),
+    )
+    setCommentsTarget((curr) =>
+      curr && curr.id === momentId
+        ? { ...curr, commentCount: Math.max(0, (curr.commentCount ?? 0) + delta) }
+        : curr,
+    )
+  }, [])
+
+  const audioPageTrack = useMemo(
+    () => (audioPageTrackId ? resolveTrackById(audioPageTrackId, customTracks) : null),
+    [audioPageTrackId, customTracks],
+  )
+
   const playTrackById = useCallback(
-    (trackId: string) => {
+    (trackId: string, startSec?: number | null, durationSec?: number | null) => {
       const target = resolveTrackById(trackId, customTracksRef.current)
       if (!target) {
         showToast('That song is currently unavailable.')
         return
       }
-      const ok = classicalPlayer.play(target)
+      const hasClip = (startSec ?? 0) > 0 || (durationSec ?? 0) > 0
+      const ok = classicalPlayer.play(
+        target,
+        hasClip ? { startSec, durationSec, loop: true } : undefined,
+      )
       if (ok) {
         setActiveTrackId(target.id)
         setIsMusicPlaying(true)
@@ -517,13 +576,13 @@ export function MomentsFeedView({
   )
 
   const handleToggleTrack = useCallback(
-    (trackId: string) => {
+    (trackId: string, startSec?: number | null, durationSec?: number | null) => {
       if (activeTrackIdRef.current === trackId && classicalPlayer.isPlaying()) {
         classicalPlayer.pause()
         setIsMusicPlaying(false)
         return
       }
-      playTrackById(trackId)
+      playTrackById(trackId, startSec, durationSec)
     },
     [playTrackById],
   )
@@ -1404,10 +1463,54 @@ export function MomentsFeedView({
       {surface === 'home' ? (
         <div className="ig-home-layout">
           <main className="ig-feed-col" aria-label="Love Sharing team feed">
-            {/* Instagram-style Stories Tray */}
-            <section className="ig-stories-card" aria-label="Team highlights">
+            {/* Instagram-style 24-Hour Stories Tray */}
+            <section className="ig-stories-card" aria-label="Stories">
               <div className="ig-stories-strip">
-                {stories.slice(0, 8).map((story, idx) => {
+                {/* + Your Story circle */}
+                <button
+                  type="button"
+                  className="ig-story-chip ls-your-story-chip"
+                  onClick={() => {
+                    setStoryComposerInitialTrackId(null)
+                    setStoryComposerOpen(true)
+                  }}
+                >
+                  <span className="ig-story-ring ls-add-story-ring">
+                    <span className="ls-add-story-inner">
+                      <Plus size={22} strokeWidth={2.2} aria-hidden="true" />
+                    </span>
+                  </span>
+                  <span className="ig-story-label">Your story</span>
+                </button>
+
+                {/* Live 24-hour Stories grouped by member */}
+                {liveStoryGroups.map((grp, idx) => {
+                  const first = grp.stories[0]
+                  const label =
+                    currentUid && grp.authorUid === currentUid
+                      ? 'Your live'
+                      : grp.authorDisplayName.split(' ')[0]
+                  return (
+                    <button
+                      key={grp.authorUid}
+                      type="button"
+                      className={`ig-story-chip ${grp.hasUnviewed ? 'is-unseen' : 'is-seen'}`}
+                      onClick={() => setLiveStoryViewerGroupIdx(idx)}
+                    >
+                      <span className="ig-story-ring">
+                        <img
+                          src={first.mediaUrl}
+                          alt={grp.authorDisplayName}
+                          referrerPolicy="no-referrer"
+                        />
+                      </span>
+                      <span className="ig-story-label">{label}</span>
+                    </button>
+                  )
+                })}
+
+                {/* Existing highlight stories */}
+                {stories.slice(0, 6).map((story, idx) => {
                   const cover = story.moment.mediaItems[0]
                   const shortLabel =
                     story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
@@ -1432,6 +1535,22 @@ export function MomentsFeedView({
                     </button>
                   )
                 })}
+
+                {/* Archive shortcut for signed-in members */}
+                {canPublishToCloud ? (
+                  <button
+                    type="button"
+                    className="ig-story-chip ls-archive-story-chip"
+                    onClick={() => setStoryArchiveOpen(true)}
+                  >
+                    <span className="ig-story-ring ls-archive-ring">
+                      <span className="ls-archive-inner">
+                        <Archive size={18} strokeWidth={1.9} aria-hidden="true" />
+                      </span>
+                    </span>
+                    <span className="ig-story-label">Archive</span>
+                  </button>
+                ) : null}
               </div>
             </section>
 
@@ -1625,6 +1744,8 @@ export function MomentsFeedView({
                       activeTrackId={activeTrackId}
                       isMusicPlaying={isMusicPlaying}
                       onToggleTrack={handleToggleTrack}
+                      onOpenComments={(target) => setCommentsTarget(target)}
+                      onOpenAudioPage={(tid) => setAudioPageTrackId(tid)}
                       onPublishLocalDraft={(target) => void handlePublishLocalDraft(target)}
                       onDeleteLocalDraft={handleDeleteLocalDraft}
                       uploadingDraft={uploadingDraftId === m.id}
@@ -1722,11 +1843,11 @@ export function MomentsFeedView({
               ) : null}
             </div>
 
-            <div className="ig-music-card" aria-label="Today's Classicals">
+            <div className="ig-music-card" aria-label="Today's Worship">
               <div className="ig-music-card-head">
                 <h2>
                   <Music2 size={15} aria-hidden="true" />
-                  <span>Today&apos;s Classicals</span>
+                  <span>Today&apos;s Worship</span>
                 </h2>
                 <button
                   type="button"
@@ -1926,6 +2047,26 @@ export function MomentsFeedView({
 
                         <button
                           type="button"
+                          className="mm-rail-btn"
+                          onClick={() => setCommentsTarget(m)}
+                          aria-label={`Comments on ${m.title}`}
+                        >
+                          <MessageCircle size={22} strokeWidth={1.9} aria-hidden="true" />
+                          <span className="ls-mono">{compactCount(m.commentCount ?? 0)}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="mm-rail-btn"
+                          onClick={() => void handleCopyMomentLink(m)}
+                          aria-label={`Share ${m.title}`}
+                        >
+                          <Send size={20} strokeWidth={1.9} aria-hidden="true" />
+                          <span>Share</span>
+                        </button>
+
+                        <button
+                          type="button"
                           className={`mm-rail-btn ${savedActive ? 'is-saved' : ''}`}
                           onClick={() => handleToggleBookmark(m)}
                           aria-label={savedActive ? `Remove bookmark for ${m.title}` : `Bookmark ${m.title}`}
@@ -2047,30 +2188,47 @@ export function MomentsFeedView({
                             : ''}
                         </p>
                         {m.bgTrackId && m.bgTrackTitle ? (
-                          <button
-                            type="button"
+                          <div
                             className={`ig-audio-overlay-pill is-reel ${activeTrackId === m.bgTrackId && isMusicPlaying ? 'is-playing' : ''}`}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              handleToggleTrack(m.bgTrackId!)
-                            }}
-                            aria-label={
-                              activeTrackId === m.bgTrackId && isMusicPlaying
-                                ? `Pause ${m.bgTrackTitle}`
-                                : `Play ${m.bgTrackTitle}`
-                            }
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            {activeTrackId === m.bgTrackId && isMusicPlaying ? (
-                              <span className="ig-eq-bars" aria-hidden="true">
-                                <i />
-                                <i />
-                                <i />
+                            <button
+                              type="button"
+                              className="ls-pill-play-trigger"
+                              onClick={() =>
+                                handleToggleTrack(
+                                  m.bgTrackId!,
+                                  m.bgTrackStartSec,
+                                  m.bgTrackDurationSec,
+                                )
+                              }
+                              aria-label={
+                                activeTrackId === m.bgTrackId && isMusicPlaying
+                                  ? `Pause ${m.bgTrackTitle}`
+                                  : `Play ${m.bgTrackTitle}`
+                              }
+                            >
+                              {activeTrackId === m.bgTrackId && isMusicPlaying ? (
+                                <span className="ig-eq-bars" aria-hidden="true">
+                                  <i />
+                                  <i />
+                                  <i />
+                                </span>
+                              ) : (
+                                <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="ls-pill-title-trigger"
+                              onClick={() => setAudioPageTrackId(m.bgTrackId!)}
+                            >
+                              <span>
+                                {m.bgTrackTitle}
+                                {m.bgTrackArtist ? ` · ${m.bgTrackArtist}` : ''}
                               </span>
-                            ) : (
-                              <Music2 size={13} strokeWidth={2.2} aria-hidden="true" />
-                            )}
-                            <span>{m.bgTrackTitle}</span>
-                          </button>
+                            </button>
+                          </div>
                         ) : null}
                       </div>
                     </div>
@@ -2589,13 +2747,20 @@ export function MomentsFeedView({
         onUpdatePlaylist={handleUpdatePlaylist}
         onAddCustomTrack={handleAddCustomTrack}
         onDeleteCustomTrack={(track) => void handleDeleteCustomTrack(track)}
+        onOpenAudioPage={(tid) => {
+          setMusicDrawerOpen(false)
+          setAudioPageTrackId(tid)
+        }}
         onToast={showToast}
       />
 
       {/* Post Composer Sheet */}
       <MomentComposerSheet
         open={composerOpen}
-        onClose={() => setComposerOpen(false)}
+        onClose={() => {
+          setComposerOpen(false)
+          setComposerInitialTrackId(null)
+        }}
         onPublished={handlePublished}
         canPublishToCloud={canPublishToCloud}
         defaultAuthorName={viewerDisplayName}
@@ -2604,12 +2769,105 @@ export function MomentsFeedView({
         authorMemberCode={viewerMemberCode}
         familyOptions={familyOptions}
         classicalTracks={availableTracks}
+        initialTrackId={composerInitialTrackId}
         onOpenMusicLibrary={() => {
           setComposerOpen(false)
           setMusicDrawerOpen(true)
         }}
         onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
         authError={authError}
+      />
+
+      {/* Live 24-Hour Story Viewer */}
+      {liveStoryViewerGroupIdx !== null && liveStoryGroups.length > 0 ? (
+        <LiveStoryViewerModal
+          groups={liveStoryGroups}
+          initialGroupIndex={liveStoryViewerGroupIdx}
+          currentUid={currentUid}
+          currentDisplayName={viewerDisplayName}
+          isLeader={isLeader}
+          isSignedIn={canPublishToCloud}
+          onClose={() => setLiveStoryViewerGroupIdx(null)}
+          onMarkSeen={(storyId) => {
+            commitTasteUpdate((prev) =>
+              prev.seenStoryIds.includes(storyId)
+                ? prev
+                : { ...prev, seenStoryIds: [...prev.seenStoryIds.slice(-199), storyId] },
+            )
+          }}
+          onOpenAudioPage={(tid) => setAudioPageTrackId(tid)}
+          onStoryChanged={() => void refreshLiveStories()}
+          onToggleTrack={handleToggleTrack}
+          activeTrackId={activeTrackId}
+          isMusicPlaying={isMusicPlaying}
+          onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
+        />
+      ) : null}
+
+      {/* Story Composer Modal */}
+      <StoryComposerModal
+        open={storyComposerOpen}
+        onClose={() => {
+          setStoryComposerOpen(false)
+          setStoryComposerInitialTrackId(null)
+        }}
+        availableTracks={availableTracks}
+        authorDisplayName={viewerDisplayName}
+        familyLabel={viewerFamilyLabel ?? 'All Families'}
+        isSignedIn={canPublishToCloud}
+        onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
+        initialTrackId={storyComposerInitialTrackId}
+        onPublished={(created) => {
+          setLiveStories((prev) => [created, ...prev])
+          showToast('Your Story is live for 24 hours!')
+        }}
+      />
+
+      {/* Story Archive Sheet */}
+      <StoryArchiveSheet
+        open={storyArchiveOpen}
+        authorUid={currentUid}
+        onClose={() => setStoryArchiveOpen(false)}
+        onChanged={() => void refreshLiveStories()}
+      />
+
+      {/* Persistent Comments Sheet (Feed Posts & Reels) */}
+      <CommentsSheet
+        moment={commentsTarget}
+        open={commentsTarget !== null}
+        onClose={() => setCommentsTarget(null)}
+        isSignedIn={canPublishToCloud}
+        currentUid={currentUid}
+        isLeader={isLeader}
+        authorDisplayName={viewerDisplayName}
+        familyLabel={viewerFamilyLabel ?? 'All Families'}
+        onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
+        onCommentCountChange={handleCommentCountChange}
+      />
+
+      {/* Instagram-style Audio Discovery Page */}
+      <AudioPageSheet
+        open={audioPageTrack !== null}
+        track={audioPageTrack}
+        moments={allCandidates}
+        stories={liveStories}
+        isPlaying={Boolean(audioPageTrack && activeTrackId === audioPageTrack.id && isMusicPlaying)}
+        onTogglePlay={(tr) => handleToggleTrack(tr.id)}
+        onUseAudio={(tr) => {
+          setAudioPageTrackId(null)
+          setComposerInitialTrackId(tr.id)
+          setComposerOpen(true)
+        }}
+        onOpenMoment={(m) => {
+          setAudioPageTrackId(null)
+          handleOpenMomentInReel(m.id)
+        }}
+        onOpenStory={(st) => {
+          setAudioPageTrackId(null)
+          const idx = liveStoryGroups.findIndex((g) => g.authorUid === st.authorUid)
+          if (idx >= 0) setLiveStoryViewerGroupIdx(idx)
+        }}
+        onClose={() => setAudioPageTrackId(null)}
       />
 
       {/* Lightweight Report Dialog */}

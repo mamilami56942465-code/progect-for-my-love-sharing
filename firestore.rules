@@ -1321,10 +1321,22 @@ service cloud.firestore {
       return isSafeHttpsUrl(val) || isSafeFirestoreMediaRef(val);
     }
 
+    function isOptionalCounterDeltaInBounds(key, minDelta, maxDelta) {
+      return !(key in incoming().diff(existing()).affectedKeys()) || (
+        incoming()[key] is int &&
+        incoming()[key] >= existing().get(key, 0) + minDelta &&
+        incoming()[key] <= existing().get(key, 0) + maxDelta
+      );
+    }
+
+    function isSafeStoryMediaRef(val) {
+      return isSafeHttpsUrl(val) || (val is string && val.size() >= 13 && val.size() <= 160 && val.matches('^fs-story://[a-zA-Z0-9_\\-]+$'));
+    }
+
     function isValidMoment(momentId, isCreate) {
       let d = incoming();
       return d.keys().hasAll(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'bgTrackId', 'bgTrackTitle', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'commentCount', 'bgTrackId', 'bgTrackTitle', 'bgTrackArtist', 'bgTrackStartSec', 'bgTrackDurationSec', 'createdAt', 'updatedAt'])
         && d.id == momentId
         && isValidId(d.id)
         && isNonEmptyString(d.title, 120)
@@ -1338,6 +1350,10 @@ service cloud.firestore {
         && isOptionalMemberCode(d, 'authorMemberCode')
         && isOptionalId(d, 'bgTrackId')
         && isOptionalString(d, 'bgTrackTitle', 100)
+        && isOptionalString(d, 'bgTrackArtist', 100)
+        && isOptionalInt(d, 'bgTrackStartSec')
+        && isOptionalInt(d, 'bgTrackDurationSec')
+        && (!('commentCount' in d) || isNonNegInt(d.commentCount, 10000000))
         && d.mediaType in ['photos', 'video']
         && d.mediaItems is list && d.mediaItems.size() >= 1 && d.mediaItems.size() <= 8
         && d.mediaItems[0] is map
@@ -1365,7 +1381,8 @@ service cloud.firestore {
         && d.amenCount == 0
         && d.loveCount == 0
         && d.saveCount == 0
-        && d.reportCount == 0;
+        && d.reportCount == 0
+        && (!('commentCount' in d) || d.commentCount == 0);
     }
 
     function isValidMomentReaction(momentId, actorKey) {
@@ -1429,11 +1446,11 @@ service cloud.firestore {
           // Tier 2: Author edits caption/title/category/familyLabel/music without tampering counters/status
           (isVerified()
             && existing().get('authorUid', '') == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'category', 'eventDate', 'familyLabel', 'bgTrackId', 'bgTrackTitle', 'updatedAt'])) ||
-          // Tier 3: Verified member watch telemetry & reaction/save counter deltas (prevents anonymous quota drain & tampering)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'caption', 'category', 'eventDate', 'familyLabel', 'bgTrackId', 'bgTrackTitle', 'bgTrackArtist', 'bgTrackStartSec', 'bgTrackDurationSec', 'updatedAt'])) ||
+          // Tier 3: Verified member watch telemetry & reaction/save/comment counter deltas
           (isVerified()
             && existing().status == 'published'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'commentCount', 'updatedAt'])
             && isCounterDeltaInBounds('viewCount', 0, 1)
             && isCounterDeltaInBounds('completeCount', 0, 1)
             && isCounterDeltaInBounds('rewatchCount', 0, 1)
@@ -1441,7 +1458,8 @@ service cloud.firestore {
             && isCounterDeltaInBounds('amenCount', -1, 1)
             && isCounterDeltaInBounds('loveCount', -1, 1)
             && isCounterDeltaInBounds('saveCount', -1, 1)
-            && isCounterDeltaInBounds('reportCount', 0, 1))
+            && isCounterDeltaInBounds('reportCount', 0, 1)
+            && isOptionalCounterDeltaInBounds('commentCount', -1, 1))
         );
 
       allow delete: if isLeader() && isValidId(momentId);
@@ -1461,6 +1479,29 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/moments/$(momentId))
           && get(/databases/$(database)/documents/moments/$(momentId)).data.status == 'published';
         allow delete: if isLeader() && isValidId(momentId) && isValidId(actorKey);
+      }
+
+      // 33. MOMENT COMMENTS (Persistent Feed & Reel Comments — Public Read, Verified Author Create/Delete)
+      match /comments/{commentId} {
+        allow get, list: if isValidId(momentId);
+        allow create: if isValidId(momentId)
+          && isValidId(commentId)
+          && isVerified()
+          && incoming().keys().hasAll(['id', 'momentId', 'authorUid', 'authorDisplayName', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['id', 'momentId', 'authorUid', 'authorDisplayName', 'familyLabel', 'text', 'createdAt'])
+          && incoming().id == commentId
+          && incoming().momentId == momentId
+          && incoming().authorUid == request.auth.uid
+          && isNonEmptyString(incoming().authorDisplayName, 100)
+          && isOptionalString(incoming(), 'familyLabel', 60)
+          && isNonEmptyString(incoming().text, 500)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/moments/$(momentId))
+          && get(/databases/$(database)/documents/moments/$(momentId)).data.status == 'published';
+        allow update: if false;
+        allow delete: if isValidId(momentId)
+          && isValidId(commentId)
+          && (isLeader() || (isVerified() && existing().authorUid == request.auth.uid));
       }
     }
 
@@ -1490,12 +1531,17 @@ service cloud.firestore {
     function isValidClassicalTrack(trackId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'title', 'composer', 'mood', 'source', 'audioUrl', 'addedByUid', 'createdAt'])
-        && d.keys().hasOnly(['id', 'title', 'composer', 'mood', 'source', 'audioUrl', 'storagePath', 'durationSec', 'addedByName', 'addedByUid', 'createdAt'])
+        && d.keys().hasOnly(['id', 'title', 'composer', 'mood', 'category', 'language', 'licenseStatus', 'rightsConfirmed', 'rightsNote', 'source', 'audioUrl', 'storagePath', 'durationSec', 'addedByName', 'addedByUid', 'createdAt'])
         && d.id == trackId
         && isValidId(d.id)
         && isNonEmptyString(d.title, 100)
         && d.composer is string && d.composer.size() <= 100
         && d.mood is string && d.mood.size() <= 60
+        && (!('category' in d) || d.category in ['worship', 'praise', 'traditional', 'contemporary', 'prayer', 'choir', 'instrumental'])
+        && (!('language' in d) || d.language in ['amharic', 'oromo', 'english', 'tigrinya', 'instrumental', 'other'])
+        && (!('licenseStatus' in d) || d.licenseStatus in ['built-in', 'public-domain', 'artist-direct', 'authorized-community', 'pending-rights'])
+        && (!('rightsConfirmed' in d) || d.rightsConfirmed is bool)
+        && isOptionalString(d, 'rightsNote', 240)
         && d.source == 'audio'
         && isSafeHttpsUrl(d.audioUrl)
         && isOptionalString(d, 'storagePath', 400)
@@ -1505,7 +1551,7 @@ service cloud.firestore {
         && d.createdAt == request.time;
     }
 
-    // 31. CLASSICAL TRACKS (Shared Background Music Library — Public Read, Verified Create, Zero PII)
+    // 31. CLASSICAL & GOSPEL TRACKS (Shared Background Music Library — Public Read, Verified Create, Zero PII)
     match /classicalTracks/{trackId} {
       allow get, list: if true;
       allow create: if isVerified()
@@ -1572,6 +1618,202 @@ service cloud.firestore {
         && incoming().authorUid == request.auth.uid;
       allow update: if false;
       allow delete: if isValidId(momentId) && isLeader();
+    }
+
+    function isValidStory(storyId, isCreate) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'authorUid', 'authorDisplayName', 'familyLabel', 'mediaUrl', 'status', 'viewCount', 'reactionCount', 'replyCount', 'createdAt', 'expiresAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'authorUid', 'authorDisplayName', 'familyLabel', 'mediaUrl', 'mediaWidth', 'mediaHeight', 'caption', 'textOverlay', 'textColor', 'textPosition', 'bgTrackId', 'bgTrackTitle', 'bgTrackArtist', 'bgTrackStartSec', 'bgTrackDurationSec', 'status', 'viewCount', 'reactionCount', 'replyCount', 'createdAt', 'expiresAt', 'updatedAt'])
+        && d.id == storyId
+        && isValidId(d.id)
+        && isValidId(d.authorUid)
+        && isNonEmptyString(d.authorDisplayName, 100)
+        && d.familyLabel is string && d.familyLabel.size() <= 60
+        && isSafeStoryMediaRef(d.mediaUrl)
+        && isOptionalInt(d, 'mediaWidth')
+        && isOptionalInt(d, 'mediaHeight')
+        && isOptionalString(d, 'caption', 220)
+        && isOptionalString(d, 'textOverlay', 180)
+        && isOptionalString(d, 'textColor', 24)
+        && (!('textPosition' in d) || d.textPosition in ['top', 'center', 'bottom'])
+        && isOptionalId(d, 'bgTrackId')
+        && isOptionalString(d, 'bgTrackTitle', 100)
+        && isOptionalString(d, 'bgTrackArtist', 100)
+        && isOptionalInt(d, 'bgTrackStartSec')
+        && isOptionalInt(d, 'bgTrackDurationSec')
+        && d.status in ['active', 'archived']
+        && isNonNegInt(d.viewCount, 1000000)
+        && isNonNegInt(d.reactionCount, 1000000)
+        && isNonNegInt(d.replyCount, 1000000)
+        && d.expiresAt is timestamp
+        && d.updatedAt == request.time
+        && (isCreate ? (d.createdAt == request.time && d.expiresAt > request.time) : (d.createdAt == existing().createdAt && d.expiresAt == existing().expiresAt));
+    }
+
+    // 34. STORIES (24-Hour Instagram-Style Stories — Public Active Read, Owner/Leader Archive & Delete)
+    match /stories/{storyId} {
+      allow get: if isValidId(storyId) && (
+        isLeader() ||
+        existing().status == 'active' ||
+        (isVerified() && existing().authorUid == request.auth.uid)
+      );
+      allow list: if isLeader()
+        || existing().status == 'active'
+        || (isVerified() && existing().authorUid == request.auth.uid);
+
+      allow create: if isValidId(storyId)
+        && isVerified()
+        && isValidStory(storyId, true)
+        && incoming().authorUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().viewCount == 0
+        && incoming().reactionCount == 0
+        && incoming().replyCount == 0;
+
+      allow update: if isValidId(storyId)
+        && isValidStory(storyId, false)
+        && (
+          isLeader() ||
+          (isVerified()
+            && existing().authorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'caption', 'textOverlay', 'textColor', 'textPosition', 'updatedAt'])) ||
+          (isVerified()
+            && existing().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewCount', 'reactionCount', 'replyCount', 'updatedAt'])
+            && isCounterDeltaInBounds('viewCount', 0, 1)
+            && isCounterDeltaInBounds('reactionCount', -1, 1)
+            && isCounterDeltaInBounds('replyCount', 0, 1))
+        );
+
+      allow delete: if isValidId(storyId) && (
+        isLeader() ||
+        (isVerified() && existing().authorUid == request.auth.uid)
+      );
+
+      // Story Views (Owner/Leader can view audience list; viewer writes own view record)
+      match /views/{viewerUid} {
+        allow get: if isValidId(storyId) && isValidId(viewerUid) && (
+          isLeader() ||
+          (isVerified() && viewerUid == request.auth.uid) ||
+          (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)
+        );
+        allow list: if isValidId(storyId) && (
+          isLeader() ||
+          (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)
+        );
+        allow create: if isValidId(storyId)
+          && isValidId(viewerUid)
+          && isVerified()
+          && viewerUid == request.auth.uid
+          && incoming().keys().hasAll(['viewerUid', 'viewerName', 'viewedAt'])
+          && incoming().keys().hasOnly(['viewerUid', 'viewerName', 'viewedAt'])
+          && incoming().viewerUid == request.auth.uid
+          && isNonEmptyString(incoming().viewerName, 100)
+          && incoming().viewedAt == request.time
+          && exists(/databases/$(database)/documents/stories/$(storyId))
+          && get(/databases/$(database)/documents/stories/$(storyId)).data.status == 'active';
+        allow update: if false;
+        allow delete: if isLeader() || (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid);
+      }
+
+      // Story Emoji Reactions (Viewer owns own reaction; story owner & leader can inspect)
+      match /reactions/{viewerUid} {
+        allow get: if isValidId(storyId) && isValidId(viewerUid) && (
+          isLeader() ||
+          (isVerified() && viewerUid == request.auth.uid) ||
+          (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)
+        );
+        allow list: if isValidId(storyId) && (
+          isLeader() ||
+          (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)
+        );
+        allow create, update: if isValidId(storyId)
+          && isValidId(viewerUid)
+          && isVerified()
+          && viewerUid == request.auth.uid
+          && incoming().keys().hasAll(['viewerUid', 'viewerName', 'emoji', 'updatedAt'])
+          && incoming().keys().hasOnly(['viewerUid', 'viewerName', 'emoji', 'updatedAt'])
+          && incoming().viewerUid == request.auth.uid
+          && isNonEmptyString(incoming().viewerName, 100)
+          && incoming().emoji in ['❤️', '🙏', '🔥', '👏', '😊', '✝️']
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/stories/$(storyId))
+          && get(/databases/$(database)/documents/stories/$(storyId)).data.status == 'active';
+        allow delete: if isLeader() || (isVerified() && viewerUid == request.auth.uid);
+      }
+
+      // Story Replies (Private to story author, reply author, and leader)
+      match /replies/{replyId} {
+        allow get: if isValidId(storyId) && isValidId(replyId) && (
+          isLeader() ||
+          (isVerified() && existing().authorUid == request.auth.uid) ||
+          (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)
+        );
+        allow list: if isValidId(storyId) && (
+          isLeader() ||
+          (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)
+        );
+        allow create: if isValidId(storyId)
+          && isValidId(replyId)
+          && isVerified()
+          && incoming().keys().hasAll(['id', 'storyId', 'authorUid', 'authorName', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['id', 'storyId', 'authorUid', 'authorName', 'text', 'createdAt'])
+          && incoming().id == replyId
+          && incoming().storyId == storyId
+          && incoming().authorUid == request.auth.uid
+          && isNonEmptyString(incoming().authorName, 100)
+          && isNonEmptyString(incoming().text, 400)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/stories/$(storyId))
+          && get(/databases/$(database)/documents/stories/$(storyId)).data.status == 'active';
+        allow update: if false;
+        allow delete: if isLeader() || (isVerified() && existing().authorUid == request.auth.uid) || (isVerified() && exists(/databases/$(database)/documents/stories/$(storyId)) && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid);
+      }
+    }
+
+    function isValidStoryMedia(storyId) {
+      let d = incoming();
+      return d.keys().hasAll(['id', 'storyId', 'authorUid', 'dataUrl', 'totalBytes', 'createdAt'])
+        && d.keys().hasOnly(['id', 'storyId', 'authorUid', 'dataUrl', 'width', 'height', 'contentType', 'totalBytes', 'createdAt'])
+        && d.id == storyId
+        && d.storyId == storyId
+        && isValidId(d.id)
+        && isValidId(d.authorUid)
+        && d.dataUrl is string
+        && d.dataUrl.size() >= 30
+        && d.dataUrl.size() <= 220000
+        && (
+          d.dataUrl[0:23] == 'data:image/webp;base64,' ||
+          d.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          d.dataUrl[0:22] == 'data:image/png;base64,'
+        )
+        && (!('width' in d) || d.width == null || (d.width is int && d.width >= 1 && d.width <= 1200))
+        && (!('height' in d) || d.height == null || (d.height is int && d.height >= 1 && d.height <= 1200))
+        && (!('contentType' in d) || d.contentType in ['image/webp', 'image/jpeg', 'image/png'])
+        && d.totalBytes is int
+        && d.totalBytes > 0
+        && d.totalBytes <= 240000
+        && d.createdAt == request.time;
+    }
+
+    // 35. STORY MEDIA (Zero-Card Free Compressed Story Photo — O(1) prefix slicing, immutable)
+    match /storyMedia/{storyId} {
+      allow get: if isValidId(storyId) && (
+        isLeader() ||
+        (exists(/databases/$(database)/documents/stories/$(storyId)) &&
+          (get(/databases/$(database)/documents/stories/$(storyId)).data.status == 'active' ||
+            (isVerified() && get(/databases/$(database)/documents/stories/$(storyId)).data.authorUid == request.auth.uid)))
+      );
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(storyId)
+        && isValidStoryMedia(storyId)
+        && incoming().authorUid == request.auth.uid;
+      allow update: if false;
+      allow delete: if isValidId(storyId) && (
+        isLeader() ||
+        (isVerified() && existing().authorUid == request.auth.uid)
+      );
     }
   }
 }

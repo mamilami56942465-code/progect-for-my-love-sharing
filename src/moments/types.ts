@@ -101,6 +101,10 @@ export interface MomentRecord extends MomentCounters {
   isShowcase?: boolean
   bgTrackId?: string | null
   bgTrackTitle?: string | null
+  bgTrackArtist?: string | null
+  bgTrackStartSec?: number | null
+  bgTrackDurationSec?: number | null
+  commentCount?: number
   createdAtMs: number
   updatedAtMs: number
 }
@@ -155,5 +159,96 @@ export interface MomentReportRecord {
   reporterMemberCode?: string | null
   reporterMemberId?: string | null
   status: 'open' | 'resolved'
+  createdAtMs: number
+}
+
+export interface MomentCommentRecord {
+  id: string
+  momentId: string
+  authorUid: string
+  authorDisplayName: string
+  familyLabel?: string | null
+  text: string
+  createdAtMs: number
+}
+
+export const STORY_TTL_MS = 24 * 60 * 60 * 1000
+
+export const STORY_EMOJIS = ['❤️', '🙏', '🔥', '👏', '😊', '✝️'] as const
+export type StoryEmoji = (typeof STORY_EMOJIS)[number]
+
+export type StoryTextPosition = 'top' | 'center' | 'bottom'
+
+export const STORY_TEXT_COLORS = [
+  { id: 'white', value: '#ffffff', label: 'White' },
+  { id: 'gold', value: '#fcd34d', label: 'Gold' },
+  { id: 'rose', value: '#fda4af', label: 'Rose' },
+  { id: 'mint', value: '#6ee7b7', label: 'Mint' },
+  { id: 'sky', value: '#7dd3fc', label: 'Sky' },
+] as const
+
+export const STORY_LIMITS = {
+  captionMaxLength: 220,
+  textOverlayMaxLength: 180,
+  replyMaxLength: 400,
+  commentMaxLength: 500,
+  defaultDurationMs: 6500,
+  maxPhotoBytes: 185_000,
+} as const
+
+export interface StoryRecord {
+  id: string
+  authorUid: string
+  authorDisplayName: string
+  familyLabel: string
+  mediaUrl: string
+  mediaWidth?: number | null
+  mediaHeight?: number | null
+  caption?: string | null
+  textOverlay?: string | null
+  textColor?: string | null
+  textPosition?: StoryTextPosition
+  bgTrackId?: string | null
+  bgTrackTitle?: string | null
+  bgTrackArtist?: string | null
+  bgTrackStartSec?: number | null
+  bgTrackDurationSec?: number | null
+  status: 'active' | 'archived'
+  viewCount: number
+  reactionCount: number
+  replyCount: number
+  createdAtMs: number
+  expiresAtMs: number
+  updatedAtMs: number
+}
+
+export interface StoryGroup {
+  authorUid: string
+  authorDisplayName: string
+  familyLabel: string
+  stories: StoryRecord[]
+  latestCreatedAtMs: number
+  hasUnviewed: boolean
+}
+
+export interface StoryViewRecord {
+  viewerUid: string
+  viewerName: string
+  viewedAtMs: number
+}
+
+export interface StoryReactionRecord {
+  viewerUid: string
+  viewerName: string
+  emoji: StoryEmoji
+  updatedAtMs: number
+}
+
+export interface StoryReplyRecord {
+  id: string
+  storyId: string
+  authorUid: string
+  authorName: string
+  text: string
   createdAtMs: number
 }

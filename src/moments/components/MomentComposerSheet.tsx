@@ -1,7 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Image as ImageIcon, Loader2, Music2, Pause, Play, Plus, Upload, Video, X } from 'lucide-react'
+import { Check, Image as ImageIcon, Loader2, Music2, Pause, Play, Plus, Search, Upload, Video, X } from 'lucide-react'
 import { todayAddisIsoDate } from '../../data/dateUtils'
-import { BUILT_IN_CLASSICAL_TRACKS, type ClassicalTrack } from '../classicalLibrary'
+import {
+  BUILT_IN_CLASSICAL_TRACKS,
+  filterMusicTracks,
+  formatClipRange,
+  formatTimeSec,
+  MUSIC_CATEGORIES,
+  type ClassicalTrack,
+  type MusicCategory,
+  type MusicLanguage,
+} from '../classicalLibrary'
 import { classicalPlayer } from '../classicalPlayer'
 import {
   compressImageForMoment,
@@ -33,6 +42,7 @@ interface MomentComposerSheetProps {
   authorMemberCode?: string | null
   familyOptions?: string[]
   classicalTracks?: ClassicalTrack[]
+  initialTrackId?: string | null
   onOpenMusicLibrary?: () => void
   onRequestGoogleSignIn?: () => void
   authError?: string
@@ -62,6 +72,7 @@ export function MomentComposerSheet({
   authorMemberCode = null,
   familyOptions,
   classicalTracks,
+  initialTrackId = null,
   onOpenMusicLibrary,
   onRequestGoogleSignIn,
   authError = '',
@@ -76,6 +87,11 @@ export function MomentComposerSheet({
   const [familyLabel, setFamilyLabel] = useState(defaultFamilyLabel || 'All Families')
   const [authorName, setAuthorName] = useState(defaultAuthorName)
   const [selectedTrackId, setSelectedTrackId] = useState<string>('')
+  const [clipStartSec, setClipStartSec] = useState(0)
+  const [clipDurationSec, setClipDurationSec] = useState(15)
+  const [musicSearch, setMusicSearch] = useState('')
+  const [musicCat, setMusicCat] = useState<MusicCategory | 'all'>('all')
+  const [musicLang, setMusicLang] = useState<MusicLanguage | 'all'>('all')
   const [previewingTrackId, setPreviewingTrackId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -90,6 +106,15 @@ export function MomentComposerSheet({
   const selectedTrack = useMemo(
     () => songOptions.find((t) => t.id === selectedTrackId) ?? null,
     [songOptions, selectedTrackId],
+  )
+  const filteredSongOptions = useMemo(
+    () =>
+      filterMusicTracks(songOptions, {
+        query: musicSearch,
+        category: musicCat,
+        language: musicLang,
+      }),
+    [songOptions, musicSearch, musicCat, musicLang],
   )
 
   const mergedFamilies = useMemo(() => {
@@ -113,9 +138,12 @@ export function MomentComposerSheet({
     if (open) {
       setAuthorName((prev) => prev || defaultAuthorName)
       setFamilyLabel((prev) => prev || defaultFamilyLabel || 'All Families')
+      if (initialTrackId) {
+        setSelectedTrackId(initialTrackId)
+      }
       setError('')
     }
-  }, [open, defaultAuthorName, defaultFamilyLabel])
+  }, [open, defaultAuthorName, defaultFamilyLabel, initialTrackId])
 
   useEffect(() => {
     if (!open) return
@@ -148,14 +176,17 @@ export function MomentComposerSheet({
     onClose()
   }
 
-  const handleTogglePreviewSong = (trackToPreview?: ClassicalTrack) => {
+  const handleTogglePreviewSong = (trackToPreview?: ClassicalTrack, useClip = false) => {
     const target = trackToPreview ?? selectedTrack
     if (!target) return
     if (previewingTrackId === target.id && classicalPlayer.isPlaying()) {
       classicalPlayer.pause()
       setPreviewingTrackId(null)
     } else {
-      const ok = classicalPlayer.play(target)
+      const ok = classicalPlayer.play(
+        target,
+        useClip ? { startSec: clipStartSec, durationSec: clipDurationSec, loop: true } : undefined,
+      )
       setPreviewingTrackId(ok ? target.id : null)
     }
   }
@@ -169,6 +200,8 @@ export function MomentComposerSheet({
     setCategory('family')
     setEventDate(todayAddisIsoDate())
     setSelectedTrackId('')
+    setClipStartSec(0)
+    setClipDurationSec(15)
     setError('')
     setProgress(0)
     setProgressLabel('')
@@ -265,6 +298,10 @@ export function MomentComposerSheet({
       status: 'published',
       bgTrackId: selectedTrack ? selectedTrack.id : null,
       bgTrackTitle: selectedTrack ? selectedTrack.title : null,
+      bgTrackArtist: selectedTrack ? selectedTrack.composer : null,
+      bgTrackStartSec: selectedTrack ? clipStartSec : null,
+      bgTrackDurationSec: selectedTrack ? clipDurationSec : null,
+      commentCount: 0,
       viewCount: 1,
       completeCount: 0,
       rewatchCount: 0,
@@ -317,6 +354,9 @@ export function MomentComposerSheet({
           files,
           bgTrackId: selectedTrack ? selectedTrack.id : null,
           bgTrackTitle: selectedTrack ? selectedTrack.title : null,
+          bgTrackArtist: selectedTrack ? selectedTrack.composer : null,
+          bgTrackStartSec: selectedTrack ? clipStartSec : null,
+          bgTrackDurationSec: selectedTrack ? clipDurationSec : null,
           onProgress: (pct, label) => {
             setProgress(pct)
             setProgressLabel(label)
@@ -624,75 +664,164 @@ export function MomentComposerSheet({
                   </div>
                 </div>
 
+                <div className="ls-music-search">
+                  <Search size={14} />
+                  <input
+                    type="text"
+                    placeholder="Search title, artist, or language…"
+                    value={musicSearch}
+                    onChange={(e) => setMusicSearch(e.target.value)}
+                  />
+                </div>
+                <div className="ls-filter-chips">
+                  <button
+                    type="button"
+                    className={`ls-filter-chip ${musicLang === 'amharic' ? 'is-active' : ''}`}
+                    onClick={() => setMusicLang((l) => (l === 'amharic' ? 'all' : 'amharic'))}
+                  >
+                    Amharic (አማርኛ)
+                  </button>
+                  <button
+                    type="button"
+                    className={`ls-filter-chip ${musicCat === 'all' && musicLang === 'all' ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setMusicCat('all')
+                      setMusicLang('all')
+                    }}
+                  >
+                    All
+                  </button>
+                  {MUSIC_CATEGORIES.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className={`ls-filter-chip ${musicCat === c.id ? 'is-active' : ''}`}
+                      onClick={() => setMusicCat(c.id)}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+
+                {selectedTrack && (
+                  <div className="ls-selected-track-card">
+                    <div className="ls-selected-track-info">
+                      <strong>{selectedTrack.title}</strong>
+                      <span>
+                        {selectedTrack.composer}
+                        {formatClipRange(clipStartSec, clipDurationSec)
+                          ? ` · ${formatClipRange(clipStartSec, clipDurationSec)}`
+                          : ''}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ls-icon-mini"
+                      onClick={() => handleTogglePreviewSong(selectedTrack, true)}
+                      aria-label="Preview selected clip"
+                    >
+                      {previewingTrackId === selectedTrack.id ? <Pause size={15} /> : <Play size={15} />}
+                    </button>
+                    <div className="ls-clip-sliders">
+                      <label>
+                        <span>Start: {formatTimeSec(clipStartSec)}</span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(0, (selectedTrack.durationSec ?? 60) - 5)}
+                          value={clipStartSec}
+                          onChange={(e) => setClipStartSec(Number(e.target.value))}
+                        />
+                      </label>
+                      <label>
+                        <span>Clip length: {clipDurationSec}s</span>
+                        <input
+                          type="range"
+                          min={5}
+                          max={60}
+                          value={clipDurationSec}
+                          onChange={(e) => setClipDurationSec(Number(e.target.value))}
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )}
+
                 <div className="mm-music-picker-list" role="listbox" aria-label="Choose background music">
-                  {songOptions.map((track) => {
-                    const isSelected = selectedTrackId === track.id
-                    const isPreviewing = previewingTrackId === track.id
-                    return (
-                      <div
-                        key={track.id}
-                        className={`mm-picker-row ${isSelected ? 'is-selected' : ''}`}
-                      >
-                        <button
-                          type="button"
-                          className={`mm-picker-disc ${isPreviewing ? 'is-playing' : ''}`}
-                          onClick={() => handleTogglePreviewSong(track)}
-                          aria-label={
-                            isPreviewing ? `Pause ${track.title}` : `Preview ${track.title}`
-                          }
+                  {filteredSongOptions.length === 0 ? (
+                    <p className="ls-empty-tracks">No matching songs yet. Tap Add song above.</p>
+                  ) : (
+                    filteredSongOptions.map((track) => {
+                      const isSelected = selectedTrackId === track.id
+                      const isPreviewing = previewingTrackId === track.id
+                      return (
+                        <div
+                          key={track.id}
+                          className={`mm-picker-row ${isSelected ? 'is-selected' : ''}`}
                         >
-                          {isPreviewing ? (
-                            <Pause size={14} strokeWidth={2.2} aria-hidden="true" />
-                          ) : (
-                            <Play size={14} strokeWidth={2.2} aria-hidden="true" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          role="option"
-                          aria-selected={isSelected}
-                          className="mm-picker-copy"
-                          onClick={() => {
-                            if (isSelected) {
-                              stopPreviewIfRunning()
-                              setSelectedTrackId('')
-                            } else {
-                              setSelectedTrackId(track.id)
+                          <button
+                            type="button"
+                            className={`mm-picker-disc ${isPreviewing ? 'is-playing' : ''}`}
+                            onClick={() => handleTogglePreviewSong(track, false)}
+                            aria-label={
+                              isPreviewing ? `Pause ${track.title}` : `Preview ${track.title}`
                             }
-                          }}
-                        >
-                          <strong>{track.title}</strong>
-                          <span>
-                            {track.composer} · {track.mood}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          className={`mm-picker-select-btn ${isSelected ? 'is-selected' : ''}`}
-                          onClick={() => {
-                            if (isSelected) {
-                              stopPreviewIfRunning()
-                              setSelectedTrackId('')
-                            } else {
-                              setSelectedTrackId(track.id)
+                          >
+                            {isPreviewing ? (
+                              <Pause size={14} strokeWidth={2.2} aria-hidden="true" />
+                            ) : (
+                              <Play size={14} strokeWidth={2.2} aria-hidden="true" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            className="mm-picker-copy"
+                            onClick={() => {
+                              if (isSelected) {
+                                stopPreviewIfRunning()
+                                setSelectedTrackId('')
+                              } else {
+                                setSelectedTrackId(track.id)
+                                setClipStartSec(0)
+                              }
+                            }}
+                          >
+                            <strong>{track.title}</strong>
+                            <span>
+                              {track.composer} · {track.mood}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`mm-picker-select-btn ${isSelected ? 'is-selected' : ''}`}
+                            onClick={() => {
+                              if (isSelected) {
+                                stopPreviewIfRunning()
+                                setSelectedTrackId('')
+                              } else {
+                                setSelectedTrackId(track.id)
+                                setClipStartSec(0)
+                              }
+                            }}
+                            aria-label={
+                              isSelected ? `Remove ${track.title}` : `Use ${track.title}`
                             }
-                          }}
-                          aria-label={
-                            isSelected ? `Remove ${track.title}` : `Use ${track.title}`
-                          }
-                        >
-                          {isSelected ? (
-                            <>
-                              <Check size={13} strokeWidth={2.5} aria-hidden="true" />
-                              <span>Added</span>
-                            </>
-                          ) : (
-                            <span>Use</span>
-                          )}
-                        </button>
-                      </div>
-                    )
-                  })}
+                          >
+                            {isSelected ? (
+                              <>
+                                <Check size={13} strokeWidth={2.5} aria-hidden="true" />
+                                <span>Added</span>
+                              </>
+                            ) : (
+                              <span>Use</span>
+                            )}
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
                 </div>
               </div>
 

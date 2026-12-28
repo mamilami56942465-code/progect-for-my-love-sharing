@@ -578,6 +578,10 @@
         "reportCount": { "type": "integer" },
         "bgTrackId": { "type": "string", "maxLength": 128 },
         "bgTrackTitle": { "type": "string", "maxLength": 100 },
+        "bgTrackArtist": { "type": "string", "maxLength": 100 },
+        "bgTrackStartSec": { "type": "integer" },
+        "bgTrackDurationSec": { "type": "integer" },
+        "commentCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -632,6 +636,11 @@
         "title": { "type": "string", "minLength": 1, "maxLength": 100 },
         "composer": { "type": "string", "maxLength": 100 },
         "mood": { "type": "string", "maxLength": 60 },
+        "category": { "type": "string", "enum": ["worship", "praise", "traditional", "contemporary", "prayer", "choir", "instrumental"] },
+        "language": { "type": "string", "enum": ["amharic", "oromo", "english", "tigrinya", "instrumental", "other"] },
+        "licenseStatus": { "type": "string", "enum": ["built-in", "public-domain", "artist-direct", "authorized-community", "pending-rights"] },
+        "rightsConfirmed": { "type": "boolean" },
+        "rightsNote": { "type": "string", "maxLength": 240 },
         "source": { "type": "string", "enum": ["audio"] },
         "audioUrl": { "type": "string", "minLength": 10, "maxLength": 1200 },
         "storagePath": { "type": "string", "maxLength": 400 },
@@ -641,6 +650,106 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "title", "composer", "mood", "source", "audioUrl", "addedByUid", "createdAt"]
+    },
+    "MomentComment": {
+      "title": "MomentComment",
+      "description": "Comment on a published fellowship moment or reel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "momentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "familyLabel": { "type": "string", "maxLength": 60 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "momentId", "authorUid", "authorDisplayName", "text", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour Instagram-style fellowship story with optional text overlay and audio clip.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "familyLabel": { "type": "string", "maxLength": 60 },
+        "mediaUrl": { "type": "string", "minLength": 10, "maxLength": 1200 },
+        "mediaWidth": { "type": "integer" },
+        "mediaHeight": { "type": "integer" },
+        "caption": { "type": "string", "maxLength": 220 },
+        "textOverlay": { "type": "string", "maxLength": 180 },
+        "textColor": { "type": "string", "maxLength": 24 },
+        "textPosition": { "type": "string", "enum": ["top", "center", "bottom"] },
+        "bgTrackId": { "type": "string", "maxLength": 128 },
+        "bgTrackTitle": { "type": "string", "maxLength": 100 },
+        "bgTrackArtist": { "type": "string", "maxLength": 100 },
+        "bgTrackStartSec": { "type": "integer" },
+        "bgTrackDurationSec": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "viewCount": { "type": "integer" },
+        "reactionCount": { "type": "integer" },
+        "replyCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorUid", "authorDisplayName", "familyLabel", "mediaUrl", "status", "viewCount", "reactionCount", "replyCount", "createdAt", "expiresAt", "updatedAt"]
+    },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "Viewer audience entry for a story.",
+      "type": "object",
+      "properties": {
+        "viewerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "viewerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewerUid", "viewerName", "viewedAt"]
+    },
+    "StoryReaction": {
+      "title": "StoryReaction",
+      "description": "Emoji quick-reaction to a story.",
+      "type": "object",
+      "properties": {
+        "viewerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "viewerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "emoji": { "type": "string", "enum": ["❤️", "🙏", "🔥", "👏", "😊", "✝️"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["viewerUid", "viewerName", "emoji", "updatedAt"]
+    },
+    "StoryReply": {
+      "title": "StoryReply",
+      "description": "Private reply to a story creator.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storyId", "authorUid", "authorName", "text", "createdAt"]
+    },
+    "StoryMedia": {
+      "title": "StoryMedia",
+      "description": "Compressed single photo for a 24-hour story stored inline in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dataUrl": { "type": "string", "maxLength": 220000 },
+        "width": { "type": "integer" },
+        "height": { "type": "integer" },
+        "contentType": { "type": "string", "enum": ["image/webp", "image/jpeg", "image/png"] },
+        "totalBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storyId", "authorUid", "dataUrl", "totalBytes", "createdAt"]
     }
   },
   "firestore": {
@@ -770,7 +879,31 @@
     },
     "/classicalTracks/{trackId}": {
       "schema": { "$ref": "#/entities/ClassicalTrack" },
-      "description": "Public zero-PII shared classical background tracks for Moments and Today's Classicals playlist."
+      "description": "Public zero-PII shared classical and rights-verified gospel background tracks."
+    },
+    "/moments/{momentId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/MomentComment" },
+      "description": "Persistent comments on published fellowship moments and reels."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour Instagram-style stories with text overlay, audio clip, and archive lifecycle."
+    },
+    "/stories/{storyId}/views/{viewerUid}": {
+      "schema": { "$ref": "#/entities/StoryView" },
+      "description": "Story viewer audience records visible to story owner and leader."
+    },
+    "/stories/{storyId}/reactions/{viewerUid}": {
+      "schema": { "$ref": "#/entities/StoryReaction" },
+      "description": "Per-viewer emoji quick-reactions on stories."
+    },
+    "/stories/{storyId}/replies/{replyId}": {
+      "schema": { "$ref": "#/entities/StoryReply" },
+      "description": "Private replies to story creator."
+    },
+    "/storyMedia/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryMedia" },
+      "description": "Free zero-card compressed story photos stored inline in Firestore."
     }
   }
 }

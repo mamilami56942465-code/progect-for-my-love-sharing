@@ -1,15 +1,21 @@
 import { isSafeMediaUrl } from './mediaUtils'
 import type { ClassicalTrack } from './classicalLibrary'
 
+type SynthTimbre = 'piano' | 'krar-pad' | 'begena-flute' | 'bati-pulse' | 'worship-pad'
+
 interface SynthScore {
   bpm: number
   waveform: OscillatorType
   cutoffHz: number
+  /** Optional Ethiopian instrument voicing */
+  style?: SynthTimbre
   /** Chord progression: bass root + upper arpeggio MIDI notes */
   chords: Array<{ bass: number; notes: number[] }>
   /** Optional singing melody MIDI notes aligned 2 beats per step (0 = rest) */
   melody?: number[]
   beatsPerChord: number
+  /** Optional soft kebero-style percussion hit beats within each chord */
+  pulseBeats?: number[]
 }
 
 const SCORES: Record<string, SynthScore> = {
@@ -104,6 +110,106 @@ const SCORES: Record<string, SynthScore> = {
     ],
     melody: [69, 72, 74, 72, 70, 69, 67, 65, 69, 70, 72, 69],
   },
+  // Authentic Ethiopian Qenet (ቅኝት) original spiritual instrumentals
+  'eth-tizita-worship': {
+    // Tizita Major in D: D - E - F# - A - B
+    bpm: 64,
+    waveform: 'triangle',
+    cutoffHz: 1550,
+    style: 'krar-pad',
+    beatsPerChord: 4,
+    chords: [
+      { bass: 50, notes: [62, 64, 66, 69] }, // D
+      { bass: 47, notes: [59, 62, 66, 71] }, // Bm
+      { bass: 45, notes: [57, 62, 64, 69] }, // A sus / D
+      { bass: 43, notes: [59, 62, 66, 69] }, // G maj7 feel
+      { bass: 50, notes: [62, 66, 69, 74] }, // D
+      { bass: 45, notes: [62, 64, 69, 71] }, // A
+    ],
+    melody: [74, 71, 69, 66, 64, 66, 69, 71, 74, 76, 74, 71, 69, 66, 64, 62],
+  },
+  'eth-ambassel-prayer': {
+    // Ambassel in C: C - Db - F - G - Ab
+    bpm: 54,
+    waveform: 'sine',
+    cutoffHz: 1220,
+    style: 'begena-flute',
+    beatsPerChord: 4,
+    chords: [
+      { bass: 48, notes: [60, 65, 67, 72] }, // C drone
+      { bass: 41, notes: [60, 61, 65, 68] }, // F / Db color
+      { bass: 43, notes: [60, 65, 67, 68] }, // G sus
+      { bass: 44, notes: [60, 61, 65, 68] }, // Ab
+      { bass: 41, notes: [60, 65, 67, 72] }, // F
+      { bass: 48, notes: [60, 65, 67, 72] }, // C home
+    ],
+    melody: [72, 68, 67, 65, 61, 60, 65, 67, 68, 67, 65, 61, 60, 0, 65, 67],
+  },
+  'eth-bati-praise': {
+    // Bati Major in C: C - E - F - G - B
+    bpm: 88,
+    waveform: 'triangle',
+    cutoffHz: 1750,
+    style: 'bati-pulse',
+    beatsPerChord: 4,
+    pulseBeats: [0, 2],
+    chords: [
+      { bass: 48, notes: [60, 64, 67, 71] }, // C maj7
+      { bass: 41, notes: [60, 65, 69, 72] }, // F
+      { bass: 43, notes: [59, 64, 67, 71] }, // G / Em
+      { bass: 48, notes: [60, 64, 67, 72] }, // C
+      { bass: 45, notes: [60, 64, 67, 71] }, // Am
+      { bass: 43, notes: [59, 65, 67, 71] }, // G
+    ],
+    melody: [67, 71, 72, 71, 67, 65, 64, 67, 71, 72, 76, 72, 71, 67, 65, 64],
+  },
+  'eth-anchihoye-hymn': {
+    // Anchihoye in C: C - Db - F - F# - A
+    bpm: 56,
+    waveform: 'sine',
+    cutoffHz: 1180,
+    style: 'begena-flute',
+    beatsPerChord: 4,
+    chords: [
+      { bass: 48, notes: [60, 61, 65, 69] },
+      { bass: 41, notes: [60, 65, 66, 69] },
+      { bass: 45, notes: [60, 61, 66, 69] },
+      { bass: 48, notes: [60, 65, 69, 72] },
+    ],
+    melody: [69, 66, 65, 61, 60, 61, 65, 66, 69, 66, 65, 61],
+  },
+  'eth-morning-grace': {
+    // Tizita Minor in D: D - E - F - A - Bb
+    bpm: 60,
+    waveform: 'sine',
+    cutoffHz: 1320,
+    style: 'begena-flute',
+    beatsPerChord: 4,
+    chords: [
+      { bass: 50, notes: [62, 65, 69, 74] }, // Dm
+      { bass: 46, notes: [62, 65, 69, 70] }, // Bb maj7
+      { bass: 45, notes: [62, 64, 69, 72] }, // A/D
+      { bass: 41, notes: [60, 65, 69, 72] }, // F
+      { bass: 46, notes: [62, 65, 69, 70] }, // Bb
+      { bass: 50, notes: [62, 64, 65, 69] }, // Dm
+    ],
+    melody: [74, 70, 69, 65, 64, 65, 69, 70, 74, 72, 70, 69, 65, 64, 62, 0],
+  },
+  'eth-fellowship-pad': {
+    // Warm modern worship pad in G major
+    bpm: 52,
+    waveform: 'sine',
+    cutoffHz: 1120,
+    style: 'worship-pad',
+    beatsPerChord: 4,
+    chords: [
+      { bass: 43, notes: [59, 62, 67, 71] }, // G
+      { bass: 40, notes: [59, 62, 67, 71] }, // Em7
+      { bass: 48, notes: [60, 64, 67, 71] }, // Cmaj7
+      { bass: 50, notes: [62, 66, 69, 74] }, // D
+    ],
+    melody: [74, 71, 69, 67, 71, 69, 67, 66],
+  },
 }
 
 function midiToFreq(midi: number): number {
@@ -132,6 +238,7 @@ class ClassicalAudioEngine {
   private muted = false
   private step = 0
   private fadeTimer: number | null = null
+  private clipStopTimer: number | null = null
   private listeners: PlayerStateListener = {}
 
   private ensureContext(): AudioContext | null {
@@ -214,10 +321,108 @@ class ClassicalAudioEngine {
     osc.stop(now + durationSec + 0.08)
   }
 
+  /** Warm plucked krar / begena note with gentle octave shimmer */
+  private triggerPluckedString(midi: number, durationSec: number, peakGain: number): void {
+    const ctx = this.ctx
+    const target = this.filter
+    if (!ctx || !target || midi <= 0) return
+
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const overtone = ctx.createOscillator()
+    const env = ctx.createGain()
+    const overGain = ctx.createGain()
+
+    const freq = midiToFreq(midi)
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(freq, now)
+    overtone.type = 'sine'
+    overtone.frequency.setValueAtTime(freq * 2, now)
+
+    overGain.gain.setValueAtTime(0.22, now)
+    overGain.gain.exponentialRampToValueAtTime(0.0001, now + Math.min(0.65, durationSec * 0.55))
+
+    env.gain.setValueAtTime(0.0001, now)
+    env.gain.linearRampToValueAtTime(peakGain, now + 0.015)
+    env.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.22, durationSec))
+
+    osc.connect(env)
+    overtone.connect(overGain)
+    overGain.connect(env)
+    env.connect(target)
+    osc.start(now)
+    overtone.start(now)
+    osc.stop(now + durationSec + 0.08)
+    overtone.stop(now + durationSec + 0.08)
+  }
+
+  /** Gentle washint-inspired flute melody with subtle natural vibrato */
+  private triggerFluteNote(midi: number, durationSec: number, peakGain: number): void {
+    const ctx = this.ctx
+    const target = this.filter
+    if (!ctx || !target || midi <= 0) return
+
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const lfo = ctx.createOscillator()
+    const lfoGain = ctx.createGain()
+    const env = ctx.createGain()
+
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(midiToFreq(midi), now)
+    lfo.type = 'sine'
+    lfo.frequency.setValueAtTime(4.8, now)
+    lfoGain.gain.setValueAtTime(2.6, now)
+
+    lfo.connect(lfoGain)
+    lfoGain.connect(osc.frequency)
+
+    env.gain.setValueAtTime(0.0001, now)
+    env.gain.linearRampToValueAtTime(peakGain, now + 0.14)
+    env.gain.exponentialRampToValueAtTime(0.0001, now + Math.max(0.35, durationSec))
+
+    osc.connect(env)
+    env.connect(target)
+    osc.start(now)
+    lfo.start(now)
+    osc.stop(now + durationSec + 0.1)
+    lfo.stop(now + durationSec + 0.1)
+  }
+
+  /** Soft muted kebero-style warm low worship drum pulse */
+  private triggerSoftPulse(peakGain = 0.24): void {
+    const ctx = this.ctx
+    const target = this.filter
+    if (!ctx || !target) return
+
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const env = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(118, now)
+    osc.frequency.exponentialRampToValueAtTime(54, now + 0.16)
+
+    env.gain.setValueAtTime(0.0001, now)
+    env.gain.linearRampToValueAtTime(peakGain, now + 0.012)
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.26)
+
+    osc.connect(env)
+    env.connect(target)
+    osc.start(now)
+    osc.stop(now + 0.28)
+  }
+
   private clearFadeTimer(): void {
     if (this.fadeTimer !== null) {
       window.clearInterval(this.fadeTimer)
       this.fadeTimer = null
+    }
+  }
+
+  private clearClipTimer(): void {
+    if (this.clipStopTimer !== null) {
+      window.clearTimeout(this.clipStopTimer)
+      this.clipStopTimer = null
     }
   }
 
@@ -239,6 +444,7 @@ class ClassicalAudioEngine {
 
   private stopInternal(): void {
     this.clearFadeTimer()
+    this.clearClipTimer()
     if (this.schedulerTimer !== null) {
       window.clearInterval(this.schedulerTimer)
       this.schedulerTimer = null
@@ -247,14 +453,45 @@ class ClassicalAudioEngine {
       this.activeAudio.pause()
       this.activeAudio.onended = null
       this.activeAudio.onerror = null
+      this.activeAudio.onloadedmetadata = null
       this.activeAudio = null
     }
     this.playing = false
   }
 
-  play(track: ClassicalTrack): boolean {
+  play(
+    track: ClassicalTrack,
+    clip?: { startSec?: number | null; durationSec?: number | null; loop?: boolean },
+  ): boolean {
     this.stopInternal()
     this.activeTrack = track
+    const startSec =
+      typeof clip?.startSec === 'number' && Number.isFinite(clip.startSec) && clip.startSec > 0
+        ? Math.floor(clip.startSec)
+        : 0
+    const durationSec =
+      typeof clip?.durationSec === 'number' &&
+      Number.isFinite(clip.durationSec) &&
+      clip.durationSec > 0
+        ? Math.floor(clip.durationSec)
+        : 0
+    const shouldLoop = Boolean(clip?.loop)
+
+    const scheduleClipBoundary = (restartFn: () => void) => {
+      this.clearClipTimer()
+      if (durationSec <= 0) return
+      this.clipStopTimer = window.setTimeout(() => {
+        if (!this.playing || this.activeTrack?.id !== track.id) return
+        if (shouldLoop) {
+          restartFn()
+          scheduleClipBoundary(restartFn)
+        } else {
+          this.pause()
+          this.listeners.onTrackEnd?.()
+        }
+      }, durationSec * 1000)
+    }
+
     this.step = 0
 
     if (track.source === 'audio') {
@@ -266,7 +503,23 @@ class ClassicalAudioEngine {
       const targetVol = this.muted ? 0 : this.volume
       audio.volume = 0
       audio.muted = this.muted
+      const seekToStart = () => {
+        if (startSec > 0) {
+          try {
+            const maxStart = Number.isFinite(audio.duration) && audio.duration > 1 ? audio.duration - 1 : startSec
+            audio.currentTime = Math.min(startSec, maxStart)
+          } catch {
+            // Ignore seek failure before metadata is ready
+          }
+        }
+      }
+      audio.onloadedmetadata = seekToStart
       audio.onended = () => {
+        if (shouldLoop) {
+          seekToStart()
+          void audio.play().catch(() => {})
+          return
+        }
         this.playing = false
         this.listeners.onTrackEnd?.()
       }
@@ -279,7 +532,12 @@ class ClassicalAudioEngine {
       void audio
         .play()
         .then(() => {
+          seekToStart()
           this.fadeHtmlAudio(audio, targetVol, 220)
+          scheduleClipBoundary(() => {
+            seekToStart()
+            void audio.play().catch(() => {})
+          })
         })
         .catch(() => {
           this.playing = false
@@ -304,32 +562,72 @@ class ClassicalAudioEngine {
     }
     const beatMs = Math.round((60 / score.bpm) * 1000)
     const tickSec = beatMs / 1000
+    const startStepOffset = startSec > 0 ? Math.floor((startSec * 1000) / beatMs) : 0
+    this.step = startStepOffset
+
     const playStep = () => {
       if (!this.playing) return
       const chordIdx = Math.floor(this.step / score.beatsPerChord) % score.chords.length
       const beatInChord = this.step % score.beatsPerChord
       const chord = score.chords[chordIdx]
 
+      const style = score.style ?? 'piano'
+
       if (beatInChord === 0) {
-        this.triggerNote(chord.bass, tickSec * score.beatsPerChord * 1.1, 0.34, 'sine', 0.14)
+        if (style === 'begena-flute') {
+          this.triggerPluckedString(chord.bass, tickSec * score.beatsPerChord * 1.15, 0.36)
+        } else if (style === 'worship-pad') {
+          this.triggerNote(chord.bass, tickSec * score.beatsPerChord * 1.35, 0.32, 'sine', 0.45)
+        } else {
+          this.triggerNote(chord.bass, tickSec * score.beatsPerChord * 1.1, 0.34, 'sine', 0.14)
+        }
       }
+
+      if (score.pulseBeats?.includes(beatInChord)) {
+        this.triggerSoftPulse(0.22)
+      }
+
       const arpNote = chord.notes[beatInChord % chord.notes.length]
-      this.triggerNote(arpNote, tickSec * 2.2, 0.22, score.waveform, 0.05)
+      if (style === 'krar-pad' || style === 'bati-pulse') {
+        this.triggerPluckedString(arpNote, tickSec * 2.1, 0.22)
+        if (beatInChord === 0) {
+          for (const padNote of chord.notes.slice(0, 3)) {
+            this.triggerNote(padNote, tickSec * score.beatsPerChord * 1.15, 0.08, 'sine', 0.32)
+          }
+        }
+      } else if (style === 'begena-flute') {
+        this.triggerPluckedString(arpNote, tickSec * 2.4, 0.17)
+      } else if (style === 'worship-pad') {
+        if (beatInChord === 0 || beatInChord === 2) {
+          for (const padNote of chord.notes) {
+            this.triggerNote(padNote, tickSec * 3.6, 0.1, 'sine', 0.55)
+          }
+        }
+      } else {
+        this.triggerNote(arpNote, tickSec * 2.2, 0.22, score.waveform, 0.05)
+      }
 
       if (score.melody && this.step % 2 === 0) {
         const melNote = score.melody[Math.floor(this.step / 2) % score.melody.length]
         if (melNote > 0) {
-          this.triggerNote(melNote, tickSec * 2.8, 0.26, 'sine', 0.09)
+          if (style === 'begena-flute') {
+            this.triggerFluteNote(melNote, tickSec * 2.8, 0.24)
+          } else if (style === 'krar-pad' || style === 'bati-pulse') {
+            this.triggerPluckedString(melNote, tickSec * 2.5, 0.23)
+          } else {
+            this.triggerNote(melNote, tickSec * 2.8, 0.26, 'sine', 0.09)
+          }
         }
       }
 
       this.step += 1
-      // Soft loop end callback after ~4 full cycles so Today's Song List advances naturally
-      const totalSteps = score.chords.length * score.beatsPerChord * 2
-      if (this.step >= totalSteps) {
-        this.step = 0
-        if (this.listeners.onTrackEnd) {
-          this.listeners.onTrackEnd()
+      if (durationSec <= 0) {
+        const totalSteps = score.chords.length * score.beatsPerChord * 2
+        if (this.step - startStepOffset >= totalSteps) {
+          this.step = startStepOffset
+          if (this.listeners.onTrackEnd) {
+            this.listeners.onTrackEnd()
+          }
         }
       }
     }
@@ -337,6 +635,9 @@ class ClassicalAudioEngine {
     this.playing = true
     playStep()
     this.schedulerTimer = window.setInterval(playStep, beatMs)
+    scheduleClipBoundary(() => {
+      this.step = startStepOffset
+    })
     return true
   }
 
