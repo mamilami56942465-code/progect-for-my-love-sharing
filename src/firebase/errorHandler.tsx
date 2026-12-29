@@ -112,6 +112,15 @@ export function extractUserFacingError(error: unknown): string {
   if (raw.includes('aborted') || raw.includes('contention')) {
     return 'Another update happened at the same time. Please try again.'
   }
+  if (raw.includes('invalid-argument') || raw.includes('exceeds the maximum allowed size')) {
+    return 'This post payload is too large or malformed for the server. Try posting fewer or smaller photos.'
+  }
+  if (raw.includes('failed-precondition') || raw.includes('requires an index')) {
+    return 'The feed index is still preparing in the cloud. Refresh in a moment and try again.'
+  }
+  if (raw.includes('unauthenticated')) {
+    return 'Your sign-in session expired. Please sign in again with Google and retry.'
+  }
 
   try {
     const parsed = JSON.parse(error.message) as Partial<FirestoreErrorInfo>
@@ -137,6 +146,15 @@ export function extractUserFacingError(error: unknown): string {
           return 'Could not save this song to the shared library. Please refresh and try again.'
         }
         return `Permission denied for this action (${opTag}). Please refresh the page or sign in again with Google.`
+      }
+      if (inner.includes('invalid-argument') || inner.includes('exceeds the maximum allowed size')) {
+        return 'This post payload is too large or malformed for the server. Try posting fewer or smaller photos.'
+      }
+      if (inner.includes('failed-precondition') || inner.includes('requires an index')) {
+        return 'The feed index is still preparing in the cloud. Refresh in a moment and try again.'
+      }
+      if (inner.includes('unauthenticated')) {
+        return 'Your sign-in session expired. Please sign in again with Google and retry.'
       }
       if (inner.includes('resource-exhausted') || inner.includes('quota exceeded')) {
         return 'The database is temporarily busy or at its daily limit. Please wait a moment and try again.'

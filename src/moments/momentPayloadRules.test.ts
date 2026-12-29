@@ -3,6 +3,13 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractUserFacingError } from '../firebase/errorHandler'
 import { BUILT_IN_ETHIOPIAN_WORSHIP_TRACKS } from './classicalLibrary'
+import {
+  computePerSlideByteBudget,
+  deriveTitleFromCaption,
+  isValidFirestoreImageDataUrl,
+  reorderItems,
+  validateMomentFirestorePayloads,
+} from './mediaUtils'
 import { publishLocalDraftToFirebase } from './repository'
 import type { MomentRecord } from './types'
 
@@ -239,5 +246,94 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
         mediaItems: [],
       }),
     ).rejects.toThrow('No uploadable photos were found')
+  })
+
+  it('computes safe free-tier per-slide budgets and reorders multi-photo arrays cleanly', () => {
+    expect(computePerSlideByteBudget(1)).toBe(185_000)
+    expect(computePerSlideByteBudget(4)).toBe(175_000)
+    expect(computePerSlideByteBudget(8)).toBe(87_500)
+    expect(computePerSlideByteBudget(20)).toBe(87_500)
+    expect(computePerSlideByteBudget(8, 300_000)).toBe(55_000)
+
+    expect(deriveTitleFromCaption('')).toBe('Fellowship Moment')
+    expect(deriveTitleFromCaption('Blessed Sunday fellowship! See you all next week.')).toBe(
+      'Blessed Sunday fellowship',
+    )
+    expect(deriveTitleFromCaption('A'.repeat(80)).endsWith('…')).toBe(true)
+
+    expect(reorderItems(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b'])
+    expect(reorderItems(['a', 'b', 'c'], 0, 1)).toEqual(['b', 'a', 'c'])
+    expect(reorderItems(['a', 'b', 'c'], 0, 0)).toEqual(['a', 'b', 'c'])
+    expect(reorderItems(['a', 'b', 'c'], -1, 2)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('validates Firestore image data URLs and pre-write moment payloads against rule limits', () => {
+    const validWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA='
+    expect(isValidFirestoreImageDataUrl(validWebp)).toBe(true)
+    expect(isValidFirestoreImageDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false)
+    expect(isValidFirestoreImageDataUrl('https://example.com/pic.jpg')).toBe(false)
+    expect(isValidFirestoreImageDataUrl('data:image/jpeg;base64,' + 'A'.repeat(230_000))).toBe(false)
+
+    const ok = validateMomentFirestorePayloads({
+      momentId: 'mom-test-123',
+      authorUid: 'uid-abc-123',
+      title: 'Fellowship Sunday',
+      caption: 'Blessed morning.',
+      category: 'worship',
+      eventDate: '2026-12-29',
+      familyLabel: 'Family 1',
+      authorDisplayName: 'Eden',
+      authorKind: 'leader',
+      mediaType: 'photos',
+      mediaUrls: ['fs-media://mom-test-123/0'],
+      slides: [{ dataUrl: validWebp, width: 680, height: 850, contentType: 'image/webp' }],
+      totalBytes: validWebp.length,
+    })
+    expect(ok.valid).toBe(true)
+    expect(ok.errors).toEqual([])
+
+    const bad = validateMomentFirestorePayloads({
+      momentId: 'bad id!',
+      authorUid: 'uid-abc-123',
+      title: '',
+      caption: 'ok',
+      category: 'worship',
+      eventDate: '2026-02-31',
+      familyLabel: 'Family 1',
+      authorDisplayName: 'Eden',
+      authorKind: 'leader',
+      mediaType: 'photos',
+      mediaUrls: ['fs-media://bad/0'],
+      slides: [{ dataUrl: validWebp, width: 1500, height: 800, contentType: 'image/webp' }],
+      totalBytes: 790_000,
+    })
+    expect(bad.valid).toBe(false)
+    expect(bad.errors.length).toBeGreaterThanOrEqual(4)
+  })
+
+  it('explains invalid-argument, failed-precondition, and unauthenticated errors cleanly', () => {
+    expect(
+      extractUserFacingError(
+        Object.assign(new Error('Document exceeds the maximum allowed size'), {
+          code: 'invalid-argument',
+        }),
+      ),
+    ).toContain('too large or malformed')
+
+    expect(
+      extractUserFacingError(
+        Object.assign(new Error('The query requires an index.'), {
+          code: 'failed-precondition',
+        }),
+      ),
+    ).toContain('feed index')
+
+    expect(
+      extractUserFacingError(
+        Object.assign(new Error('Missing auth token'), {
+          code: 'unauthenticated',
+        }),
+      ),
+    ).toContain('sign-in session expired')
   })
 })

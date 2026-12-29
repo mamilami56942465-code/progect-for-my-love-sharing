@@ -12,7 +12,7 @@ export type MomentStatus = 'published' | 'pending' | 'hidden'
 
 export type MomentAuthorKind = 'leader' | 'member' | 'parent' | 'portal'
 
-export type FeedSurface = 'home' | 'reels' | 'for-you' | 'explore' | 'latest' | 'saved'
+export type FeedSurface = 'home' | 'reels' | 'for-you' | 'explore' | 'latest' | 'saved' | 'profile'
 
 export type MomentReactionKind = 'amen' | 'love'
 

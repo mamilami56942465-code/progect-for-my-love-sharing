@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Eye, EyeOff, Flag, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Check, Eye, EyeOff, Flag, Loader2, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react'
+import { extractUserFacingError } from '../../firebase/errorHandler'
 import {
   deleteMomentByLeader,
   loadAllMomentsForLeader,
   loadMomentReportsForLeader,
   resolveMomentReportByLeader,
   setMomentStatusByLeader,
+  wipeAllMomentsAndStoriesByLeader,
 } from '../repository'
 import { MomentComposerSheet } from './MomentComposerSheet'
 import { formatRelativeMomentTime } from '../ranking'
@@ -32,6 +34,10 @@ export function LeaderMomentsView({
   const [composerOpen, setComposerOpen] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+  const [resetConfirmText, setResetConfirmText] = useState('')
+  const [resetting, setResetting] = useState(false)
+  const [resetProgress, setResetProgress] = useState('')
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -44,7 +50,7 @@ export function LeaderMomentsView({
       setMoments(allMoments)
       setReports(allReports)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load Moments right now.')
+      setError(extractUserFacingError(err))
     } finally {
       setLoading(false)
     }
@@ -70,7 +76,7 @@ export function LeaderMomentsView({
       setMoments((prev) => prev.map((m) => (m.id === moment.id ? { ...m, status: nextStatus } : m)))
       onFeedback?.(nextStatus === 'hidden' ? `Hidden "${moment.title}".` : `Restored "${moment.title}".`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Update failed.')
+      setError(extractUserFacingError(err))
     } finally {
       setBusyId(null)
     }
@@ -84,7 +90,7 @@ export function LeaderMomentsView({
       setConfirmDeleteId(null)
       onFeedback?.(`Deleted "${moment.title}".`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed.')
+      setError(extractUserFacingError(err))
     } finally {
       setBusyId(null)
     }
@@ -97,9 +103,32 @@ export function LeaderMomentsView({
       setReports((prev) => prev.map((r) => (r.id === reportId ? { ...r, status: 'resolved' } : r)))
       onFeedback?.('Report marked resolved.')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update report.')
+      setError(extractUserFacingError(err))
     } finally {
       setBusyId(null)
+    }
+  }
+
+  const handleConfirmCleanSlateReset = async () => {
+    if (resetting || resetConfirmText.trim().toUpperCase() !== 'RESET') return
+    setResetting(true)
+    setError('')
+    setResetProgress('Starting clean-slate reset…')
+    try {
+      const summary = await wipeAllMomentsAndStoriesByLeader((lbl) => setResetProgress(lbl))
+      setMoments([])
+      setReports([])
+      setResetDialogOpen(false)
+      setResetConfirmText('')
+      setResetProgress('')
+      onFeedback?.(
+        `Clean-slate reset complete: removed ${summary.momentsDeleted} post${summary.momentsDeleted === 1 ? '' : 's'}, ${summary.storiesDeleted} stor${summary.storiesDeleted === 1 ? 'y' : 'ies'}, and ${summary.reportsDeleted} report${summary.reportsDeleted === 1 ? '' : 's'}.`,
+      )
+    } catch (err) {
+      setError(extractUserFacingError(err))
+    } finally {
+      setResetting(false)
+      setResetProgress('')
     }
   }
 
@@ -110,16 +139,28 @@ export function LeaderMomentsView({
           <div>
             <h2 className="ls-section-title">Moments Moderation</h2>
             <p className="ls-muted-sm">
-              {moments.length} cloud moments · {openReports.length} open report
+              {moments.length} cloud post{moments.length === 1 ? '' : 's'} · {openReports.length} open report
               {openReports.length === 1 ? '' : 's'}
             </p>
           </div>
           <div className="mm-leader-actions">
             {onBackToFeed ? (
               <button type="button" className="ls-btn ls-btn-ghost ls-btn-sm" onClick={onBackToFeed}>
-                Open Moments
+                Open Feed
               </button>
             ) : null}
+            <button
+              type="button"
+              className="ls-btn ls-btn-ghost ls-btn-sm"
+              onClick={() => {
+                setResetConfirmText('')
+                setResetDialogOpen(true)
+              }}
+              disabled={loading || resetting}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              <span>Reset Feed</span>
+            </button>
             <button
               type="button"
               className="ls-btn ls-btn-ghost ls-btn-sm"
@@ -135,7 +176,7 @@ export function LeaderMomentsView({
               onClick={() => setComposerOpen(true)}
             >
               <Plus size={15} aria-hidden="true" />
-              <span>Post Moment</span>
+              <span>New Post</span>
             </button>
           </div>
         </div>
@@ -168,10 +209,10 @@ export function LeaderMomentsView({
         ) : null}
 
         {loading ? (
-          <p className="ls-muted-sm">Loading moments…</p>
+          <p className="ls-muted-sm">Loading posts…</p>
         ) : filtered.length === 0 ? (
           <p className="ls-muted-sm">
-            No moments match this filter yet. Tap Post Moment to upload photos or a short video clip.
+            Zero cloud posts in this view. Your feed is at a clean starting state.
           </p>
         ) : (
           <div className="mm-leader-list">
@@ -193,7 +234,7 @@ export function LeaderMomentsView({
                     </p>
                     <h3 className="mm-leader-title">{moment.title}</h3>
                     <p className="mm-leader-stats ls-mono">
-                      {moment.viewCount} views · {moment.amenCount} Amen · {moment.loveCount} Love ·{' '}
+                      {moment.viewCount} views · {moment.loveCount} likes · {moment.amenCount} amens ·{' '}
                       {moment.saveCount} saved
                       {moment.reportCount > 0 ? ` · ${moment.reportCount} report` : ''}
                     </p>
@@ -268,6 +309,79 @@ export function LeaderMomentsView({
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      ) : null}
+
+      {resetDialogOpen ? (
+        <div
+          className="mm-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mm-reset-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !resetting) setResetDialogOpen(false)
+          }}
+        >
+          <div className="mm-sheet mm-sheet-compact">
+            <div className="mm-sheet-handle" aria-hidden="true" />
+            <header className="mm-sheet-header">
+              <div>
+                <h2 id="mm-reset-title" className="mm-sheet-title">
+                  Clean-slate feed reset
+                </h2>
+                <p className="mm-sheet-sub">Leader-only permanent wipe</p>
+              </div>
+              <button
+                type="button"
+                className="mm-icon-btn-light"
+                disabled={resetting}
+                onClick={() => setResetDialogOpen(false)}
+                aria-label="Close reset dialog"
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="mm-sheet-body">
+              <p className="mm-confirm-copy">
+                This permanently deletes all previously published cloud posts, photos, comments,
+                reactions, 24-hour stories, and reports, and clears local drafts cached on this device.
+              </p>
+              <label className="mm-field">
+                <span>Type RESET to confirm</span>
+                <input
+                  type="text"
+                  value={resetConfirmText}
+                  onChange={(e) => setResetConfirmText(e.target.value)}
+                  placeholder="RESET"
+                  disabled={resetting}
+                  autoComplete="off"
+                />
+              </label>
+              {resetProgress ? (
+                <p className="ls-muted-sm">
+                  <Loader2 size={14} className="mm-spin" aria-hidden="true" /> {resetProgress}
+                </p>
+              ) : null}
+            </div>
+            <footer className="mm-sheet-footer">
+              <button
+                type="button"
+                className="mm-btn-secondary"
+                disabled={resetting}
+                onClick={() => setResetDialogOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="mm-btn-danger"
+                disabled={resetting || resetConfirmText.trim().toUpperCase() !== 'RESET'}
+                onClick={() => void handleConfirmCleanSlateReset()}
+              >
+                {resetting ? 'Resetting…' : 'Wipe All Posts & Stories'}
+              </button>
+            </footer>
           </div>
         </div>
       ) : null}

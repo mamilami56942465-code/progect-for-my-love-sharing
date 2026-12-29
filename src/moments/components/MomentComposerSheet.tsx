@@ -1,5 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Image as ImageIcon, Loader2, Music2, Pause, Play, Plus, Search, Upload, Video, X } from 'lucide-react'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Image as ImageIcon,
+  Loader2,
+  Music2,
+  Pause,
+  Play,
+  Plus,
+  Search,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react'
 import { todayAddisIsoDate } from '../../data/dateUtils'
 import {
   BUILT_IN_CLASSICAL_TRACKS,
@@ -14,9 +28,11 @@ import {
 import { classicalPlayer } from '../classicalPlayer'
 import {
   compressImageForMoment,
+  deriveTitleFromCaption,
   formatBytesLabel,
   isAcceptedImageFile,
   isAcceptedVideoFile,
+  reorderItems,
   validateMomentDraft,
 } from '../mediaUtils'
 import { extractUserFacingError } from '../../firebase/errorHandler'
@@ -80,6 +96,7 @@ export function MomentComposerSheet({
   const [step, setStep] = useState<1 | 2>(1)
   const [mediaType, setMediaType] = useState<'photos' | 'video'>('photos')
   const [files, setFiles] = useState<File[]>([])
+  const [previewSlideIdx, setPreviewSlideIdx] = useState(0)
   const [title, setTitle] = useState('')
   const [caption, setCaption] = useState('')
   const [category, setCategory] = useState<MomentCategory>('family')
@@ -195,6 +212,7 @@ export function MomentComposerSheet({
     stopPreviewIfRunning()
     setStep(1)
     setFiles([])
+    setPreviewSlideIdx(0)
     setTitle('')
     setCaption('')
     setCategory('family')
@@ -215,18 +233,28 @@ export function MomentComposerSheet({
     if (selected.length === 0) return
 
     if (mediaType === 'photos') {
-      const capped = selected.slice(0, MOMENT_LIMITS.maxMediaItems)
-      const invalidType = capped.find((f) => !isAcceptedImageFile(f))
+      const invalidType = selected.find((f) => !isAcceptedImageFile(f))
       if (invalidType) {
         setError('Only JPG, PNG, and WebP photos are supported.')
         return
       }
-      const oversize = capped.find((f) => f.size > MOMENT_LIMITS.maxPhotoFileBytes)
+      const oversize = selected.find((f) => f.size > MOMENT_LIMITS.maxPhotoFileBytes)
       if (oversize) {
         setError('Each photo must be 10 MB or smaller before compression.')
         return
       }
-      setFiles(capped)
+      setFiles((prev) => {
+        const remaining = MOMENT_LIMITS.maxMediaItems - prev.length
+        if (remaining <= 0) {
+          setError(`You can include up to ${MOMENT_LIMITS.maxMediaItems} photos per post.`)
+          return prev
+        }
+        const appended = [...prev, ...selected.slice(0, remaining)]
+        if (selected.length > remaining) {
+          setError(`Added ${remaining} photo${remaining === 1 ? '' : 's'} (limit is ${MOMENT_LIMITS.maxMediaItems}).`)
+        }
+        return appended
+      })
     } else {
       const clip = selected[0]
       if (!isAcceptedVideoFile(clip)) {
@@ -238,11 +266,21 @@ export function MomentComposerSheet({
         return
       }
       setFiles([clip])
+      setPreviewSlideIdx(0)
     }
   }
 
   const handleRemoveFile = (index: number) => {
-    setFiles((prev) => prev.filter((_, idx) => idx !== index))
+    setFiles((prev) => {
+      const next = prev.filter((_, idx) => idx !== index)
+      setPreviewSlideIdx((curr) => Math.max(0, Math.min(curr, next.length - 1)))
+      return next
+    })
+  }
+
+  const handleMoveFile = (fromIdx: number, toIdx: number) => {
+    setFiles((prev) => reorderItems(prev, fromIdx, toIdx))
+    setPreviewSlideIdx(toIdx)
   }
 
   const handleNextStep = () => {
@@ -251,6 +289,7 @@ export function MomentComposerSheet({
       return
     }
     setError('')
+    setPreviewSlideIdx(0)
     setStep(2)
   }
 
@@ -316,8 +355,9 @@ export function MomentComposerSheet({
   }
 
   const handleSubmit = async (mode: 'cloud' | 'local') => {
+    const effectiveTitle = title.trim() || deriveTitleFromCaption(caption)
     const check = validateMomentDraft({
-      title,
+      title: effectiveTitle,
       caption,
       category,
       eventDate,
@@ -342,7 +382,7 @@ export function MomentComposerSheet({
     try {
       if (mode === 'cloud') {
         const created = await publishMomentToFirebase({
-          title,
+          title: effectiveTitle,
           caption,
           category,
           eventDate,
@@ -473,63 +513,133 @@ export function MomentComposerSheet({
                 <strong>
                   {files.length > 0
                     ? mediaType === 'photos'
-                      ? `${files.length} photo${files.length === 1 ? '' : 's'} selected — tap to change`
+                      ? `${files.length}/${MOMENT_LIMITS.maxMediaItems} photo${files.length === 1 ? '' : 's'} ready${files.length < MOMENT_LIMITS.maxMediaItems ? ' — tap to add more' : ''}`
                       : `${files[0].name} (${formatBytesLabel(files[0].size)}) — tap to change`
                     : mediaType === 'photos'
-                      ? 'Choose up to 8 fellowship photos'
+                      ? 'Select 1 to 8 photos'
                       : 'Choose 1 video clip (up to 100 MB raw)'}
                 </strong>
                 <span>
                   {mediaType === 'photos'
-                    ? 'Free & fast on mobile data — compressed (~60–120 KB) and shared across all phones. Pair with classical music for a lively Reel!'
-                    : 'Note: Short videos require external video storage (Cloudinary Free or Firebase Blaze). For free zero-card sharing right now, use Photos + Classical Music.'}
+                    ? 'Automatically compressed on your device so multi-photo posts publish fast and stay 100% free-tier.'
+                    : 'Note: Short videos require external video storage (Cloudinary Free or Firebase Blaze). For free zero-card sharing right now, use Photos + Music.'}
                 </span>
               </button>
 
               {previewUrls.length > 0 ? (
-                <div className="mm-preview-grid">
-                  {previewUrls.map((item, idx) => (
-                    <div key={`${item.name}-${idx}`} className="mm-preview-thumb">
-                      {item.type.startsWith('video/') ? (
-                        <video src={item.url} muted playsInline />
-                      ) : (
-                        <img src={item.url} alt={`Selected slide ${idx + 1}`} />
-                      )}
-                      <button
-                        type="button"
-                        className="mm-preview-remove"
-                        onClick={() => handleRemoveFile(idx)}
-                        aria-label={`Remove item ${idx + 1}`}
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
+                <div className="mm-preview-section">
+                  {mediaType === 'photos' && previewUrls.length > 1 ? (
+                    <p className="mm-reorder-hint">
+                      Slide 1 is your cover photo. Use arrows to reorder slides.
+                    </p>
+                  ) : null}
+                  <div className="mm-preview-grid">
+                    {previewUrls.map((item, idx) => (
+                      <div key={`${item.name}-${idx}`} className="mm-preview-thumb">
+                        {item.type.startsWith('video/') ? (
+                          <video src={item.url} muted playsInline />
+                        ) : (
+                          <img src={item.url} alt={`Selected slide ${idx + 1}`} />
+                        )}
+                        <span className="mm-preview-index ls-mono">
+                          {idx === 0 && mediaType === 'photos' ? 'Cover' : idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          className="mm-preview-remove"
+                          onClick={() => handleRemoveFile(idx)}
+                          aria-label={`Remove item ${idx + 1}`}
+                        >
+                          <X size={13} aria-hidden="true" />
+                        </button>
+                        {mediaType === 'photos' && previewUrls.length > 1 ? (
+                          <div className="mm-preview-order-controls">
+                            <button
+                              type="button"
+                              className="mm-order-arrow"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveFile(idx, idx - 1)}
+                              aria-label={`Move photo ${idx + 1} left`}
+                            >
+                              <ChevronLeft size={13} aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              className="mm-order-arrow"
+                              disabled={idx === previewUrls.length - 1}
+                              onClick={() => handleMoveFile(idx, idx + 1)}
+                              aria-label={`Move photo ${idx + 1} right`}
+                            >
+                              <ChevronRight size={13} aria-hidden="true" />
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               ) : null}
             </>
           ) : (
             <div className="mm-form-stack">
-              {/* Live Instagram-style Cover Preview with Audio Overlay */}
+              {/* Live Instagram-style Multi-Slide Preview with Audio Overlay */}
               {previewUrls.length > 0 ? (
                 <div className="mm-composer-hero-preview">
-                  {previewUrls[0].type.startsWith('video/') ? (
-                    <video src={previewUrls[0].url} muted playsInline loop autoPlay />
+                  {previewUrls[Math.min(previewSlideIdx, previewUrls.length - 1)].type.startsWith('video/') ? (
+                    <video
+                      src={previewUrls[Math.min(previewSlideIdx, previewUrls.length - 1)].url}
+                      muted
+                      playsInline
+                      loop
+                      autoPlay
+                    />
                   ) : (
                     <img
-                      src={previewUrls[0].url}
-                      alt="Post cover preview"
+                      src={previewUrls[Math.min(previewSlideIdx, previewUrls.length - 1)].url}
+                      alt={`Post slide ${previewSlideIdx + 1} preview`}
                       className={previewingTrackId ? 'is-breathing' : ''}
                     />
                   )}
                   <div className="mm-composer-hero-scrim" aria-hidden="true" />
                   <div className="mm-composer-hero-top">
                     {mediaType === 'photos' && previewUrls.length > 1
-                      ? `${previewUrls.length} slides`
+                      ? `${Math.min(previewSlideIdx, previewUrls.length - 1) + 1}/${previewUrls.length}`
                       : mediaType === 'video'
                         ? 'Video clip'
                         : 'Photo post'}
                   </div>
+                  {mediaType === 'photos' && previewUrls.length > 1 ? (
+                    <>
+                      {previewSlideIdx > 0 ? (
+                        <button
+                          type="button"
+                          className="ig-carousel-arrow is-prev"
+                          onClick={() => setPreviewSlideIdx((i) => Math.max(0, i - 1))}
+                          aria-label="Preview previous slide"
+                        >
+                          <ChevronLeft size={16} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      {previewSlideIdx < previewUrls.length - 1 ? (
+                        <button
+                          type="button"
+                          className="ig-carousel-arrow is-next"
+                          onClick={() => setPreviewSlideIdx((i) => Math.min(previewUrls.length - 1, i + 1))}
+                          aria-label="Preview next slide"
+                        >
+                          <ChevronRight size={16} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      <div className="ig-detail-dots" aria-hidden="true">
+                        {previewUrls.map((_, i) => (
+                          <span
+                            key={i}
+                            className={`ig-dot ${i === previewSlideIdx ? 'is-active' : ''}`}
+                          />
+                        ))}
+                      </div>
+                    </>
+                  ) : null}
                   {selectedTrack ? (
                     <button
                       type="button"
@@ -557,14 +667,13 @@ export function MomentComposerSheet({
               ) : null}
 
               <label className="mm-field">
-                <span>Title</span>
+                <span>Title (optional — auto-filled from caption)</span>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   maxLength={MOMENT_LIMITS.titleMaxLength}
                   placeholder="e.g. Friday Evening Worship"
-                  required
                 />
               </label>
 

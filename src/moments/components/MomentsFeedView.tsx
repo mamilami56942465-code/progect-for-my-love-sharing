@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Camera,
   Archive,
   Bookmark,
   CheckCircle2,
@@ -11,6 +12,8 @@ import {
   Heart,
   HeartHandshake,
   Home,
+  Layers,
+  Loader2,
   MessageCircle,
   MoreHorizontal,
   Music2,
@@ -81,8 +84,8 @@ import {
   subscribeToPublishedMoments,
   toggleMomentBookmarkInCloud,
   toggleMomentReactionInCloud,
+  wipeAllMomentsAndStoriesByLeader,
 } from '../repository'
-import { buildShowcaseMoments } from '../seedShowcase'
 import { groupStoriesByAuthor, loadActiveStories } from '../storiesRepository'
 import {
   MOMENT_CATEGORIES,
@@ -99,9 +102,11 @@ import {
 import { AudioPageSheet } from './AudioPageSheet'
 import { ClassicalPlaylistSheet } from './ClassicalPlaylistSheet'
 import { CommentsSheet } from './CommentsSheet'
-import { InstagramPostCard } from './InstagramPostCard'
+import { InstagramPostCard, InstagramPostSkeleton } from './InstagramPostCard'
 import { LiveStoryViewerModal } from './LiveStoryViewerModal'
 import { MomentComposerSheet } from './MomentComposerSheet'
+import { PostDetailModal } from './PostDetailModal'
+import { ProfileView } from './ProfileView'
 import { StoryArchiveSheet } from './StoryArchiveSheet'
 import { StoryComposerModal } from './StoryComposerModal'
 import { StoryViewerModal } from './StoryViewerModal'
@@ -339,12 +344,10 @@ export function MomentsFeedView({
     total: number
   } | null>(null)
   const [taste, setTaste] = useState<LocalTasteProfile>(() => loadLocalTasteProfile())
-  const [showcaseMoments, setShowcaseMoments] = useState<MomentRecord[]>(() => buildShowcaseMoments())
   const [mountNowMs] = useState(() => Date.now())
-  const [queue, setQueue] = useState<RankedMomentEntry[]>(() => {
-    const initialPool = [...localDrafts, ...showcaseMoments.filter((s) => !localDrafts.some((d) => d.id === s.id))]
-    return rankFeedWithMMRAndFairness(initialPool, taste, { viewerFamilyLabel, nowMs: mountNowMs })
-  })
+  const [queue, setQueue] = useState<RankedMomentEntry[]>(() =>
+    rankFeedWithMMRAndFairness(localDrafts, taste, { viewerFamilyLabel, nowMs: mountNowMs }),
+  )
   const [activeIndex, setActiveIndex] = useState(0)
   const [slideMap, setSlideMap] = useState<Record<string, number>>({})
   const [muted, setMuted] = useState(true)
@@ -355,6 +358,10 @@ export function MomentsFeedView({
   const [reportReason, setReportReason] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<MomentRecord | null>(null)
   const [deletingMoment, setDeletingMoment] = useState(false)
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+  const [resetConfirmText, setResetConfirmText] = useState('')
+  const [resettingFeed, setResettingFeed] = useState(false)
+  const [resetProgressLabel, setResetProgressLabel] = useState('')
   const [composerOpen, setComposerOpen] = useState(false)
   const [composerInitialTrackId, setComposerInitialTrackId] = useState<string | null>(null)
   const [storyViewerIndex, setStoryViewerIndex] = useState<number | null>(null)
@@ -364,6 +371,11 @@ export function MomentsFeedView({
   const [liveStoryViewerGroupIdx, setLiveStoryViewerGroupIdx] = useState<number | null>(null)
   const [storyArchiveOpen, setStoryArchiveOpen] = useState(false)
   const [commentsTarget, setCommentsTarget] = useState<MomentRecord | null>(null)
+  const [detailTarget, setDetailTarget] = useState<MomentRecord | null>(null)
+  const [viewingProfile, setViewingProfile] = useState<{
+    authorName: string
+    familyLabel: string
+  } | null>(null)
   const [audioPageTrackId, setAudioPageTrackId] = useState<string | null>(null)
   const [toast, setToast] = useState('')
 
@@ -426,14 +438,9 @@ export function MomentsFeedView({
         loadUserSavedMomentIdsFromCloud(),
         loadClassicalTracksFromCloud(),
       ])
-      setCloudMoments((prev) => {
-        const byId = new Map<string, MomentRecord>()
-        for (const m of pool) byId.set(m.id, m)
-        for (const m of prev) {
-          if (!byId.has(m.id) && m.status === 'published') byId.set(m.id, m)
-        }
-        return Array.from(byId.values()).sort((a, b) => b.createdAtMs - a.createdAtMs)
-      })
+      setCloudMoments(
+        [...pool].sort((a, b) => b.createdAtMs - a.createdAtMs),
+      )
       setCloudLoadError(null)
       if (cloudTracks.length > 0) {
         setCustomTracks((prev) => {
@@ -463,19 +470,8 @@ export function MomentsFeedView({
 
     const unsubscribe = subscribeToPublishedMoments(
       (liveMoments) => {
-        setCloudMoments((prev) => {
-          const byId = new Map<string, MomentRecord>()
-          for (const m of liveMoments) byId.set(m.id, m)
-          // Keep evergreen items outside the latest-25 live window
-          for (const m of prev) {
-            if (!byId.has(m.id) && !m.id.startsWith('local-') && !m.id.startsWith('showcase-')) {
-              if (liveMoments.length === 0 || m.saveCount > 0) {
-                byId.set(m.id, m)
-              }
-            }
-          }
-          return Array.from(byId.values()).sort((a, b) => b.createdAtMs - a.createdAtMs)
-        })
+        // Trust the live snapshot so deletions and clean-slate resets reflect immediately on every device
+        setCloudMoments(liveMoments)
         setCloudLoadError(null)
         setLoadingCloud(false)
       },
@@ -697,15 +693,8 @@ export function MomentsFeedView({
     for (const m of localDrafts) {
       if (!byId.has(m.id)) byId.set(m.id, m)
     }
-    // Starter previews appear ONLY after cloud check finishes with zero real posts.
-    // As soon as the team publishes even 1 real moment, live team media takes over completely.
-    if (!loadingCloud && cloudMoments.length === 0) {
-      for (const m of showcaseMoments) {
-        if (!byId.has(m.id)) byId.set(m.id, m)
-      }
-    }
     return Array.from(byId.values())
-  }, [cloudMoments, localDrafts, showcaseMoments, loadingCloud])
+  }, [cloudMoments, localDrafts])
 
   const viewerContext = useMemo(
     () => ({ viewerFamilyLabel, nowMs: mountNowMs }),
@@ -929,7 +918,7 @@ export function MomentsFeedView({
       m.id === momentId ? { ...m, [field]: Math.max(0, m[field] + delta) } : m
     setCloudMoments((prev) => prev.map(updater))
     setLocalDrafts((prev) => prev.map(updater))
-    setShowcaseMoments((prev) => prev.map(updater))
+    setDetailTarget((curr) => (curr && curr.id === momentId ? updater(curr) : curr))
     setQueue((prev) =>
       prev.map((e) => (e.moment.id === momentId ? { ...e, moment: updater(e.moment) } : e)),
     )
@@ -1071,7 +1060,7 @@ export function MomentsFeedView({
   const handleConfirmLeaderDelete = async () => {
     if (!deleteTarget || deletingMoment) return
     const target = deleteTarget
-    if (!isLeader || target.isShowcase || target.id.startsWith('local-')) {
+    if (!isLeader || target.id.startsWith('local-')) {
       setDeleteTarget(null)
       return
     }
@@ -1080,14 +1069,46 @@ export function MomentsFeedView({
       await deleteMomentByLeader(target)
       setCloudMoments((prev) => prev.filter((m) => m.id !== target.id))
       setQueue((prev) => prev.filter((e) => e.moment.id !== target.id))
+      setDetailTarget((curr) => (curr?.id === target.id ? null : curr))
       setDeleteTarget(null)
       showToast('Post permanently deleted.')
-    } catch {
-      showToast('Could not delete post right now.')
+    } catch (err) {
+      showToast(extractUserFacingError(err))
     } finally {
       setDeletingMoment(false)
     }
   }
+
+  const handleConfirmCleanSlateReset = async () => {
+    if (!isLeader || resettingFeed || resetConfirmText.trim().toUpperCase() !== 'RESET') return
+    setResettingFeed(true)
+    setResetProgressLabel('Starting clean-slate reset…')
+    try {
+      const summary = await wipeAllMomentsAndStoriesByLeader((lbl) => setResetProgressLabel(lbl))
+      setCloudMoments([])
+      setLocalDrafts([])
+      setLiveStories([])
+      setQueue([])
+      setDetailTarget(null)
+      setResetDialogOpen(false)
+      setResetConfirmText('')
+      setResetProgressLabel('')
+      showToast(
+        `Reset complete: cleared ${summary.momentsDeleted} post${summary.momentsDeleted === 1 ? '' : 's'} & ${summary.storiesDeleted} stor${summary.storiesDeleted === 1 ? 'y' : 'ies'}.`,
+      )
+    } catch (err) {
+      showToast(extractUserFacingError(err))
+    } finally {
+      setResettingFeed(false)
+      setResetProgressLabel('')
+    }
+  }
+
+  const handleOpenAuthorProfile = useCallback((authorName: string, familyLabel: string) => {
+    setViewingProfile({ authorName, familyLabel })
+    setSurface('profile')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }, [])
 
   const handleResetFeedPreferences = () => {
     setMenuOpenId(null)
@@ -1444,6 +1465,18 @@ export function MomentsFeedView({
               <Music2 size={22} strokeWidth={isMusicPlaying ? 2.3 : 1.85} aria-hidden="true" />
               <span>Songs</span>
             </button>
+            <button
+              type="button"
+              className={`ig-rail-link ${surface === 'profile' ? 'is-active' : ''}`}
+              aria-current={surface === 'profile' ? 'page' : undefined}
+              onClick={() => {
+                setViewingProfile(null)
+                setSurface('profile')
+              }}
+            >
+              <UserCircle size={22} strokeWidth={surface === 'profile' ? 2.3 : 1.85} aria-hidden="true" />
+              <span>Profile</span>
+            </button>
           </nav>
 
           <div className="ig-rail-bottom">
@@ -1701,30 +1734,40 @@ export function MomentsFeedView({
               </div>
             ) : null}
 
-            {!loadingCloud && cloudMoments.length === 0 ? (
-              <div className="ig-preview-notice" role="status">
-                Sample preview feed shown until the first shared moment is published to the cloud.
+            {loadingCloud && homeFeedEntries.length === 0 ? (
+              <div className="ig-post-list" aria-busy="true" aria-label="Loading posts">
+                <InstagramPostSkeleton />
+                <InstagramPostSkeleton />
               </div>
-            ) : null}
-
-            {homeFeedEntries.length === 0 ? (
-              <div className="mm-empty-card">
-                <p>No moments shared for {familyFilter} yet.</p>
+            ) : homeFeedEntries.length === 0 ? (
+              <div className="ig-empty-state">
+                <div className="ig-empty-icon-ring" aria-hidden="true">
+                  <Camera size={32} strokeWidth={1.5} />
+                </div>
+                <h2>{familyFilter === 'all' ? 'No posts yet' : `No posts for ${familyFilter}`}</h2>
+                <p>
+                  {familyFilter === 'all'
+                    ? 'When you share a photo or multi-photo moment, it will appear here for everyone in real time.'
+                    : 'Try viewing all families or share the first post for this group.'}
+                </p>
                 <div className="ig-empty-actions">
                   <button
                     type="button"
                     className="mm-btn-primary"
                     onClick={() => setComposerOpen(true)}
                   >
-                    Share first moment
+                    <Plus size={16} aria-hidden="true" />
+                    <span>{familyFilter === 'all' ? 'Create first post' : 'Create post'}</span>
                   </button>
-                  <button
-                    type="button"
-                    className="mm-btn-secondary"
-                    onClick={() => setFamilyFilter('all')}
-                  >
-                    Show all team
-                  </button>
+                  {familyFilter !== 'all' ? (
+                    <button
+                      type="button"
+                      className="mm-btn-secondary"
+                      onClick={() => setFamilyFilter('all')}
+                    >
+                      Show all team
+                    </button>
+                  ) : null}
                 </div>
               </div>
             ) : (
@@ -1746,6 +1789,7 @@ export function MomentsFeedView({
                       onCopyLink={(target) => void handleCopyMomentLink(target)}
                       onOpenInReels={handleOpenMomentInReel}
                       onSelectFamily={handleSelectFamilyShortcut}
+                      onOpenAuthorProfile={handleOpenAuthorProfile}
                       onShowLess={handleShowLess}
                       onReport={(target) => {
                         setReportTarget(target)
@@ -1773,8 +1817,8 @@ export function MomentsFeedView({
                   <CheckCircle2 size={28} strokeWidth={1.7} aria-hidden="true" />
                   <h2>You’re all caught up</h2>
                   <p>
-                    You’ve seen every recent memory from your Love Sharing team. Watch in full-screen
-                    Reels or add a photo from this week’s gathering.
+                    You’ve seen every recent post from your Love Sharing team. Watch in Reels or
+                    share a new photo moment.
                   </p>
                   <div className="ig-empty-actions">
                     <button
@@ -1782,7 +1826,7 @@ export function MomentsFeedView({
                       className="mm-btn-primary"
                       onClick={() => setComposerOpen(true)}
                     >
-                      Share a Moment
+                      Create post
                     </button>
                     <button
                       type="button"
@@ -1945,7 +1989,7 @@ export function MomentsFeedView({
                 className="ig-clear-link"
                 onClick={handleResetFeedPreferences}
               >
-                Reset feed
+                Reset preferences
               </button>
             </div>
           </aside>
@@ -2554,13 +2598,52 @@ export function MomentsFeedView({
             </div>
           )}
         </main>
+      ) : surface === 'profile' ? (
+        <ProfileView
+          profileName={viewingProfile ? viewingProfile.authorName : viewerDisplayName || 'Love Sharing'}
+          profileSublabel={
+            viewingProfile
+              ? viewingProfile.familyLabel
+              : viewerFamilyLabel || (isLeader ? 'Team Leader' : canPublishToCloud ? 'Verified Member' : 'Community Feed')
+          }
+          isOwnProfile={!viewingProfile}
+          isSignedIn={canPublishToCloud}
+          isLeader={isLeader}
+          posts={
+            viewingProfile
+              ? allCandidates.filter(
+                  (m) =>
+                    m.status === 'published' &&
+                    m.authorDisplayName.trim().toLowerCase() === viewingProfile.authorName.trim().toLowerCase(),
+                )
+              : currentUid
+                ? allCandidates.filter((m) => m.status === 'published' && (m.authorUid === currentUid || m.id.startsWith('local-')))
+                : allCandidates.filter((m) => m.status === 'published')
+          }
+          savedPosts={savedMoments}
+          onBack={() => {
+            setViewingProfile(null)
+            setSurface('home')
+          }}
+          onSelectPost={(m) => setDetailTarget(m)}
+          onCreatePost={() => setComposerOpen(true)}
+          onOpenPortal={onOpenPortal}
+          onOpenLeaderReset={
+            isLeader
+              ? () => {
+                  setResetConfirmText('')
+                  setResetDialogOpen(true)
+                }
+              : undefined
+          }
+        />
       ) : (
         <main className="mm-grid-page ig-surface-page">
           <div className="mm-grid-head">
             <div>
-              <h1 className="mm-grid-title">Saved Moments</h1>
+              <h1 className="mm-grid-title">Saved Posts</h1>
               <p className="mm-grid-sub">
-                Memories and testimonies you bookmarked to revisit anytime.
+                Photos and moments you bookmarked to revisit anytime.
               </p>
             </div>
             <button
@@ -2573,41 +2656,46 @@ export function MomentsFeedView({
           </div>
 
           {savedMoments.length === 0 ? (
-            <div className="mm-empty-card">
-              <p>You haven’t saved any moments yet. Tap the bookmark icon on any post to keep it here.</p>
+            <div className="ig-empty-state">
+              <div className="ig-empty-icon-ring" aria-hidden="true">
+                <Bookmark size={28} strokeWidth={1.5} />
+              </div>
+              <h2>No saved posts yet</h2>
+              <p>Tap the bookmark icon on any post to keep it here.</p>
               <button
                 type="button"
                 className="mm-btn-primary"
                 onClick={() => setSurface('home')}
               >
-                Browse Team Feed
+                Browse Feed
               </button>
             </div>
           ) : (
-            <div className="mm-explore-grid">
+            <div className="ig-square-grid">
               {savedMoments.map((m) => {
                 const cover = m.mediaItems[0]
                 return (
                   <button
                     key={m.id}
                     type="button"
-                    className="mm-grid-card"
-                    onClick={() => handleOpenMomentInReel(m.id)}
+                    className="ig-square-tile"
+                    onClick={() => setDetailTarget(m)}
+                    aria-label={`Open ${m.title}`}
                   >
-                    <div className="mm-grid-media">
-                      <img
-                        src={cover?.posterUrl || cover?.url}
-                        alt={m.title}
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="mm-grid-scrim" aria-hidden="true" />
-                      <div className="mm-grid-overlay">
-                        <p className="mm-grid-kicker">
-                          {MOMENT_CATEGORY_MAP[m.category].label} · {m.eventDate}
-                        </p>
-                        <strong>{m.title}</strong>
-                        <span className="ls-mono">{m.authorDisplayName}</span>
-                      </div>
+                    <img
+                      src={cover?.posterUrl || cover?.url}
+                      alt={m.title}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
+                    {m.mediaItems.length > 1 ? (
+                      <span className="ig-tile-badge" aria-label={`${m.mediaItems.length} photos`}>
+                        <Layers size={15} strokeWidth={2.2} aria-hidden="true" />
+                      </span>
+                    ) : null}
+                    <div className="ig-tile-hover-overlay" aria-hidden="true">
+                      <span className="ls-mono">♥ {m.loveCount}</span>
+                      <span className="ls-mono">· {m.commentCount ?? 0}</span>
                     </div>
                   </button>
                 )
@@ -2647,6 +2735,18 @@ export function MomentsFeedView({
 
         <button
           type="button"
+          className="mm-bnav-btn mm-bnav-post"
+          onClick={() => setComposerOpen(true)}
+          aria-label="Create a new post"
+        >
+          <span className="mm-bnav-plus">
+            <Plus size={19} strokeWidth={2.4} aria-hidden="true" />
+          </span>
+          <span>Create</span>
+        </button>
+
+        <button
+          type="button"
           className={`mm-bnav-btn ${isReelSurface ? 'is-active' : ''}`}
           aria-current={isReelSurface ? 'page' : undefined}
           onClick={() => {
@@ -2660,24 +2760,15 @@ export function MomentsFeedView({
 
         <button
           type="button"
-          className="mm-bnav-btn mm-bnav-post"
-          onClick={() => setComposerOpen(true)}
-          aria-label="Post a new moment"
+          className={`mm-bnav-btn ${surface === 'profile' ? 'is-active' : ''}`}
+          aria-current={surface === 'profile' ? 'page' : undefined}
+          onClick={() => {
+            setViewingProfile(null)
+            setSurface('profile')
+          }}
         >
-          <span className="mm-bnav-plus">
-            <Plus size={19} strokeWidth={2.4} aria-hidden="true" />
-          </span>
-          <span>Post</span>
-        </button>
-
-        <button
-          type="button"
-          className={`mm-bnav-btn ${surface === 'saved' ? 'is-active' : ''}`}
-          aria-current={surface === 'saved' ? 'page' : undefined}
-          onClick={() => setSurface('saved')}
-        >
-          <Bookmark size={21} strokeWidth={surface === 'saved' ? 2.3 : 1.9} aria-hidden="true" />
-          <span>Saved</span>
+          <UserCircle size={21} strokeWidth={surface === 'profile' ? 2.3 : 1.9} aria-hidden="true" />
+          <span>Profile</span>
         </button>
       </nav>
 
@@ -2996,6 +3087,96 @@ export function MomentsFeedView({
                 disabled={deletingMoment}
               >
                 {deletingMoment ? 'Deleting…' : 'Delete Permanently'}
+              </button>
+            </footer>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Post Detail Modal (opened from Profile or Saved square grids) */}
+      <PostDetailModal
+        moment={detailTarget}
+        loveActive={Boolean(detailTarget && taste.reactedLoveIds.includes(detailTarget.id))}
+        amenActive={Boolean(detailTarget && taste.reactedAmenIds.includes(detailTarget.id))}
+        savedActive={Boolean(detailTarget && taste.savedIds.includes(detailTarget.id))}
+        isLeader={isLeader}
+        onClose={() => setDetailTarget(null)}
+        onReaction={handleReaction}
+        onToggleBookmark={handleToggleBookmark}
+        onCopyLink={(target) => void handleCopyMomentLink(target)}
+        onOpenComments={(target) => setCommentsTarget(target)}
+        onOpenInReels={handleOpenMomentInReel}
+        onLeaderDelete={(target) => setDeleteTarget(target)}
+      />
+
+      {/* Leader-Only Clean-Slate Reset Confirmation Dialog */}
+      {resetDialogOpen && isLeader ? (
+        <div
+          className="mm-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mm-feed-reset-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !resettingFeed) setResetDialogOpen(false)
+          }}
+        >
+          <div className="mm-sheet mm-sheet-compact">
+            <div className="mm-sheet-handle" aria-hidden="true" />
+            <header className="mm-sheet-header">
+              <div>
+                <h2 id="mm-feed-reset-title" className="mm-sheet-title">
+                  Clean-slate feed reset
+                </h2>
+                <p className="mm-sheet-sub">Leader-only permanent wipe</p>
+              </div>
+              <button
+                type="button"
+                className="mm-icon-btn-light"
+                onClick={() => setResetDialogOpen(false)}
+                aria-label="Cancel reset"
+                disabled={resettingFeed}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </header>
+            <div className="mm-sheet-body">
+              <p className="mm-confirm-copy">
+                This permanently deletes all cloud posts, photos, comments, reactions, 24-hour
+                stories, and reports, and clears cached local drafts on this device.
+              </p>
+              <label className="mm-field">
+                <span>Type RESET to confirm</span>
+                <input
+                  type="text"
+                  value={resetConfirmText}
+                  onChange={(e) => setResetConfirmText(e.target.value)}
+                  placeholder="RESET"
+                  disabled={resettingFeed}
+                  autoComplete="off"
+                />
+              </label>
+              {resetProgressLabel ? (
+                <p className="ls-muted-sm">
+                  <Loader2 size={14} className="mm-spin" aria-hidden="true" /> {resetProgressLabel}
+                </p>
+              ) : null}
+            </div>
+            <footer className="mm-sheet-footer">
+              <button
+                type="button"
+                className="mm-btn-secondary"
+                onClick={() => setResetDialogOpen(false)}
+                disabled={resettingFeed}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="mm-btn-danger"
+                onClick={() => void handleConfirmCleanSlateReset()}
+                disabled={resettingFeed || resetConfirmText.trim().toUpperCase() !== 'RESET'}
+              >
+                {resettingFeed ? 'Resetting…' : 'Wipe All Posts & Stories'}
               </button>
             </footer>
           </div>

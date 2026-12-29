@@ -176,3 +176,16 @@ export async function saveCachedMomentMediaSlides(
   }
 }
 
+export async function clearAllDeviceMediaCaches(): Promise<void> {
+  inMemoryFsSlides.clear()
+  releaseCachedObjectUrls()
+  if (typeof window === 'undefined' || !('caches' in window)) return
+  try {
+    await Promise.allSettled([
+      window.caches.delete(CACHE_NAME),
+      window.caches.delete(FS_MEDIA_CACHE_NAME),
+    ])
+  } catch {
+    // Ignore Cache API denials
+  }
+}

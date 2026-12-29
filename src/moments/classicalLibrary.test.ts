@@ -8,7 +8,6 @@ import {
   resolveTrackById,
   type ClassicalTrack,
 } from './classicalLibrary'
-import { buildShowcaseMoments } from './seedShowcase'
 import { formatBytesLabel } from './mediaUtils'
 import { isCacheableRemoteVideo } from './localMediaCache'
 import { MOMENT_LIMITS } from './types'
@@ -28,17 +27,6 @@ describe('Classical & Ethiopian Qenet background music library', () => {
       expect(tr.rightsConfirmed).toBe(true)
     }
     expect(AMHARIC_SUBMISSION_TEMPLATES.length).toBeGreaterThanOrEqual(4)
-  })
-
-  it('pairs every starter showcase moment with a valid built-in classical track', () => {
-    const showcases = buildShowcaseMoments()
-    expect(showcases.length).toBe(6)
-    for (const m of showcases) {
-      expect(m.bgTrackId).toBeTruthy()
-      const track = resolveTrackById(m.bgTrackId)
-      expect(track).not.toBeNull()
-      expect(track?.title).toBe(m.bgTrackTitle)
-    }
   })
 
   it('blocks unsafe javascript: and http: URLs when resolving custom tracks', () => {

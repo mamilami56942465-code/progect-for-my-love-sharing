@@ -48,9 +48,34 @@ interface InstagramPostCardProps {
   onToggleTrack?: (trackId: string, startSec?: number | null, durationSec?: number | null) => void
   onOpenComments?: (moment: MomentRecord) => void
   onOpenAudioPage?: (trackId: string) => void
+  onOpenAuthorProfile?: (authorName: string, familyLabel: string) => void
   onPublishLocalDraft?: (moment: MomentRecord) => void
   onDeleteLocalDraft?: (momentId: string) => void
   uploadingDraft?: boolean
+}
+
+export function InstagramPostSkeleton() {
+  return (
+    <article className="ig-card ig-skeleton-card" aria-hidden="true">
+      <div className="ig-card-head">
+        <span className="ig-skel ig-skel-avatar" />
+        <div className="ig-skel-meta">
+          <span className="ig-skel ig-skel-line is-short" />
+          <span className="ig-skel ig-skel-line is-tiny" />
+        </div>
+      </div>
+      <div className="ig-skel ig-skel-media" />
+      <div className="ig-card-body">
+        <div className="ig-skel-actions">
+          <span className="ig-skel ig-skel-dot" />
+          <span className="ig-skel ig-skel-dot" />
+          <span className="ig-skel ig-skel-dot" />
+        </div>
+        <span className="ig-skel ig-skel-line is-med" />
+        <span className="ig-skel ig-skel-line is-full" />
+      </div>
+    </article>
+  )
 }
 
 const AVATAR_TONES = [
@@ -103,6 +128,7 @@ export function InstagramPostCard({
   onToggleTrack,
   onOpenComments,
   onOpenAudioPage,
+  onOpenAuthorProfile,
   onPublishLocalDraft,
   onDeleteLocalDraft,
   uploadingDraft = false,
@@ -247,15 +273,29 @@ export function InstagramPostCard({
           type="button"
           className="ig-avatar"
           style={{ background: tone.bg, color: tone.fg }}
-          onClick={() => onSelectFamily(moment.familyLabel)}
-          aria-label={`Filter feed to ${moment.familyLabel}`}
+          onClick={() =>
+            onOpenAuthorProfile
+              ? onOpenAuthorProfile(moment.authorDisplayName, moment.familyLabel)
+              : onSelectFamily(moment.familyLabel)
+          }
+          aria-label={`View ${moment.authorDisplayName}'s profile`}
         >
           {initials}
         </button>
 
         <div className="ig-card-meta">
           <div className="ig-card-author-row">
-            <span className="ig-author-name">{moment.authorDisplayName}</span>
+            <button
+              type="button"
+              className="ig-author-name ig-author-btn"
+              onClick={() =>
+                onOpenAuthorProfile
+                  ? onOpenAuthorProfile(moment.authorDisplayName, moment.familyLabel)
+                  : onSelectFamily(moment.familyLabel)
+              }
+            >
+              {moment.authorDisplayName}
+            </button>
             <span className="ig-dot-sep" aria-hidden="true">·</span>
             <span className="ig-time">{relativeTime}</span>
           </div>
@@ -684,7 +724,8 @@ export function InstagramPostCard({
       <div className="ig-card-body">
         <p className="ig-counts-line">
           <span className="ls-mono">
-            {compactCount(moment.loveCount)} loves · {compactCount(moment.amenCount)} amens
+            {compactCount(moment.loveCount)} {moment.loveCount === 1 ? 'like' : 'likes'} ·{' '}
+            {compactCount(moment.amenCount)} {moment.amenCount === 1 ? 'amen' : 'amens'}
           </span>
           {moment.saveCount > 0 ? (
             <span className="ig-muted-stat ls-mono"> · {compactCount(moment.saveCount)} saved</span>

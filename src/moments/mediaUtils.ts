@@ -22,6 +22,62 @@ const VALID_CATEGORIES = new Set<MomentCategory>([
 ])
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+const SAFE_DATA_IMAGE_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/
+
+export function isValidFirestoreImageDataUrl(url: string): boolean {
+  if (typeof url !== 'string' || url.length < 30 || url.length > 220_000) return false
+  if (
+    !(
+      url.startsWith('data:image/webp;base64,') ||
+      url.startsWith('data:image/jpeg;base64,') ||
+      url.startsWith('data:image/png;base64,')
+    )
+  ) {
+    return false
+  }
+  return SAFE_DATA_IMAGE_RE.test(url)
+}
+
+/**
+ * Pure helper for calculating a safe per-slide base64 byte budget so 1–8 photos
+ * always stay comfortably beneath Firestore's 780 KB rule cap (and 1 MB hard limit).
+ */
+export function computePerSlideByteBudget(fileCount: number, totalBudgetBytes = 700_000): number {
+  const safeCount = Math.max(1, Math.min(MOMENT_LIMITS.maxMediaItems, Math.floor(fileCount)))
+  const perSlide = Math.floor(totalBudgetBytes / safeCount)
+  return Math.max(55_000, Math.min(185_000, perSlide))
+}
+
+/**
+ * Derives a concise title from a caption when a user posts Instagram-style
+ * with just a caption and no separate headline.
+ */
+export function deriveTitleFromCaption(caption: string, fallback = 'Fellowship Moment'): string {
+  const clean = caption.trim().replace(/\s+/g, ' ')
+  if (!clean) return fallback
+  const firstLine = clean.split(/[.!?\n]/)[0]?.trim() || clean
+  if (firstLine.length <= 64) return firstLine
+  return `${firstLine.slice(0, 61).trimEnd()}…`
+}
+
+/**
+ * Pure reorder helper for multi-photo composer preview arrays.
+ */
+export function reorderItems<T>(items: ReadonlyArray<T>, fromIndex: number, toIndex: number): T[] {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= items.length ||
+    toIndex >= items.length ||
+    fromIndex === toIndex
+  ) {
+    return [...items]
+  }
+  const next = [...items]
+  const [moved] = next.splice(fromIndex, 1)
+  next.splice(toIndex, 0, moved)
+  return next
+}
 
 export function isValidIsoCalendarDate(dateStr: string): boolean {
   if (!ISO_DATE_RE.test(dateStr)) return false
@@ -166,6 +222,124 @@ export function parseFirestoreMediaRef(ref: string): { momentId: string; slideIn
   return { momentId, slideIndex }
 }
 
+export interface MomentMediaSlidePayloadLike {
+  dataUrl: string
+  width?: number | null
+  height?: number | null
+  contentType?: string
+}
+
+export interface MomentPayloadValidationInput {
+  momentId: string
+  authorUid: string
+  title: string
+  caption: string
+  category: string
+  eventDate: string
+  familyLabel: string
+  authorDisplayName: string
+  authorKind: string
+  mediaType: 'photos' | 'video'
+  mediaUrls: string[]
+  slides?: MomentMediaSlidePayloadLike[]
+  totalBytes?: number
+  bgTrackId?: string | null
+  bgTrackTitle?: string | null
+  bgTrackArtist?: string | null
+  bgTrackStartSec?: number | null
+  bgTrackDurationSec?: number | null
+}
+
+/**
+ * Pure pre-write validator mirroring firestore.rules (`isValidMoment` + `isValidMomentMedia`)
+ * so schema/size issues fail immediately with a crystal-clear actionable message instead of
+ * an opaque server permission-denied error.
+ */
+export function validateMomentFirestorePayloads(
+  input: MomentPayloadValidationInput,
+): MomentDraftValidationResult {
+  const errors: string[] = []
+  const idRe = /^[a-zA-Z0-9_-]{1,128}$/
+
+  if (!idRe.test(input.momentId)) errors.push('Invalid post ID format.')
+  if (!idRe.test(input.authorUid)) errors.push('Invalid signed-in account ID. Please sign in again.')
+  if (!input.title.trim() || input.title.length > MOMENT_LIMITS.titleMaxLength) {
+    errors.push(`Post title must be 1–${MOMENT_LIMITS.titleMaxLength} characters.`)
+  }
+  if (input.caption.length > MOMENT_LIMITS.captionMaxLength) {
+    errors.push(`Caption must be ${MOMENT_LIMITS.captionMaxLength} characters or less.`)
+  }
+  if (!VALID_CATEGORIES.has(input.category as MomentCategory)) {
+    errors.push('Invalid post category selected.')
+  }
+  if (!ISO_DATE_RE.test(input.eventDate) || !isValidIsoCalendarDate(input.eventDate)) {
+    errors.push('Invalid event date (expected YYYY-MM-DD).')
+  }
+  if (input.familyLabel.length > MOMENT_LIMITS.familyLabelMaxLength) {
+    errors.push(`Family label must be ${MOMENT_LIMITS.familyLabelMaxLength} characters or less.`)
+  }
+  if (!input.authorDisplayName.trim() || input.authorDisplayName.length > MOMENT_LIMITS.authorDisplayNameMaxLength) {
+    errors.push('Display name is required before publishing.')
+  }
+  if (!['leader', 'member', 'parent', 'portal'].includes(input.authorKind)) {
+    errors.push('Invalid author type.')
+  }
+  if (input.mediaUrls.length < 1 || input.mediaUrls.length > MOMENT_LIMITS.maxMediaItems) {
+    errors.push(`A post must contain between 1 and ${MOMENT_LIMITS.maxMediaItems} media items.`)
+  } else if (!isSafeMomentMediaUrl(input.mediaUrls[0])) {
+    errors.push('The first media item URL is invalid or unsafe.')
+  }
+
+  if (input.bgTrackId && !idRe.test(input.bgTrackId)) {
+    errors.push('Selected music track ID is invalid.')
+  }
+  if (input.bgTrackTitle && input.bgTrackTitle.length > 100) {
+    errors.push('Music title is too long (max 100 characters).')
+  }
+  if (input.bgTrackArtist && input.bgTrackArtist.length > 100) {
+    errors.push('Music artist is too long (max 100 characters).')
+  }
+  if (input.bgTrackStartSec != null && !Number.isInteger(input.bgTrackStartSec)) {
+    errors.push('Music start offset must be a whole number of seconds.')
+  }
+  if (input.bgTrackDurationSec != null && !Number.isInteger(input.bgTrackDurationSec)) {
+    errors.push('Music clip duration must be a whole number of seconds.')
+  }
+
+  if (input.slides && input.slides.length > 0) {
+    if (input.slides.length > MOMENT_LIMITS.maxMediaItems) {
+      errors.push(`Too many photos (${input.slides.length}). Maximum is ${MOMENT_LIMITS.maxMediaItems}.`)
+    }
+    let computedTotal = 0
+    input.slides.forEach((slide, idx) => {
+      if (!isValidFirestoreImageDataUrl(slide.dataUrl)) {
+        errors.push(`Photo ${idx + 1} could not be encoded cleanly (must be compressed WebP/JPEG/PNG under 220 KB).`)
+      }
+      computedTotal += slide.dataUrl.length
+      if (slide.width != null && (!Number.isInteger(slide.width) || slide.width < 1 || slide.width > 1200)) {
+        errors.push(`Photo ${idx + 1} has an invalid width (${String(slide.width)}).`)
+      }
+      if (slide.height != null && (!Number.isInteger(slide.height) || slide.height < 1 || slide.height > 1200)) {
+        errors.push(`Photo ${idx + 1} has an invalid height (${String(slide.height)}).`)
+      }
+      if (slide.contentType && !['image/webp', 'image/jpeg', 'image/png'].includes(slide.contentType)) {
+        errors.push(`Photo ${idx + 1} has an unsupported format (${slide.contentType}).`)
+      }
+    })
+    const reportedTotal = input.totalBytes ?? computedTotal
+    if (!Number.isInteger(reportedTotal) || reportedTotal <= 0 || reportedTotal > 780_000) {
+      errors.push(
+        `Combined photo size (${formatBytesLabel(reportedTotal)}) exceeds the 760 KB free-tier post limit. Try fewer photos.`,
+      )
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  }
+}
+
 function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -185,11 +359,24 @@ function encodeCanvasBlob(
   })
 }
 
+function normalizeDataUrlPrefix(
+  dataUrl: string,
+  blobType: string,
+): 'image/webp' | 'image/jpeg' | 'image/png' | null {
+  if (dataUrl.startsWith('data:image/webp;base64,')) return 'image/webp'
+  if (dataUrl.startsWith('data:image/jpeg;base64,')) return 'image/jpeg'
+  if (dataUrl.startsWith('data:image/png;base64,')) return 'image/png'
+  if (blobType === 'image/webp' || blobType === 'image/jpeg' || blobType === 'image/png') {
+    return blobType
+  }
+  return null
+}
+
 /**
  * Adaptive on-device photo compression for free zero-card Firestore photo storage.
- * Keeps every photo crisp on mobile screens (~50–120 KB) while strictly respecting
- * per-slide base64 budgets so multi-photo posts stay safely under Firestore's 1 MB doc limit
- * and load rapidly on metered Ethiopian mobile data.
+ * Guarantees valid WebP/JPEG data URLs and integer dimensions <= 1200px, and shrinks
+ * aggressively all the way to 220px/0.16 if needed so 6–8 detailed phone photos never
+ * overflow Firestore's 780 KB rule cap.
  */
 export async function compressImageForFirestore(
   file: File,
@@ -211,21 +398,25 @@ export async function compressImageForFirestore(
       el.src = objectUrl
     })
 
-    const dimensions = [840, 680, 560, 440, 360]
-    const qualities = [0.76, 0.64, 0.52, 0.4, 0.3, 0.24]
+    const dimensions = [840, 680, 560, 440, 360, 280, 220]
+    const qualities = [0.76, 0.62, 0.5, 0.38, 0.28, 0.2, 0.16]
+    const strictCap = Math.min(215_000, Math.max(40_000, maxBase64Bytes))
 
     let bestResult: FirestoreCompressedImageResult | null = null
 
     for (const maxEdge of dimensions) {
       const ratio = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight, 1))
-      const width = Math.max(1, Math.min(1200, Math.round(img.naturalWidth * ratio)))
-      const height = Math.max(1, Math.min(1200, Math.round(img.naturalHeight * ratio)))
+      const width = Math.max(1, Math.min(1200, Math.round((img.naturalWidth || 1) * ratio)))
+      const height = Math.max(1, Math.min(1200, Math.round((img.naturalHeight || 1) * ratio)))
 
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
       const ctx = canvas.getContext('2d')
       if (!ctx) throw new Error('Canvas is unavailable for image compression.')
+      // Fill white background so transparent PNGs compress cleanly to JPEG if WebP is unavailable
+      ctx.fillStyle = '#ffffff'
+      ctx.fillRect(0, 0, width, height)
       ctx.drawImage(img, 0, 0, width, height)
 
       for (const quality of qualities) {
@@ -234,13 +425,17 @@ export async function compressImageForFirestore(
           blob = await encodeCanvasBlob(canvas, 'image/jpeg', quality)
         }
         if (!blob || blob.size === 0) continue
-        const dataUrl = await blobToDataUrl(blob)
-        const contentType: 'image/webp' | 'image/jpeg' | 'image/png' =
-          blob.type === 'image/webp'
-            ? 'image/webp'
-            : blob.type === 'image/png'
-              ? 'image/png'
-              : 'image/jpeg'
+
+        let dataUrl = await blobToDataUrl(blob)
+        let contentType = normalizeDataUrlPrefix(dataUrl, blob.type)
+        // Guarantee strict JPEG fallback if browser emitted non-standard header
+        if (!contentType || !isValidFirestoreImageDataUrl(dataUrl)) {
+          const jpegBlob = await encodeCanvasBlob(canvas, 'image/jpeg', quality)
+          if (!jpegBlob || jpegBlob.size === 0) continue
+          dataUrl = await blobToDataUrl(jpegBlob)
+          contentType = normalizeDataUrlPrefix(dataUrl, jpegBlob.type)
+          if (!contentType || !dataUrl.startsWith('data:image/jpeg;base64,')) continue
+        }
 
         const candidate: FirestoreCompressedImageResult = {
           dataUrl,
@@ -253,16 +448,18 @@ export async function compressImageForFirestore(
         if (!bestResult || candidate.bytes < bestResult.bytes) {
           bestResult = candidate
         }
-        if (candidate.bytes <= maxBase64Bytes) {
+        if (candidate.bytes <= strictCap) {
           return candidate
         }
       }
     }
 
-    if (bestResult && bestResult.bytes <= 215_000) {
+    if (bestResult && bestResult.bytes <= 215_000 && isValidFirestoreImageDataUrl(bestResult.dataUrl)) {
       return bestResult
     }
-    throw new Error('This photo is too detailed to fit in free cloud storage. Try cropping it or picking fewer photos.')
+    throw new Error(
+      'This photo is too detailed to fit inside the free-tier post limit. Try cropping it or posting fewer photos at once.',
+    )
   } finally {
     URL.revokeObjectURL(objectUrl)
   }
@@ -293,14 +490,16 @@ export async function compressImageForMoment(
     })
 
     const ratio = Math.min(1, maxDimension / Math.max(img.naturalWidth, img.naturalHeight, 1))
-    const width = Math.max(1, Math.round(img.naturalWidth * ratio))
-    const height = Math.max(1, Math.round(img.naturalHeight * ratio))
+    const width = Math.max(1, Math.round((img.naturalWidth || 1) * ratio))
+    const height = Math.max(1, Math.round((img.naturalHeight || 1) * ratio))
 
     const canvas = document.createElement('canvas')
     canvas.width = width
     canvas.height = height
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('Canvas is unavailable for image compression.')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, width, height)
     ctx.drawImage(img, 0, 0, width, height)
 
     const preferredType = 'image/webp'
@@ -527,7 +726,6 @@ export async function compressVideoForMoment(
     }
 
     const canvasStream = canvas.captureStream(24)
-    // Preserve original video audio track when supported by browser
     const maybeCapture = video as HTMLVideoElement & { captureStream?: () => MediaStream }
     if (typeof maybeCapture.captureStream === 'function') {
       try {
@@ -608,7 +806,6 @@ export async function compressVideoForMoment(
       type: isMp4 ? 'video/mp4' : 'video/webm',
     })
 
-    // Keep whichever file is smaller
     if (resultFile.size > 0 && resultFile.size < originalBytes) {
       return {
         file: resultFile,
@@ -633,4 +830,3 @@ export async function compressVideoForMoment(
     URL.revokeObjectURL(objectUrl)
   }
 }
-

@@ -27,6 +27,7 @@ import { handleFirestoreError, OperationType } from '../firebase/errorHandler'
 import {
   compressImageForFirestore,
   compressVideoForMoment,
+  computePerSlideByteBudget,
   extractVideoPoster,
   formatBytesLabel,
   isSafeFirestoreMediaRef,
@@ -35,12 +36,15 @@ import {
   isValidIsoCalendarDate,
   parseFirestoreMediaRef,
   validateMomentDraft,
+  validateMomentFirestorePayloads,
 } from './mediaUtils'
 import {
+  clearAllDeviceMediaCaches,
   getCachedMomentMediaSlides,
   saveCachedMomentMediaSlides,
   type CachedMomentSlide,
 } from './localMediaCache'
+import { clearAllLocalMoments } from './localStore'
 import {
   AUDIO_LIMITS,
   isAcceptedAudioFile,
@@ -327,24 +331,51 @@ export function subscribeToPublishedMoments(
     limit(MOMENT_LIMITS.recentCandidatePoolLimit),
   )
   let active = true
+  let fallbackUnsub: (() => void) | null = null
+
+  const handleSnapshot = (snapshot: { docs: Array<{ id: string; data: () => unknown }> }) => {
+    const items = snapshot.docs
+      .map((docSnap) => mapDocToMoment(docSnap.id, docSnap.data() as Record<string, unknown>))
+      .filter((m) => m.mediaItems.length > 0)
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    if (items.length === 0) {
+      if (active) onData([])
+      return
+    }
+    void hydrateMomentsWithFirestoreMedia(items).then((hydrated) => {
+      if (active) onData(hydrated)
+    })
+  }
+
   const unsub = onSnapshot(
     liveQuery,
-    (snapshot) => {
-      const items = snapshot.docs
-        .map((docSnap) => mapDocToMoment(docSnap.id, docSnap.data() as Record<string, unknown>))
-        .filter((m) => m.mediaItems.length > 0)
-        .sort((a, b) => b.createdAtMs - a.createdAtMs)
-      void hydrateMomentsWithFirestoreMedia(items).then((hydrated) => {
-        if (active) onData(hydrated)
-      })
-    },
+    handleSnapshot,
     (err) => {
-      if (active) onError(err)
+      if (!active) return
+      const errCode =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code).toLowerCase()
+          : ''
+      if (errCode.includes('failed-precondition') && !fallbackUnsub) {
+        // Fallback non-composite listener guarantees instant cross-device sync
+        // even while the composite index is still building.
+        const simpleQuery = query(colRef, where('status', '==', 'published'), limit(60))
+        fallbackUnsub = onSnapshot(
+          simpleQuery,
+          handleSnapshot,
+          (fallbackErr) => {
+            if (active) onError(fallbackErr)
+          },
+        )
+        return
+      }
+      onError(err)
     },
   )
   return () => {
     active = false
     unsub()
+    if (fallbackUnsub) fallbackUnsub()
   }
 }
 
@@ -488,10 +519,10 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       // Zero-card free-tier path: compress photos adaptively into `momentMedia/{momentId}`
       // while keeping `moments/{momentId}` tiny (~1.5 KB) for cheap counter updates.
       const files = params.files.slice(0, MOMENT_LIMITS.maxMediaItems)
-      const perSlideBudget = Math.min(185_000, Math.floor(700_000 / Math.max(1, files.length)))
+      const perSlideBudget = computePerSlideByteBudget(files.length, 700_000)
       for (let i = 0; i < files.length; i++) {
         params.onProgress?.(
-          Math.round(((i + 0.3) / files.length) * 75),
+          Math.round(((i + 0.3) / files.length) * 70),
           `Compressing photo ${i + 1}/${files.length} for fast mobile loading…`,
         )
         const compressed = await compressImageForFirestore(files[i], perSlideBudget)
@@ -510,9 +541,47 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
           height: compressed.height,
         })
       }
+
+      // Second adaptive shrink pass: if 5–8 dense phone photos still exceed 720 KB combined,
+      // re-compress the largest slides tighter so multi-photo posts never get rejected.
+      let shrinkRound = 0
+      while (firestoreTotalBytes > 720_000 && shrinkRound < 2) {
+        shrinkRound += 1
+        const targetPerSlide = Math.max(
+          48_000,
+          Math.floor((680_000 / Math.max(1, files.length)) * (shrinkRound === 1 ? 0.92 : 0.78)),
+        )
+        params.onProgress?.(
+          75 + shrinkRound * 5,
+          `Optimizing multi-photo size (${formatBytesLabel(firestoreTotalBytes)})…`,
+        )
+        const ranked = firestoreSlides
+          .map((s, idx) => ({ idx, len: s.dataUrl.length }))
+          .sort((a, b) => b.len - a.len)
+        for (const entry of ranked) {
+          if (firestoreTotalBytes <= 700_000) break
+          if (entry.len <= targetPerSlide) continue
+          const recompressed = await compressImageForFirestore(files[entry.idx], targetPerSlide)
+          if (recompressed.bytes < entry.len) {
+            firestoreTotalBytes -= entry.len - recompressed.bytes
+            firestoreSlides[entry.idx] = {
+              dataUrl: recompressed.dataUrl,
+              width: recompressed.width,
+              height: recompressed.height,
+              contentType: recompressed.contentType,
+            }
+            mediaItems[entry.idx] = {
+              ...mediaItems[entry.idx],
+              width: recompressed.width,
+              height: recompressed.height,
+            }
+          }
+        }
+      }
+
       if (firestoreTotalBytes > 760_000) {
         throw new Error(
-          'These photos together are slightly too large for free cloud storage. Try posting fewer photos at once.',
+          `These ${files.length} photos together are ${formatBytesLabel(firestoreTotalBytes)}, above the 760 KB free-tier post limit. Try removing 1–2 photos and posting again.`,
         )
       }
     } else {
@@ -636,6 +705,37 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       reportCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    }
+
+    // Mirror firestore.rules verbatim before writing so schema/size errors are explicit
+    const preCheck = validateMomentFirestorePayloads({
+      momentId,
+      authorUid: user.uid,
+      title: payload.title,
+      caption: payload.caption,
+      category: payload.category,
+      eventDate: payload.eventDate,
+      familyLabel: payload.familyLabel,
+      authorDisplayName: payload.authorDisplayName,
+      authorKind: payload.authorKind,
+      mediaType: payload.mediaType,
+      mediaUrls: mediaItems.map((m) => m.url),
+      slides: firestoreSlides.length > 0 ? firestoreSlides : undefined,
+      totalBytes: firestoreSlides.length > 0 ? firestoreTotalBytes : undefined,
+      bgTrackId: 'bgTrackId' in payload ? String(payload.bgTrackId) : null,
+      bgTrackTitle: 'bgTrackTitle' in payload ? String(payload.bgTrackTitle) : null,
+      bgTrackArtist: 'bgTrackArtist' in payload ? String(payload.bgTrackArtist) : null,
+      bgTrackStartSec:
+        'bgTrackStartSec' in payload && typeof payload.bgTrackStartSec === 'number'
+          ? payload.bgTrackStartSec
+          : null,
+      bgTrackDurationSec:
+        'bgTrackDurationSec' in payload && typeof payload.bgTrackDurationSec === 'number'
+          ? payload.bgTrackDurationSec
+          : null,
+    })
+    if (!preCheck.valid) {
+      throw new Error(preCheck.errors[0])
     }
 
     const commitMomentWrite = async () => {
@@ -1033,8 +1133,25 @@ export async function resolveMomentReportByLeader(reportId: string): Promise<voi
   }
 }
 
+async function deleteSubcollectionDocs(parentPath: string, subName: string): Promise<number> {
+  let deleted = 0
+  try {
+    const snap = await getDocs(query(collection(db, parentPath, subName), limit(200)))
+    if (snap.empty) return 0
+    await Promise.allSettled(snap.docs.map((d) => deleteDoc(d.ref)))
+    deleted = snap.size
+  } catch {
+    // Non-blocking cleanup
+  }
+  return deleted
+}
+
 export async function deleteMomentByLeader(moment: MomentRecord): Promise<void> {
   try {
+    await Promise.allSettled([
+      deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${moment.id}`, 'reactions'),
+      deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${moment.id}`, 'comments'),
+    ])
     await deleteDoc(doc(db, MOMENTS_COLLECTION, moment.id))
     await deleteDoc(doc(db, MOMENT_MEDIA_COLLECTION, moment.id)).catch(() => {})
     const expectedPrefix = `moments/${moment.id}/`
@@ -1044,6 +1161,87 @@ export async function deleteMomentByLeader(moment: MomentRecord): Promise<void> 
     await Promise.allSettled(paths.map((p) => deleteObject(storageRef(storage, p))))
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${MOMENTS_COLLECTION}/${moment.id}`)
+  }
+}
+
+export interface CleanSlateResetSummary {
+  momentsDeleted: number
+  storiesDeleted: number
+  reportsDeleted: number
+}
+
+/**
+ * Leader-only one-time clean-slate reset that wipes all previously published test posts,
+ * moment media, reactions, comments, stories, story media, and reports from Firestore,
+ * then clears device caches and local drafts.
+ */
+export async function wipeAllMomentsAndStoriesByLeader(
+  onProgress?: (label: string) => void,
+): Promise<CleanSlateResetSummary> {
+  const user = auth.currentUser
+  if (!user || !user.emailVerified) {
+    throw new Error('Sign in with the leader Google account to reset the feed.')
+  }
+  let momentsDeleted = 0
+  let storiesDeleted = 0
+  let reportsDeleted = 0
+
+  try {
+    // 1. Delete all moments + subcollections + momentMedia
+    onProgress?.('Clearing cloud posts…')
+    for (let pass = 0; pass < 10; pass++) {
+      const snap = await getDocs(query(collection(db, MOMENTS_COLLECTION), limit(50)))
+      if (snap.empty) break
+      for (const mDoc of snap.docs) {
+        await Promise.allSettled([
+          deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${mDoc.id}`, 'reactions'),
+          deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${mDoc.id}`, 'comments'),
+        ])
+        await deleteDoc(doc(db, MOMENT_MEDIA_COLLECTION, mDoc.id)).catch(() => {})
+        await deleteDoc(mDoc.ref)
+        momentsDeleted += 1
+      }
+      if (snap.size < 50) break
+    }
+
+    // 2. Delete all stories + subcollections + storyMedia
+    onProgress?.('Clearing 24-hour stories…')
+    for (let pass = 0; pass < 10; pass++) {
+      const snap = await getDocs(query(collection(db, 'stories'), limit(50)))
+      if (snap.empty) break
+      for (const sDoc of snap.docs) {
+        await Promise.allSettled([
+          deleteSubcollectionDocs(`stories/${sDoc.id}`, 'views'),
+          deleteSubcollectionDocs(`stories/${sDoc.id}`, 'reactions'),
+          deleteSubcollectionDocs(`stories/${sDoc.id}`, 'replies'),
+        ])
+        await deleteDoc(doc(db, 'storyMedia', sDoc.id)).catch(() => {})
+        await deleteDoc(sDoc.ref)
+        storiesDeleted += 1
+      }
+      if (snap.size < 50) break
+    }
+
+    // 3. Delete all moment reports
+    onProgress?.('Clearing reports…')
+    for (let pass = 0; pass < 10; pass++) {
+      const snap = await getDocs(query(collection(db, REPORTS_COLLECTION), limit(50)))
+      if (snap.empty) break
+      for (const rDoc of snap.docs) {
+        await deleteDoc(rDoc.ref)
+        reportsDeleted += 1
+      }
+      if (snap.size < 50) break
+    }
+
+    // 4. Clear local drafts and browser media caches
+    onProgress?.('Clearing device cache…')
+    clearAllLocalMoments()
+    await clearAllDeviceMediaCaches()
+
+    return { momentsDeleted, storiesDeleted, reportsDeleted }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, MOMENTS_COLLECTION)
   }
 }
 

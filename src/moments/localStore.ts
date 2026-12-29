@@ -111,6 +111,15 @@ export function removeLocalMoment(momentId: string): void {
   }
 }
 
+export function clearAllLocalMoments(): void {
+  try {
+    localStorage.removeItem(LOCAL_MOMENTS_STORAGE_KEY)
+    sessionStorage.removeItem(SESSION_FLUSHED_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function hasFlushedMomentMetric(momentId: string): boolean {
   try {
     const raw = sessionStorage.getItem(SESSION_FLUSHED_KEY)
