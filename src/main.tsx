@@ -1,14 +1,42 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { registerSW } from 'virtual:pwa-register'
 import './styles/workspace.css'
 import './mysteryQuest/styles/mysteryQuest.css'
 import './moments/styles/moments.css'
 import { ErrorBoundary } from './firebase/errorHandler'
 import { LoveSharingApp } from './LoveSharingApp'
 
-const SW_RELOAD_KEY = 'ls_sw_reload_once'
 const CHUNK_RECOVER_KEY = 'ls_chunk_recover_once'
+
+async function clearStaleServiceWorkersAndCaches(): Promise<boolean> {
+  let cleared = false
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations()
+      if (regs.length > 0) {
+        await Promise.all(regs.map((reg) => reg.unregister()))
+        cleared = true
+      }
+    }
+  } catch {
+    // Ignore restricted SW APIs
+  }
+  try {
+    if ('caches' in window) {
+      const keys = await window.caches.keys()
+      const staleKeys = keys.filter(
+        (key) => key.startsWith('workbox-') || key.startsWith('google-fonts-'),
+      )
+      if (staleKeys.length > 0) {
+        await Promise.all(staleKeys.map((key) => window.caches.delete(key)))
+        cleared = true
+      }
+    }
+  } catch {
+    // Ignore restricted Cache APIs
+  }
+  return cleared
+}
 
 async function recoverFromStaleBundle(): Promise<void> {
   try {
@@ -18,18 +46,7 @@ async function recoverFromStaleBundle(): Promise<void> {
     return
   }
 
-  try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations()
-      await Promise.all(regs.map((reg) => reg.unregister()))
-    }
-    if ('caches' in window) {
-      const keys = await window.caches.keys()
-      await Promise.all(keys.map((key) => window.caches.delete(key)))
-    }
-  } catch {
-    // Proceed with reload even if cache cleanup is restricted
-  }
+  await clearStaleServiceWorkersAndCaches()
   window.location.reload()
 }
 
@@ -50,47 +67,9 @@ if (typeof window !== 'undefined') {
     },
     true,
   )
-}
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  if (import.meta.env.DEV) {
-    void navigator.serviceWorker
-      .getRegistrations()
-      .then((registrations) => Promise.all(registrations.map((reg) => reg.unregister())))
-      .catch(() => {})
-  } else {
-    const hadController = Boolean(navigator.serviceWorker.controller)
-    let refreshing = false
-
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController || refreshing) return
-      try {
-        if (sessionStorage.getItem(SW_RELOAD_KEY) === '1') return
-        sessionStorage.setItem(SW_RELOAD_KEY, '1')
-      } catch {
-        return
-      }
-      refreshing = true
-      window.location.reload()
-    })
-
-    registerSW({
-      immediate: true,
-      onRegisteredSW(_swUrl, registration) {
-        if (!registration) return
-        const checkForUpdate = () => {
-          if (navigator.onLine) {
-            void registration.update().catch(() => {})
-          }
-        }
-        checkForUpdate()
-        window.setInterval(checkForUpdate, 15 * 60 * 1000)
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') checkForUpdate()
-        })
-      },
-    })
-  }
+  // Permanently clear legacy Workbox service workers so phones never get stuck on old HTML/CSS.
+  void clearStaleServiceWorkersAndCaches()
 }
 
 createRoot(document.getElementById('root')!).render(
