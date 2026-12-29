@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { extractUserFacingError } from '../firebase/errorHandler'
 import { BUILT_IN_ETHIOPIAN_WORSHIP_TRACKS } from './classicalLibrary'
+import { publishLocalDraftToFirebase } from './repository'
+import type { MomentRecord } from './types'
 
 const rulesText = readFileSync(resolve(process.cwd(), 'firestore.rules'), 'utf8')
 
@@ -162,8 +164,23 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
     )
     const msg = extractUserFacingError(momentErr)
     expect(msg).toContain('Could not publish this post')
+    expect(msg).toContain('(create moments)')
     expect(msg).not.toContain('Confirm your account role')
     expect(msg).not.toContain('{')
+
+    const mediaErr = new Error(
+      JSON.stringify({
+        error: 'Missing or insufficient permissions.',
+        operationType: 'create',
+        path: 'momentMedia/mom-123',
+        authInfo: { emailVerified: true },
+      }),
+    )
+    const mediaMsg = extractUserFacingError(mediaErr)
+    expect(mediaMsg).toContain('Could not publish this post')
+    expect(mediaMsg).toContain('(create momentMedia)')
+    expect(mediaMsg).not.toContain('Confirm your account role')
+    expect(mediaMsg).not.toContain('{')
 
     const storyErr = new Error(
       JSON.stringify({
@@ -174,5 +191,53 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
       }),
     )
     expect(extractUserFacingError(storyErr)).toContain('Could not publish this Story')
+  })
+
+  it('rejects invalid saved drafts cleanly in publishLocalDraftToFirebase', async () => {
+    const baseDraft: MomentRecord = {
+      id: 'mom-cloud-123',
+      title: 'Old Poster',
+      caption: '',
+      category: 'family',
+      eventDate: '2026-12-28',
+      familyLabel: 'All Families',
+      authorDisplayName: 'Leader',
+      authorKind: 'leader',
+      authorUid: null,
+      authorMemberCode: null,
+      mediaType: 'photos',
+      mediaItems: [{ url: 'data:image/jpeg;base64,/9j/4AAQ', alt: 'Poster', kind: 'image' }],
+      status: 'published',
+      viewCount: 0,
+      completeCount: 0,
+      rewatchCount: 0,
+      skipCount: 0,
+      amenCount: 0,
+      loveCount: 0,
+      saveCount: 0,
+      reportCount: 0,
+      createdAtMs: Date.now(),
+      updatedAtMs: Date.now(),
+    }
+
+    await expect(publishLocalDraftToFirebase(baseDraft)).rejects.toThrow(
+      'Only device-only drafts can be uploaded this way.',
+    )
+
+    await expect(
+      publishLocalDraftToFirebase({
+        ...baseDraft,
+        id: 'local-video-1',
+        mediaType: 'video',
+      }),
+    ).rejects.toThrow('Local video drafts must be selected again')
+
+    await expect(
+      publishLocalDraftToFirebase({
+        ...baseDraft,
+        id: 'local-empty-1',
+        mediaItems: [],
+      }),
+    ).rejects.toThrow('No uploadable photos were found')
   })
 })

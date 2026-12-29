@@ -32,6 +32,7 @@ import {
   isSafeFirestoreMediaRef,
   isSafeMediaUrl,
   isSafeMomentMediaUrl,
+  isValidIsoCalendarDate,
   parseFirestoreMediaRef,
   validateMomentDraft,
 } from './mediaUtils'
@@ -732,15 +733,28 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
   }
 }
 
+const VALID_DRAFT_CATEGORIES = new Set<MomentCategory>([
+  'worship',
+  'family',
+  'outreach',
+  'testimony',
+  'campus',
+  'recap',
+])
+
 function dataUrlToFile(dataUrl: string, filename: string): File {
   const parts = dataUrl.split(',')
   if (parts.length < 2) {
     throw new Error('This local draft photo cannot be read for upload.')
   }
-  const mimeMatch = parts[0].match(/data:([^;]+);base64/i)
-  const rawMime = mimeMatch ? mimeMatch[1].toLowerCase() : 'image/jpeg'
+  const mimeMatch = parts[0].match(/data:([^;]+);/i)
+  const rawMime = mimeMatch ? mimeMatch[1].trim().toLowerCase() : 'image/jpeg'
   const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
-  const binary = atob(parts[1])
+  const cleanBase64 = parts[1].replace(/\s+/g, '')
+  if (!cleanBase64) {
+    throw new Error('This local draft photo is empty or corrupted.')
+  }
+  const binary = atob(cleanBase64)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i)
@@ -749,7 +763,7 @@ function dataUrlToFile(dataUrl: string, filename: string): File {
 }
 
 /**
- * Migrates a device-only photo draft (`local-*`) into Firebase Storage + Firestore
+ * Migrates a device-only photo draft (`local-*`) into Firestore (`momentMedia` + `moments`)
  * so every team member on every device can see it.
  */
 export async function publishLocalDraftToFirebase(
@@ -764,7 +778,9 @@ export async function publishLocalDraftToFirebase(
       'Local video drafts must be selected again from your device to upload to the shared feed.',
     )
   }
-  const imageItems = draft.mediaItems.filter((item) => item.url.startsWith('data:image/'))
+  const imageItems = draft.mediaItems
+    .filter((item) => item && typeof item.url === 'string' && item.url.startsWith('data:image/'))
+    .slice(0, MOMENT_LIMITS.maxMediaItems)
   if (imageItems.length === 0) {
     throw new Error('No uploadable photos were found in this local draft.')
   }
@@ -776,26 +792,50 @@ export async function publishLocalDraftToFirebase(
         : 'jpg'
     return dataUrlToFile(item.url, `draft_${idx + 1}.${ext}`)
   })
-  const safeTitle = (draft.title || 'Fellowship Moment').trim().slice(0, MOMENT_LIMITS.titleMaxLength)
-  const safeEventDate = /^\d{4}-\d{2}-\d{2}$/.test(draft.eventDate)
-    ? draft.eventDate
-    : new Date(draft.createdAtMs || Date.now()).toISOString().slice(0, 10)
-  const safeAuthor = (
-    draft.authorDisplayName ||
-    auth.currentUser?.displayName ||
-    'Fellowship Member'
+  const safeTitle = (draft.title?.trim() || 'Fellowship Moment').slice(0, MOMENT_LIMITS.titleMaxLength)
+  const safeCaption = (draft.caption ?? '').trim().slice(0, MOMENT_LIMITS.captionMaxLength)
+  const safeCategory: MomentCategory = VALID_DRAFT_CATEGORIES.has(draft.category)
+    ? draft.category
+    : 'family'
+  const fallbackIso = new Date(
+    typeof draft.createdAtMs === 'number' && Number.isFinite(draft.createdAtMs)
+      ? draft.createdAtMs
+      : Date.now(),
   )
-    .trim()
-    .slice(0, MOMENT_LIMITS.authorDisplayNameMaxLength)
+    .toISOString()
+    .slice(0, 10)
+  const safeEventDate =
+    typeof draft.eventDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(draft.eventDate)
+      ? isValidIsoCalendarDate(draft.eventDate)
+        ? draft.eventDate
+        : fallbackIso
+      : fallbackIso
+  const safeFamilyLabel = (draft.familyLabel?.trim() || 'All Families').slice(
+    0,
+    MOMENT_LIMITS.familyLabelMaxLength,
+  )
+  const safeAuthor = (
+    draft.authorDisplayName?.trim() ||
+    auth.currentUser?.displayName?.trim() ||
+    auth.currentUser?.email?.split('@')[0]?.trim() ||
+    'Fellowship Member'
+  ).slice(0, MOMENT_LIMITS.authorDisplayNameMaxLength)
+  const safeAuthorKind: MomentAuthorKind =
+    draft.authorKind === 'leader' ||
+    draft.authorKind === 'member' ||
+    draft.authorKind === 'parent' ||
+    draft.authorKind === 'portal'
+      ? draft.authorKind
+      : 'member'
 
   return publishMomentToFirebase({
     title: safeTitle,
-    caption: draft.caption || '',
-    category: draft.category,
+    caption: safeCaption,
+    category: safeCategory,
     eventDate: safeEventDate,
-    familyLabel: (draft.familyLabel || 'All Families').trim(),
+    familyLabel: safeFamilyLabel,
     authorDisplayName: safeAuthor,
-    authorKind: draft.authorKind,
+    authorKind: safeAuthorKind,
     authorMemberCode: draft.authorMemberCode,
     mediaType: 'photos',
     files,

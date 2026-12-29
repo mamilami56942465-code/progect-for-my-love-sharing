@@ -1123,8 +1123,14 @@ export function MomentsFeedView({
   const handlePublishLocalDraft = async (draft: MomentRecord) => {
     setPublishError(null)
     if (!canPublishToCloud) {
-      showToast('Sign in with Google first to publish this draft to the team feed.')
+      showToast('Sign in with the leader Google account to publish saved posters to everyone.')
       ;(onRequestGoogleSignIn ?? onOpenPortal)()
+      return
+    }
+    if (!isLeader) {
+      const msg = 'Only the Love Sharing leader can publish saved posters from before to the team feed.'
+      setPublishError(msg)
+      showToast(msg)
       return
     }
     setUploadingDraftId(draft.id)
@@ -1159,8 +1165,14 @@ export function MomentsFeedView({
     if (uploadableLocalDrafts.length === 0 || bulkPublishProgress) return
     setPublishError(null)
     if (!canPublishToCloud) {
-      showToast('Sign in with Google first — your saved photos will stay safe on this phone.')
+      showToast('Sign in with the leader Google account first — your saved photos stay safe on this phone.')
       ;(onRequestGoogleSignIn ?? onOpenPortal)()
+      return
+    }
+    if (!isLeader) {
+      const msg = 'Only the Love Sharing leader can publish saved posters from before to the team feed.'
+      setPublishError(msg)
+      showToast(msg)
       return
     }
 
@@ -1641,7 +1653,7 @@ export function MomentsFeedView({
               </div>
             ) : null}
 
-            {uploadableLocalDrafts.length > 0 ? (
+            {uploadableLocalDrafts.length > 0 && (isLeader || !canPublishToCloud) ? (
               <div className="ig-bulk-sync-banner" role="status">
                 <div className="ig-bulk-sync-copy">
                   <strong>
@@ -1651,9 +1663,9 @@ export function MomentsFeedView({
                   <span>
                     {bulkPublishProgress
                       ? `Uploading ${Math.min(bulkPublishProgress.done + 1, bulkPublishProgress.total)} of ${bulkPublishProgress.total} to the shared feed…`
-                      : canPublishToCloud
-                        ? 'Push them to everyone now without re-posting.'
-                        : 'Sign in with Google once, then tap here to share them all without re-posting.'}
+                      : isLeader
+                        ? 'Leader action: push them to everyone now without re-posting.'
+                        : 'Leader privilege: sign in with the leader Google account to publish them all.'}
                   </span>
                 </div>
                 <button
@@ -1666,11 +1678,11 @@ export function MomentsFeedView({
                   <span>
                     {bulkPublishProgress
                       ? `${bulkPublishProgress.done}/${bulkPublishProgress.total}`
-                      : canPublishToCloud
+                      : isLeader
                         ? uploadableLocalDrafts.length === 1
                           ? 'Publish to Team'
                           : `Publish All (${uploadableLocalDrafts.length})`
-                        : 'Sign In & Publish All'}
+                        : 'Leader Sign In'}
                   </span>
                 </button>
               </div>
@@ -1746,7 +1758,11 @@ export function MomentsFeedView({
                       onToggleTrack={handleToggleTrack}
                       onOpenComments={(target) => setCommentsTarget(target)}
                       onOpenAudioPage={(tid) => setAudioPageTrackId(tid)}
-                      onPublishLocalDraft={(target) => void handlePublishLocalDraft(target)}
+                      onPublishLocalDraft={
+                        isLeader || !canPublishToCloud
+                          ? (target) => void handlePublishLocalDraft(target)
+                          : undefined
+                      }
                       onDeleteLocalDraft={handleDeleteLocalDraft}
                       uploadingDraft={uploadingDraftId === m.id}
                     />
