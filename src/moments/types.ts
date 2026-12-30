@@ -48,8 +48,8 @@ export const MOMENT_LIMITS = {
   authorDisplayNameMinLength: 1,
   authorDisplayNameMaxLength: 100,
   maxMediaItems: 8,
-  maxPhotoDimensionPx: 1080,
-  maxPhotoFileBytes: 10 * 1024 * 1024, // raw input limit before compression
+  maxPhotoDimensionPx: 1600,
+  maxPhotoFileBytes: 20 * 1024 * 1024, // raw input limit before compression (fits Samsung S22 50MP shots)
   maxRawVideoFileBytes: 100 * 1024 * 1024, // raw phone clip accepted before on-device compression
   maxVideoFileBytes: 25 * 1024 * 1024, // 25 MB compressed clip uploaded to Firebase Storage
   storagePathMaxLength: 400,
@@ -105,6 +105,7 @@ export interface MomentRecord extends MomentCounters {
   bgTrackStartSec?: number | null
   bgTrackDurationSec?: number | null
   commentCount?: number
+  mediaRev?: number
   createdAtMs: number
   updatedAtMs: number
 }
@@ -195,7 +196,7 @@ export const STORY_LIMITS = {
   replyMaxLength: 400,
   commentMaxLength: 500,
   defaultDurationMs: 6500,
-  maxPhotoBytes: 680_000,
+  maxPhotoBytes: 720_000,
 } as const
 
 export interface StoryRecord {

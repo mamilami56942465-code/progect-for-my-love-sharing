@@ -582,6 +582,7 @@
         "bgTrackStartSec": { "type": "integer" },
         "bgTrackDurationSec": { "type": "integer" },
         "commentCount": { "type": "integer" },
+        "mediaRev": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

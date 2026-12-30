@@ -1340,7 +1340,7 @@ service cloud.firestore {
     function isValidMoment(momentId, isCreate) {
       let d = incoming();
       return d.keys().hasAll(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'commentCount', 'bgTrackId', 'bgTrackTitle', 'bgTrackArtist', 'bgTrackStartSec', 'bgTrackDurationSec', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'commentCount', 'mediaRev', 'bgTrackId', 'bgTrackTitle', 'bgTrackArtist', 'bgTrackStartSec', 'bgTrackDurationSec', 'createdAt', 'updatedAt'])
         && d.id == momentId
         && isValidId(d.id)
         && isNonEmptyString(d.title, 360)
@@ -1358,6 +1358,7 @@ service cloud.firestore {
         && isOptionalNonNegInt(d, 'bgTrackStartSec', 36000)
         && isOptionalNonNegInt(d, 'bgTrackDurationSec', 3600)
         && (!('commentCount' in d) || isNonNegInt(d.commentCount, 10000000))
+        && (!('mediaRev' in d) || isNonNegInt(d.mediaRev, 1000000))
         && d.mediaType in ['photos', 'video']
         && d.mediaItems is list && d.mediaItems.size() >= 1 && d.mediaItems.size() <= 8
         && d.mediaItems[0] is map
@@ -1672,7 +1673,11 @@ service cloud.firestore {
         && isValidMomentMedia(momentId)
         && incoming().authorUid == request.auth.uid
         && existsAfter(/databases/$(database)/documents/moments/$(momentId));
-      allow update: if false;
+      allow update: if isLeader()
+        && isValidId(momentId)
+        && isValidMomentMedia(momentId)
+        && incoming().authorUid == request.auth.uid
+        && exists(/databases/$(database)/documents/moments/$(momentId));
       allow delete: if isValidId(momentId) && isLeader();
 
       // Per-slide high-resolution image docs (1 photo per doc, crisp <= 760 KB WebP/JPEG/PNG)
@@ -1688,7 +1693,11 @@ service cloud.firestore {
           && isValidMomentSlideDoc(momentId, slideIdx)
           && incoming().authorUid == request.auth.uid
           && existsAfter(/databases/$(database)/documents/moments/$(momentId));
-        allow update: if false;
+        allow update: if isLeader()
+          && isValidId(momentId)
+          && isValidMomentSlideDoc(momentId, slideIdx)
+          && incoming().authorUid == request.auth.uid
+          && exists(/databases/$(database)/documents/moments/$(momentId));
         allow delete: if isValidId(momentId) && isLeader();
       }
     }

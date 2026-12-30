@@ -107,6 +107,7 @@ import { LiveStoryViewerModal } from './LiveStoryViewerModal'
 import { MomentComposerSheet } from './MomentComposerSheet'
 import { PostDetailModal } from './PostDetailModal'
 import { ProfileView } from './ProfileView'
+import { ReplaceMomentPhotosDialog } from './ReplaceMomentPhotosDialog'
 import { StoryArchiveSheet } from './StoryArchiveSheet'
 import { StoryComposerModal } from './StoryComposerModal'
 import { StoryViewerModal } from './StoryViewerModal'
@@ -358,6 +359,7 @@ export function MomentsFeedView({
   const [reportTarget, setReportTarget] = useState<MomentRecord | null>(null)
   const [reportReason, setReportReason] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<MomentRecord | null>(null)
+  const [replacePhotosTarget, setReplacePhotosTarget] = useState<MomentRecord | null>(null)
   const [deletingMoment, setDeletingMoment] = useState(false)
   const [resetDialogOpen, setResetDialogOpen] = useState(false)
   const [resetConfirmText, setResetConfirmText] = useState('')
@@ -1012,6 +1014,7 @@ export function MomentsFeedView({
       resetDialogOpen ||
       reportTarget !== null ||
       deleteTarget !== null ||
+      replacePhotosTarget !== null ||
       musicDrawerOpen
   }, [
     composerOpen,
@@ -1025,6 +1028,7 @@ export function MomentsFeedView({
     resetDialogOpen,
     reportTarget,
     deleteTarget,
+    replacePhotosTarget,
     musicDrawerOpen,
   ])
 
@@ -1853,6 +1857,7 @@ export function MomentsFeedView({
                         setReportReason('')
                       }}
                       onLeaderHide={(target) => void handleLeaderHide(target)}
+                      onLeaderReplacePhotos={(target) => setReplacePhotosTarget(target)}
                       onLeaderDelete={(target) => setDeleteTarget(target)}
                       activeTrackId={activeTrackId}
                       isMusicPlaying={isMusicPlaying}
@@ -3185,7 +3190,27 @@ export function MomentsFeedView({
         onCopyLink={(target) => void handleCopyMomentLink(target)}
         onOpenComments={(target) => setCommentsTarget(target)}
         onOpenInReels={handleOpenMomentInReel}
+        onLeaderReplacePhotos={(target) => setReplacePhotosTarget(target)}
         onLeaderDelete={(target) => setDeleteTarget(target)}
+      />
+
+      {/* Leader-Only In-Place High-Resolution Photo Replacement Dialog */}
+      <ReplaceMomentPhotosDialog
+        moment={isLeader ? replacePhotosTarget : null}
+        open={Boolean(isLeader && replacePhotosTarget)}
+        onClose={() => setReplacePhotosTarget(null)}
+        onReplaced={(updated) => {
+          setCloudMoments((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
+          setQueue((prev) =>
+            prev.map((entry) =>
+              entry.moment.id === updated.id ? { ...entry, moment: updated } : entry,
+            ),
+          )
+          setDetailTarget((curr) => (curr?.id === updated.id ? updated : curr))
+          setCommentsTarget((curr) => (curr?.id === updated.id ? updated : curr))
+          setReplacePhotosTarget(null)
+          showToast('Photos replaced in high quality — caption, time, and comments preserved.')
+        }}
       />
 
       {/* Leader-Only Clean-Slate Reset Confirmation Dialog */}

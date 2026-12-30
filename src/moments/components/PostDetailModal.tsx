@@ -6,6 +6,7 @@ import {
   Clapperboard,
   Heart,
   HeartHandshake,
+  ImagePlus,
   MessageCircle,
   Send,
   Trash2,
@@ -27,6 +28,7 @@ interface PostDetailModalProps {
   onCopyLink: (moment: MomentRecord) => void
   onOpenComments: (moment: MomentRecord) => void
   onOpenInReels: (momentId: string) => void
+  onLeaderReplacePhotos?: (moment: MomentRecord) => void
   onLeaderDelete?: (moment: MomentRecord) => void
 }
 
@@ -49,6 +51,7 @@ export function PostDetailModal({
   onCopyLink,
   onOpenComments,
   onOpenInReels,
+  onLeaderReplacePhotos,
   onLeaderDelete,
 }: PostDetailModalProps) {
   const [prevMomentId, setPrevMomentId] = useState<string | null>(moment?.id ?? null)
@@ -300,18 +303,35 @@ export function PostDetailModal({
                 </span>
               </button>
             ) : null}
-            {isLeader && onLeaderDelete && !moment.id.startsWith('local-') ? (
-              <button
-                type="button"
-                className="ig-detail-delete-btn"
-                onClick={() => {
-                  onClose()
-                  onLeaderDelete(moment)
-                }}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                <span>Delete post (Leader)</span>
-              </button>
+            {isLeader && !moment.id.startsWith('local-') && !moment.isShowcase && (onLeaderReplacePhotos || onLeaderDelete) ? (
+              <div className="ig-detail-leader-actions">
+                {onLeaderReplacePhotos && moment.mediaType === 'photos' ? (
+                  <button
+                    type="button"
+                    className="ig-detail-replace-btn"
+                    onClick={() => {
+                      onClose()
+                      onLeaderReplacePhotos(moment)
+                    }}
+                  >
+                    <ImagePlus size={14} aria-hidden="true" />
+                    <span>Replace photos (Leader)</span>
+                  </button>
+                ) : null}
+                {onLeaderDelete ? (
+                  <button
+                    type="button"
+                    className="ig-detail-delete-btn"
+                    onClick={() => {
+                      onClose()
+                      onLeaderDelete(moment)
+                    }}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Delete post (Leader)</span>
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         </div>

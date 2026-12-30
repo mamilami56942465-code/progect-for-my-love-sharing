@@ -252,7 +252,7 @@ export function StoryComposerModal({
               >
                 <ImagePlus size={36} />
                 <strong>Choose a Story photo</strong>
-                <span>Crisp 1080px quality · stays 100% free-tier</span>
+                <span>Crisp 1600px quality · stays 100% free-tier</span>
               </button>
             )}
             <input

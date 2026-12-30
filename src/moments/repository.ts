@@ -161,6 +161,7 @@ function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord
         ? Math.floor(data.bgTrackDurationSec)
         : null,
     commentCount: toNonNegInt(data.commentCount),
+    mediaRev: toNonNegInt(data.mediaRev),
     createdAtMs: toMs(data.createdAt),
     updatedAtMs: toMs(data.updatedAt),
   }
@@ -172,21 +173,25 @@ function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord
  * Firestore ONCE per device on cache miss (saving reads and Ethiopian mobile data).
  */
 async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promise<MomentRecord[]> {
-  const neededIds = new Set<string>()
+  const neededRevById = new Map<string, number>()
   for (const m of moments) {
+    const rev = m.mediaRev ?? 0
     for (const item of m.mediaItems) {
       const parsed = parseFirestoreMediaRef(item.url)
-      if (parsed) neededIds.add(parsed.momentId)
+      if (parsed) {
+        const prev = neededRevById.get(parsed.momentId) ?? 0
+        neededRevById.set(parsed.momentId, Math.max(prev, rev))
+      }
     }
   }
-  if (neededIds.size === 0) return moments
+  if (neededRevById.size === 0) return moments
 
   const slidesByMomentId = new Map<string, Array<CachedMomentSlide | null>>()
   const missingFromCache: string[] = []
 
   await Promise.all(
-    Array.from(neededIds).map(async (momentId) => {
-      const cached = await getCachedMomentMediaSlides(momentId)
+    Array.from(neededRevById.entries()).map(async ([momentId, rev]) => {
+      const cached = await getCachedMomentMediaSlides(momentId, rev)
       if (cached) {
         slidesByMomentId.set(momentId, cached)
       } else {
@@ -198,6 +203,7 @@ async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promis
   if (missingFromCache.length > 0) {
     await Promise.allSettled(
       missingFromCache.map(async (momentId) => {
+        const rev = neededRevById.get(momentId) ?? 0
         const snap = await getDoc(doc(db, MOMENT_MEDIA_COLLECTION, momentId))
         if (!snap.exists()) return
         const raw = snap.data() as { slides?: unknown; slideCount?: unknown }
@@ -214,7 +220,7 @@ async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promis
             .filter((s) => s.dataUrl.startsWith('data:image/'))
           if (validSlides.length > 0) {
             slidesByMomentId.set(momentId, validSlides)
-            await saveCachedMomentMediaSlides(momentId, validSlides)
+            await saveCachedMomentMediaSlides(momentId, validSlides, rev)
           }
           return
         }
@@ -252,7 +258,7 @@ async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promis
               const completeSlides = indexedSlides.filter(
                 (s): s is CachedMomentSlide => s !== null,
               )
-              await saveCachedMomentMediaSlides(momentId, completeSlides)
+              await saveCachedMomentMediaSlides(momentId, completeSlides, rev)
             }
           }
         }
@@ -851,6 +857,133 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     handleFirestoreError(error, OperationType.CREATE, `${MOMENTS_COLLECTION}/${momentId}`, {
       emailVerifiedClaim,
     })
+  }
+}
+
+export interface ReplaceMomentPhotosParams {
+  moment: MomentRecord
+  files: File[]
+  onProgress?: (percent: number, label: string) => void
+}
+
+/**
+ * Leader-only in-place photo replacement for previously compressed/blurred posts.
+ * Atomically replaces `momentMedia/{momentId}` and its per-slide docs with fresh
+ * high-resolution (up to 1600px) photos while preserving the exact caption, title,
+ * original `createdAt` timestamp, music, likes, amens, saves, and comments.
+ */
+export async function replaceMomentPhotosAsLeader(
+  params: ReplaceMomentPhotosParams,
+): Promise<MomentRecord> {
+  const user = auth.currentUser
+  if (!user || !user.emailVerified) {
+    throw new Error('Sign in with your verified Google leader account to replace photos.')
+  }
+  const { moment } = params
+  if (moment.id.startsWith('local-') || moment.isShowcase) {
+    throw new Error('Only published cloud posts can have their photos replaced.')
+  }
+  if (moment.mediaType !== 'photos') {
+    throw new Error('Photo replacement is only available for photo posts.')
+  }
+  const files = params.files.slice(0, MOMENT_LIMITS.maxMediaItems)
+  if (files.length === 0) {
+    throw new Error('Choose 1 to 8 high-resolution photos first.')
+  }
+
+  const perSlideBudget = computePerSlideByteBudget(files.length)
+  const firestoreSlides: CachedMomentSlide[] = []
+  const mediaItems: MomentMediaItem[] = []
+  let firestoreTotalBytes = 0
+
+  for (let i = 0; i < files.length; i++) {
+    params.onProgress?.(
+      Math.round(((i + 0.3) / files.length) * 80),
+      `Preparing photo ${i + 1}/${files.length} in high resolution…`,
+    )
+    const compressed = await compressImageForFirestore(files[i], perSlideBudget)
+    firestoreTotalBytes += compressed.dataUrl.length
+    firestoreSlides.push({
+      dataUrl: compressed.dataUrl,
+      width: compressed.width,
+      height: compressed.height,
+      contentType: compressed.contentType,
+    })
+    mediaItems.push({
+      url: `fs-media://${moment.id}/${i}`,
+      alt: `${moment.title.trim()} (${i + 1})`.slice(0, MOMENT_LIMITS.altMaxLength),
+      kind: 'image',
+      width: compressed.width,
+      height: compressed.height,
+    })
+  }
+
+  const maxCombinedBytes = files.length * 780_000
+  if (firestoreTotalBytes > maxCombinedBytes) {
+    throw new Error(
+      `These ${files.length} photos together are ${formatBytesLabel(firestoreTotalBytes)}, above the ${formatBytesLabel(maxCombinedBytes)} free-tier limit.`,
+    )
+  }
+
+  const nextMediaRev = Math.min(1_000_000, Math.max(0, moment.mediaRev ?? 0) + 1)
+
+  params.onProgress?.(88, 'Replacing photos without changing post details…')
+  try {
+    const batch = writeBatch(db)
+    batch.set(doc(db, MOMENT_MEDIA_COLLECTION, moment.id), {
+      id: moment.id,
+      momentId: moment.id,
+      authorUid: user.uid,
+      slides: [],
+      slideCount: firestoreSlides.length,
+      totalBytes: firestoreTotalBytes,
+      createdAt: serverTimestamp(),
+    })
+
+    for (let i = 0; i < firestoreSlides.length; i++) {
+      const s = firestoreSlides[i]
+      batch.set(doc(db, MOMENT_MEDIA_COLLECTION, moment.id, 'slides', String(i)), {
+        id: `${moment.id}_${i}`,
+        momentId: moment.id,
+        slideIndex: i,
+        authorUid: user.uid,
+        dataUrl: s.dataUrl,
+        ...(s.width != null ? { width: Math.round(s.width) } : {}),
+        ...(s.height != null ? { height: Math.round(s.height) } : {}),
+        ...(s.contentType ? { contentType: s.contentType } : {}),
+        totalBytes: s.dataUrl.length,
+        createdAt: serverTimestamp(),
+      })
+    }
+
+    // Remove any leftover slide docs if the replacement has fewer photos than before.
+    for (let i = firestoreSlides.length; i < MOMENT_LIMITS.maxMediaItems; i++) {
+      batch.delete(doc(db, MOMENT_MEDIA_COLLECTION, moment.id, 'slides', String(i)))
+    }
+
+    // Update ONLY mediaItems, mediaRev, and updatedAt — preserving createdAt, caption,
+    // title, category, eventDate, familyLabel, author, music, and all counters/comments!
+    batch.update(doc(db, MOMENTS_COLLECTION, moment.id), {
+      mediaItems,
+      mediaRev: nextMediaRev,
+      updatedAt: serverTimestamp(),
+    })
+
+    await batch.commit()
+    await saveCachedMomentMediaSlides(moment.id, firestoreSlides, nextMediaRev)
+    params.onProgress?.(100, 'Photos replaced!')
+
+    return {
+      ...moment,
+      mediaRev: nextMediaRev,
+      mediaItems: mediaItems.map((item, idx) => ({
+        ...item,
+        url: firestoreSlides[idx]?.dataUrl ?? item.url,
+      })),
+      updatedAtMs: Date.now(),
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${MOMENTS_COLLECTION}/${moment.id}`)
   }
 }
 

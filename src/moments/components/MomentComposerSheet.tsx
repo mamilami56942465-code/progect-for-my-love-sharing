@@ -267,7 +267,7 @@ export function MomentComposerSheet({
       }
       const oversize = selected.find((f) => f.size > MOMENT_LIMITS.maxPhotoFileBytes)
       if (oversize) {
-        setError('Each photo must be 10 MB or smaller before compression.')
+        setError('Each photo must be 20 MB or smaller before processing.')
         return
       }
       setFiles((prev) => {
@@ -341,8 +341,8 @@ export function MomentComposerSheet({
     const mediaItems: MomentMediaItem[] = []
     if (mediaType === 'photos') {
       for (let i = 0; i < files.length; i++) {
-        // Keep local drafts at crisp 1080px so publishing later avoids double lossy compression.
-        const compressed = await compressImageForMoment(files[i], 1080)
+        // Keep local drafts at crisp 1600px so publishing later avoids double lossy compression.
+        const compressed = await compressImageForMoment(files[i], MOMENT_LIMITS.maxPhotoDimensionPx)
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader()
           reader.onload = () => resolve(String(reader.result ?? ''))
@@ -584,8 +584,8 @@ export function MomentComposerSheet({
                         : 'Select 1 to 8 photos'}
                     </strong>
                     <span>
-                      Optimized at crisp 1080px on your device so multi-photo posts stay sharp and
-                      100% free-tier.
+                      Preserved up to crisp 1600px high resolution on your device (accepts raw phone
+                      photos up to 20 MB) — 100% free-tier.
                     </span>
                   </button>
                 </>

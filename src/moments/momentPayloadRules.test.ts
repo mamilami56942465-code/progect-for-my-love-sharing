@@ -300,9 +300,9 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
   })
 
   it('computes safe free-tier per-slide budgets and reorders multi-photo arrays cleanly', () => {
-    expect(computePerSlideByteBudget(1)).toBe(680_000)
-    expect(computePerSlideByteBudget(8)).toBe(680_000)
-    expect(computePerSlideByteBudget(20)).toBe(680_000)
+    expect(computePerSlideByteBudget(1)).toBe(720_000)
+    expect(computePerSlideByteBudget(8)).toBe(720_000)
+    expect(computePerSlideByteBudget(20)).toBe(720_000)
     expect(computePerSlideByteBudget(4, 700_000)).toBe(175_000)
     expect(computePerSlideByteBudget(8, 300_000)).toBe(55_000)
 

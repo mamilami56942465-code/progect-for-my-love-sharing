@@ -9,6 +9,7 @@ import {
   Flag,
   Heart,
   HeartHandshake,
+  ImagePlus,
   Link2,
   MessageCircle,
   MoreHorizontal,
@@ -42,6 +43,7 @@ interface InstagramPostCardProps {
   onShowLess: (moment: MomentRecord) => void
   onReport: (moment: MomentRecord) => void
   onLeaderHide: (moment: MomentRecord) => void
+  onLeaderReplacePhotos?: (moment: MomentRecord) => void
   onLeaderDelete?: (moment: MomentRecord) => void
   activeTrackId?: string | null
   isMusicPlaying?: boolean
@@ -122,6 +124,7 @@ export function InstagramPostCard({
   onShowLess,
   onReport,
   onLeaderHide,
+  onLeaderReplacePhotos,
   onLeaderDelete,
   activeTrackId = null,
   isMusicPlaying = false,
@@ -370,6 +373,19 @@ export function InstagramPostCard({
               ) : null}
               {isLeader && !isLocalOnly && !moment.isShowcase ? (
                 <>
+                  {onLeaderReplacePhotos && moment.mediaType === 'photos' ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onLeaderReplacePhotos(moment)
+                      }}
+                    >
+                      <ImagePlus size={15} aria-hidden="true" />
+                      <span>Replace photos</span>
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     role="menuitem"

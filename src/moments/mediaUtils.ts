@@ -77,11 +77,11 @@ export function truncateToUtf8Bytes(str: string, maxBytes: number): string {
  */
 export function computePerSlideByteBudget(fileCount: number, totalBudgetBytes?: number): number {
   if (typeof totalBudgetBytes !== 'number') {
-    return 680_000
+    return 720_000
   }
   const safeCount = Math.max(1, Math.min(MOMENT_LIMITS.maxMediaItems, Math.floor(fileCount)))
   const perSlide = Math.floor(totalBudgetBytes / safeCount)
-  return Math.max(55_000, Math.min(680_000, perSlide))
+  return Math.max(55_000, Math.min(720_000, perSlide))
 }
 
 /**
@@ -718,28 +718,28 @@ function renderHighQualityCanvas(
  */
 export async function compressImageForFirestore(
   file: File,
-  maxBase64Bytes = 680_000,
+  maxBase64Bytes = 720_000,
 ): Promise<FirestoreCompressedImageResult> {
   if (!isAcceptedImageFile(file)) {
     throw new Error('Only JPG, PNG, WebP, or supported HEIC photos are supported.')
   }
   if (file.size > MOMENT_LIMITS.maxPhotoFileBytes) {
-    throw new Error('Each photo must be 10 MB or smaller before processing.')
+    throw new Error('Each photo must be 20 MB or smaller before processing.')
   }
 
-  const strictCap = Math.min(740_000, Math.max(40_000, maxBase64Bytes))
+  const strictCap = Math.min(745_000, Math.max(40_000, maxBase64Bytes))
   const decoded = await decodeImageFile(file)
   try {
     const srcW = Math.max(1, decoded.width)
     const srcH = Math.max(1, decoded.height)
     const maxSrcEdge = Math.max(srcW, srcH)
 
-    // Zero-loss passthrough: if the uploaded photo is already WebP/JPEG/PNG, <= 1280px,
+    // Zero-loss passthrough: if the uploaded photo is already WebP/JPEG/PNG, <= 1600px,
     // and fits inside the budget, skip canvas re-encoding completely!
     const mime = (file.type || '').toLowerCase()
     const isDirectMime =
       mime === 'image/webp' || mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png'
-    if (isDirectMime && maxSrcEdge <= 1280 && Math.ceil(file.size * 1.37) <= strictCap) {
+    if (isDirectMime && maxSrcEdge <= 1600 && Math.ceil(file.size * 1.37) <= strictCap) {
       const directDataUrl = await blobToDataUrl(file)
       const directType = normalizeDataUrlPrefix(directDataUrl, mime === 'image/jpg' ? 'image/jpeg' : mime)
       if (directType && isValidFirestoreImageDataUrl(directDataUrl, strictCap)) {
@@ -753,8 +753,12 @@ export async function compressImageForFirestore(
       }
     }
 
-    // Quality-first ladder: prefer sharp 1080px/960px/840px at crisp quality (never 220px/0.16!)
+    // Quality-first ladder: preserve maximum Samsung S22/flagship sharpness up to 1600px
+    // (the deployed Firestore rules cap) before stepping down resolution gracefully.
     const attempts: ReadonlyArray<{ maxEdge: number; qualities: ReadonlyArray<number> }> = [
+      { maxEdge: 1600, qualities: [0.92, 0.86, 0.80] },
+      { maxEdge: 1440, qualities: [0.90, 0.84, 0.78] },
+      { maxEdge: 1280, qualities: [0.88, 0.82, 0.76] },
       { maxEdge: 1080, qualities: [0.88, 0.82, 0.76, 0.70] },
       { maxEdge: 960, qualities: [0.84, 0.78, 0.72] },
       { maxEdge: 840, qualities: [0.80, 0.72, 0.64] },
@@ -770,7 +774,7 @@ export async function compressImageForFirestore(
       const height = Math.max(1, Math.min(1600, Math.round(srcH * ratio)))
 
       // Keep crisp PNG text/posters untouched when they fit within budget
-      if (mime === 'image/png' && tier.maxEdge === 1080) {
+      if (mime === 'image/png' && (tier.maxEdge === 1600 || tier.maxEdge === 1080)) {
         const pngCanvas = renderHighQualityCanvas(decoded.source, srcW, srcH, width, height, false)
         const pngBlob = await encodeCanvasBlob(pngCanvas, 'image/png', 1)
         if (pngBlob && pngBlob.size > 0 && Math.ceil(pngBlob.size * 1.37) <= strictCap) {
@@ -823,7 +827,7 @@ export async function compressImageForFirestore(
       }
     }
 
-    if (bestResult && bestResult.bytes <= 740_000 && isValidFirestoreImageDataUrl(bestResult.dataUrl, 740_000)) {
+    if (bestResult && bestResult.bytes <= 745_000 && isValidFirestoreImageDataUrl(bestResult.dataUrl, 745_000)) {
       return bestResult
     }
     throw new Error(
@@ -835,7 +839,7 @@ export async function compressImageForFirestore(
 }
 
 /**
- * Compresses uploaded photos on-device to <= 1080px max edge at high quality
+ * Compresses uploaded photos on-device to <= 1600px max edge at high quality
  * using the same resilient 3-tier decoder and step-down canvas scaler.
  */
 export async function compressImageForMoment(
@@ -846,7 +850,7 @@ export async function compressImageForMoment(
     throw new Error('Only JPG, PNG, WebP, or supported HEIC photos are supported.')
   }
   if (file.size > MOMENT_LIMITS.maxPhotoFileBytes) {
-    throw new Error('Each photo must be 10 MB or smaller before compression.')
+    throw new Error('Each photo must be 20 MB or smaller before compression.')
   }
 
   const decoded = await decodeImageFile(file)
@@ -858,9 +862,9 @@ export async function compressImageForMoment(
     const height = Math.max(1, Math.round(srcH * ratio))
 
     const canvas = renderHighQualityCanvas(decoded.source, srcW, srcH, width, height, true)
-    let blob = await encodeCanvasBlob(canvas, 'image/webp', 0.88)
+    let blob = await encodeCanvasBlob(canvas, 'image/webp', 0.90)
     if (!blob || (blob.type !== 'image/webp' && blob.type !== 'image/jpeg')) {
-      blob = await encodeCanvasBlob(canvas, 'image/jpeg', 0.88)
+      blob = await encodeCanvasBlob(canvas, 'image/jpeg', 0.90)
     }
     if (!blob) throw new Error('Failed to process photo.')
 

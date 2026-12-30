@@ -117,36 +117,69 @@ export interface CachedMomentSlide {
 
 const FS_MEDIA_CACHE_NAME = 'ls-moments-fs-media-v1'
 const MAX_CACHED_FS_MOMENTS = 100
-const inMemoryFsSlides = new Map<string, CachedMomentSlide[]>()
+
+interface CachedMomentMediaEntry {
+  mediaRev: number
+  slides: CachedMomentSlide[]
+}
+
+const inMemoryFsSlides = new Map<string, CachedMomentMediaEntry>()
 
 function makeFsCacheKey(momentId: string): string {
   return `https://local-cache.lovesharing/moment-media/${encodeURIComponent(momentId)}.json`
 }
 
+function parseCachedSlides(rawSlides: unknown): CachedMomentSlide[] | null {
+  if (!Array.isArray(rawSlides) || rawSlides.length === 0) return null
+  const valid = rawSlides.filter(
+    (s): s is CachedMomentSlide =>
+      Boolean(
+        s &&
+          typeof s === 'object' &&
+          typeof (s as CachedMomentSlide).dataUrl === 'string' &&
+          (s as CachedMomentSlide).dataUrl.startsWith('data:image/'),
+      ),
+  )
+  return valid.length > 0 ? valid : null
+}
+
+function parseCachePayload(parsed: unknown): CachedMomentMediaEntry | null {
+  if (Array.isArray(parsed)) {
+    const slides = parseCachedSlides(parsed)
+    return slides ? { mediaRev: 0, slides } : null
+  }
+  if (parsed && typeof parsed === 'object') {
+    const rec = parsed as { mediaRev?: unknown; slides?: unknown }
+    const slides = parseCachedSlides(rec.slides)
+    if (!slides) return null
+    const rev =
+      typeof rec.mediaRev === 'number' && Number.isInteger(rec.mediaRev) && rec.mediaRev >= 0
+        ? rec.mediaRev
+        : 0
+    return { mediaRev: rev, slides }
+  }
+  return null
+}
+
 export async function getCachedMomentMediaSlides(
   momentId: string,
+  expectedMediaRev = 0,
 ): Promise<CachedMomentSlide[] | null> {
+  const safeExpected =
+    Number.isInteger(expectedMediaRev) && expectedMediaRev > 0 ? expectedMediaRev : 0
   const mem = inMemoryFsSlides.get(momentId)
-  if (mem) return mem
+  if (mem) {
+    return mem.mediaRev >= safeExpected ? mem.slides : null
+  }
   if (typeof window === 'undefined' || !('caches' in window)) return null
   try {
     const cache = await window.caches.open(FS_MEDIA_CACHE_NAME)
     const hit = await cache.match(makeFsCacheKey(momentId))
     if (!hit || !hit.ok) return null
-    const parsed = (await hit.json()) as unknown
-    if (!Array.isArray(parsed) || parsed.length === 0) return null
-    const valid = parsed.filter(
-      (s): s is CachedMomentSlide =>
-        Boolean(
-          s &&
-            typeof s === 'object' &&
-            typeof (s as CachedMomentSlide).dataUrl === 'string' &&
-            (s as CachedMomentSlide).dataUrl.startsWith('data:image/'),
-        ),
-    )
-    if (valid.length === 0) return null
-    inMemoryFsSlides.set(momentId, valid)
-    return valid
+    const entry = parseCachePayload(await hit.json())
+    if (!entry) return null
+    inMemoryFsSlides.set(momentId, entry)
+    return entry.mediaRev >= safeExpected ? entry.slides : null
   } catch {
     return null
   }
@@ -155,13 +188,16 @@ export async function getCachedMomentMediaSlides(
 export async function saveCachedMomentMediaSlides(
   momentId: string,
   slides: CachedMomentSlide[],
+  mediaRev = 0,
 ): Promise<void> {
   if (slides.length === 0) return
-  inMemoryFsSlides.set(momentId, slides)
+  const safeRev = Number.isInteger(mediaRev) && mediaRev >= 0 ? mediaRev : 0
+  const entry: CachedMomentMediaEntry = { mediaRev: safeRev, slides }
+  inMemoryFsSlides.set(momentId, entry)
   if (typeof window === 'undefined' || !('caches' in window)) return
   try {
     const cache = await window.caches.open(FS_MEDIA_CACHE_NAME)
-    const response = new Response(JSON.stringify(slides), {
+    const response = new Response(JSON.stringify(entry), {
       headers: { 'Content-Type': 'application/json' },
     })
     await cache.put(makeFsCacheKey(momentId), response)
