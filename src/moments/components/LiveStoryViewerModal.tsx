@@ -82,7 +82,7 @@ export function LiveStoryViewerModal({
   const [replySentNote, setReplySentNote] = useState<string | null>(null)
   const [selectedEmoji, setSelectedEmoji] = useState<StoryEmoji | null>(null)
   const [showAudience, setShowAudience] = useState(false)
-  const [audienceLoading, setAudienceLoading] = useState(false)
+  const [audienceLoadedKey, setAudienceLoadedKey] = useState<string | null>(null)
   const [views, setViews] = useState<StoryViewRecord[]>([])
   const [reactions, setReactions] = useState<StoryReactionRecord[]>([])
   const [replies, setReplies] = useState<StoryReplyRecord[]>([])
@@ -99,10 +99,24 @@ export function LiveStoryViewerModal({
   const currentGroup = groups[groupIdx] ?? groups[0]
   const currentStory: StoryRecord | undefined =
     currentGroup?.stories[storyIdx] ?? currentGroup?.stories[0]
+  const currentStoryId = currentStory?.id ?? null
+
+  const [prevStoryId, setPrevStoryId] = useState<string | null>(currentStoryId)
+  if (currentStoryId !== prevStoryId) {
+    setPrevStoryId(currentStoryId)
+    setProgress(0)
+    setReplySentNote(null)
+    setSelectedEmoji(null)
+    setActionError(null)
+    setConfirmDelete(false)
+  }
 
   const isOwner = Boolean(currentUid && currentStory && currentStory.authorUid === currentUid)
   const canManage = isOwner || isLeader
   const isEffectivelyPaused = paused || holdPaused || showAudience || confirmDelete
+
+  const audienceTargetKey = showAudience && currentStoryId && canManage ? currentStoryId : null
+  const audienceLoading = Boolean(audienceTargetKey && audienceLoadedKey !== audienceTargetKey)
 
   const goNextStory = () => {
     if (!currentGroup) return onClose()
@@ -126,27 +140,31 @@ export function LiveStoryViewerModal({
     }
   }
 
-  // Reset progress & mark seen on story change
+  // Reset timers & mark seen on story change
   useEffect(() => {
-    if (!currentStory) return
+    if (!currentStoryId) return
     elapsedRef.current = 0
     lastTickRef.current = null
-    setProgress(0)
-    setReplySentNote(null)
-    setSelectedEmoji(null)
-    setActionError(null)
-    setConfirmDelete(false)
-    onMarkSeen(currentStory.id)
+    onMarkSeen(currentStoryId)
 
-    if (isSignedIn && currentUid && !isOwner && !viewedSetRef.current.has(currentStory.id)) {
-      viewedSetRef.current.add(currentStory.id)
-      void recordStoryView(currentStory.id, currentDisplayName)
+    if (isSignedIn && currentUid && !isOwner && !viewedSetRef.current.has(currentStoryId)) {
+      viewedSetRef.current.add(currentStoryId)
+      void recordStoryView(currentStoryId, currentDisplayName)
     }
-  }, [currentStory?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentStoryId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const goNextStoryRef = useRef(goNextStory)
+  const goPrevStoryRef = useRef(goPrevStory)
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    goNextStoryRef.current = goNextStory
+    goPrevStoryRef.current = goPrevStory
+    onCloseRef.current = onClose
+  })
 
   // Smooth RAF progress timer that pauses accurately on hold, pause button, or open drawer
   useEffect(() => {
-    if (!currentStory || isEffectivelyPaused) {
+    if (!currentStory?.id || isEffectivelyPaused) {
       lastTickRef.current = null
       return
     }
@@ -161,51 +179,51 @@ export function LiveStoryViewerModal({
       const next = Math.min(1, elapsedRef.current / SLIDE_MS)
       setProgress(next)
       if (next >= 1) {
-        goNextStory()
+        goNextStoryRef.current()
         return
       }
       rafId = window.requestAnimationFrame(tick)
     }
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }) // intentionally checks live pause & indices safely via RAF cleanup
+  }, [currentStory?.id, isEffectivelyPaused])
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA') return
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onCloseRef.current()
       if (e.key === ' ') {
         e.preventDefault()
         setPaused((p) => !p)
       }
-      if (e.key === 'ArrowRight') goNextStory()
-      if (e.key === 'ArrowLeft') goPrevStory()
+      if (e.key === 'ArrowRight') goNextStoryRef.current()
+      if (e.key === 'ArrowLeft') goPrevStoryRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  })
+  }, [])
 
   // Load audience list when drawer opens
   useEffect(() => {
-    if (!showAudience || !currentStory || !canManage) return
+    if (!audienceTargetKey) return
     let active = true
-    setAudienceLoading(true)
-    void loadStoryAudience(currentStory.id)
+    void loadStoryAudience(audienceTargetKey)
       .then((res) => {
         if (!active) return
         setViews(res.views)
         setReactions(res.reactions)
         setReplies(res.replies)
+        setAudienceLoadedKey(audienceTargetKey)
       })
-      .finally(() => {
-        if (active) setAudienceLoading(false)
+      .catch(() => {
+        if (active) setAudienceLoadedKey(audienceTargetKey)
       })
     return () => {
       active = false
     }
-  }, [showAudience, currentStory?.id, canManage])
+  }, [audienceTargetKey])
 
   if (!currentGroup || !currentStory) return null
 
@@ -485,8 +503,8 @@ export function LiveStoryViewerModal({
           {currentStory.caption && (
             <p className="ls-live-story-caption">{currentStory.caption}</p>
           )}
-          {replySentNote && <div className="ls-story-toast">{replySentNote}</div>}
-          {actionError && <div className="ls-story-error-pill">{actionError}</div>}
+          {replySentNote && <div className="ls-story-toast" role="status" aria-live="polite">{replySentNote}</div>}
+          {actionError && <div className="ls-story-error-pill" role="alert">{actionError}</div>}
 
           {canManage ? (
             <button

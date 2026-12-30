@@ -271,7 +271,7 @@ export function ClassicalPlaylistSheet({
     }
     if (!isVerifiedGoogle) {
       setFormError(
-        'Sign in with your email account first, or use an authorized HTTPS link (recommended while free-tier Storage is off).',
+        'Sign in with Google first, or use an authorized HTTPS link (recommended while free-tier Storage is off).',
       )
       return
     }

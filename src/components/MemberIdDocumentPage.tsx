@@ -85,10 +85,14 @@ export function MemberIdDocumentPage({
 
   // Whenever live workspace props change (e.g., onSnapshot edit), immediately adopt them
   // and update the visible timestamp so the sheet never holds stale data.
-  useEffect(() => {
+  const [prevGroups, setPrevGroups] = useState(groups)
+  const [prevSemesterLabel, setPrevSemesterLabel] = useState(semesterLabel)
+  if (groups !== prevGroups || semesterLabel !== prevSemesterLabel) {
+    setPrevGroups(groups)
+    setPrevSemesterLabel(semesterLabel)
     setFreshSnapshot(null)
     setIssuedAtLabel(formatAddisIssuedDateTime())
-  }, [groups, semesterLabel])
+  }
 
   // Also pull a fresh live snapshot from Firestore as soon as the ID Document opens
   useEffect(() => {

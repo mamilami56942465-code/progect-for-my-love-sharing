@@ -74,12 +74,15 @@ export function StoryComposerModal({
   const [progressLabel, setProgressLabel] = useState('')
   const [error, setError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [lastOpenTrackKey, setLastOpenTrackKey] = useState<string>('')
 
-  useEffect(() => {
-    if (open && initialTrackId) {
-      setSelectedTrackId(initialTrackId)
-    }
-  }, [open, initialTrackId])
+  const openTrackKey = open && initialTrackId ? `open:${initialTrackId}` : ''
+  if (openTrackKey && openTrackKey !== lastOpenTrackKey) {
+    setLastOpenTrackKey(openTrackKey)
+    setSelectedTrackId(initialTrackId ?? '')
+  } else if (!open && previewingId) {
+    setPreviewingId(null)
+  }
 
   useEffect(() => {
     return () => {
@@ -88,11 +91,10 @@ export function StoryComposerModal({
   }, [previewUrl])
 
   useEffect(() => {
-    if (!open && previewingId) {
+    if (!open) {
       classicalPlayer.pause()
-      setPreviewingId(null)
     }
-  }, [open, previewingId])
+  }, [open])
 
   const selectedTrack = useMemo(
     () => availableTracks.find((t) => t.id === selectedTrackId) ?? null,
@@ -145,7 +147,7 @@ export function StoryComposerModal({
       return
     }
     if (!isSignedIn) {
-      setError('Sign in with your email account to post to Stories.')
+      setError('Sign in with Google to post to Stories.')
       onRequestGoogleSignIn?.()
       return
     }

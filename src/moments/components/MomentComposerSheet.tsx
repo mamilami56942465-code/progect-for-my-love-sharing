@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
+  Link2,
   Loader2,
   Music2,
   Pause,
@@ -38,6 +39,10 @@ import {
 import { extractUserFacingError } from '../../firebase/errorHandler'
 import { publishMomentToFirebase } from '../repository'
 import { saveLocalMomentDraft } from '../localStore'
+import {
+  checkFirebaseStorageAvailability,
+  validateExternalVideoUrl,
+} from '../storageStatus'
 import {
   MOMENT_CATEGORIES,
   MOMENT_LIMITS,
@@ -95,6 +100,9 @@ export function MomentComposerSheet({
 }: MomentComposerSheetProps) {
   const [step, setStep] = useState<1 | 2>(1)
   const [mediaType, setMediaType] = useState<'photos' | 'video'>('photos')
+  const [videoSource, setVideoSource] = useState<'upload' | 'link'>('link')
+  const [videoUrl, setVideoUrl] = useState('')
+  const [storageStatus, setStorageStatus] = useState<'idle' | 'checking' | 'available' | 'unavailable'>('idle')
   const [files, setFiles] = useState<File[]>([])
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0)
   const [title, setTitle] = useState('')
@@ -151,16 +159,34 @@ export function MomentComposerSheet({
     }
   }, [previewUrls])
 
-  useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
     if (open) {
-      setAuthorName((prev) => prev || defaultAuthorName)
-      setFamilyLabel((prev) => prev || defaultFamilyLabel || 'All Families')
-      if (initialTrackId) {
-        setSelectedTrackId(initialTrackId)
-      }
+      if (!authorName) setAuthorName(defaultAuthorName)
+      if (!familyLabel) setFamilyLabel(defaultFamilyLabel || 'All Families')
+      if (initialTrackId) setSelectedTrackId(initialTrackId)
       setError('')
     }
-  }, [open, defaultAuthorName, defaultFamilyLabel, initialTrackId])
+  }
+
+  useEffect(() => {
+    if (!open || mediaType !== 'video' || storageStatus !== 'idle') return
+    let active = true
+    void checkFirebaseStorageAvailability().then((res) => {
+      if (!active) return
+      if (res.available) {
+        setStorageStatus('available')
+        setVideoSource('upload')
+      } else {
+        setStorageStatus('unavailable')
+        setVideoSource('link')
+      }
+    })
+    return () => {
+      active = false
+    }
+  }, [open, mediaType, storageStatus])
 
   useEffect(() => {
     if (!open) return
@@ -212,6 +238,7 @@ export function MomentComposerSheet({
     stopPreviewIfRunning()
     setStep(1)
     setFiles([])
+    setVideoUrl('')
     setPreviewSlideIdx(0)
     setTitle('')
     setCaption('')
@@ -284,9 +311,26 @@ export function MomentComposerSheet({
   }
 
   const handleNextStep = () => {
-    if (files.length === 0) {
-      setError(mediaType === 'photos' ? 'Choose at least 1 photo first.' : 'Choose a video clip first.')
-      return
+    if (mediaType === 'photos') {
+      if (files.length === 0) {
+        setError('Choose at least 1 photo first.')
+        return
+      }
+    } else if (videoSource === 'link') {
+      const checked = validateExternalVideoUrl(videoUrl)
+      if (!checked.valid) {
+        setError(checked.error)
+        return
+      }
+    } else {
+      if (storageStatus === 'unavailable') {
+        setError('Direct video uploads are unavailable on this project right now. Paste an https:// video link or switch to Photos + Music.')
+        return
+      }
+      if (files.length === 0) {
+        setError('Choose a video clip first.')
+        return
+      }
     }
     setError('')
     setPreviewSlideIdx(0)
@@ -313,6 +357,16 @@ export function MomentComposerSheet({
           height: compressed.height,
         })
       }
+    } else if (videoSource === 'link') {
+      const checked = validateExternalVideoUrl(videoUrl)
+      if (!checked.valid) {
+        throw new Error(checked.error)
+      }
+      mediaItems.push({
+        url: checked.url,
+        alt: title.trim(),
+        kind: 'video',
+      })
     } else {
       const url = URL.createObjectURL(files[0])
       mediaItems.push({
@@ -355,6 +409,7 @@ export function MomentComposerSheet({
   }
 
   const handleSubmit = async (mode: 'cloud' | 'local') => {
+    const usingVideoLink = mediaType === 'video' && videoSource === 'link'
     const effectiveTitle = title.trim() || deriveTitleFromCaption(caption)
     const check = validateMomentDraft({
       title: effectiveTitle,
@@ -364,17 +419,27 @@ export function MomentComposerSheet({
       familyLabel,
       authorDisplayName: authorName,
       mediaType,
-      fileCount: files.length,
+      fileCount: usingVideoLink ? (videoUrl.trim() ? 1 : 0) : files.length,
       videoSizeBytes:
-        mediaType === 'video' && files[0] && files[0].size <= MOMENT_LIMITS.maxRawVideoFileBytes
+        !usingVideoLink &&
+        mediaType === 'video' &&
+        files[0] &&
+        files[0].size <= MOMENT_LIMITS.maxRawVideoFileBytes
           ? undefined
-          : mediaType === 'video'
+          : !usingVideoLink && mediaType === 'video'
             ? files[0]?.size
             : undefined,
     })
     if (!check.valid) {
       setError(check.errors[0])
       return
+    }
+    if (usingVideoLink) {
+      const urlCheck = validateExternalVideoUrl(videoUrl)
+      if (!urlCheck.valid) {
+        setError(urlCheck.error)
+        return
+      }
     }
 
     setBusy(true)
@@ -391,7 +456,8 @@ export function MomentComposerSheet({
           authorKind,
           authorMemberCode,
           mediaType,
-          files,
+          files: usingVideoLink ? [] : files,
+          videoUrl: usingVideoLink ? videoUrl.trim() : null,
           bgTrackId: selectedTrack ? selectedTrack.id : null,
           bgTrackTitle: selectedTrack ? selectedTrack.title : null,
           bgTrackArtist: selectedTrack ? selectedTrack.composer : null,
@@ -409,7 +475,7 @@ export function MomentComposerSheet({
         setProgress(50)
         setProgressLabel('Saving private draft on this device…')
         const localMoment = await buildLocalDeviceMoment()
-        if (mediaType === 'photos') {
+        if (mediaType === 'photos' || videoSource === 'link') {
           const saved = saveLocalMomentDraft(localMoment)
           if (!saved) {
             throw new Error(
@@ -490,41 +556,159 @@ export function MomentComposerSheet({
                   }}
                 >
                   <Video size={16} aria-hidden="true" />
-                  <span>Video (auto-shrink)</span>
+                  <span>Short Video</span>
                 </button>
               </div>
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept={mediaType === 'photos' ? 'image/jpeg,image/png,image/webp,image/heic,image/heif' : 'video/mp4,video/webm,video/quicktime'}
-                multiple={mediaType === 'photos'}
-                onChange={handleFileChange}
-                className="ls-sr-only"
-                aria-label={mediaType === 'photos' ? 'Select photos' : 'Select short video'}
-              />
+              {mediaType === 'photos' ? (
+                <>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                    multiple
+                    onChange={handleFileChange}
+                    className="ls-sr-only"
+                    aria-label="Select photos"
+                  />
 
-              <button
-                type="button"
-                className="mm-upload-drop"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={22} aria-hidden="true" />
-                <strong>
-                  {files.length > 0
-                    ? mediaType === 'photos'
-                      ? `${files.length}/${MOMENT_LIMITS.maxMediaItems} photo${files.length === 1 ? '' : 's'} ready${files.length < MOMENT_LIMITS.maxMediaItems ? ' — tap to add more' : ''}`
-                      : `${files[0].name} (${formatBytesLabel(files[0].size)}) — tap to change`
-                    : mediaType === 'photos'
-                      ? 'Select 1 to 8 photos'
-                      : 'Choose 1 video clip (up to 100 MB raw)'}
-                </strong>
-                <span>
-                  {mediaType === 'photos'
-                    ? 'Optimized at crisp 1080px on your device so multi-photo posts stay sharp and 100% free-tier.'
-                    : 'Note: Short videos require external video storage (Cloudinary Free or Firebase Blaze). For free zero-card sharing right now, use Photos + Music.'}
-                </span>
-              </button>
+                  <button
+                    type="button"
+                    className="mm-upload-drop"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload size={22} aria-hidden="true" />
+                    <strong>
+                      {files.length > 0
+                        ? `${files.length}/${MOMENT_LIMITS.maxMediaItems} photo${files.length === 1 ? '' : 's'} ready${files.length < MOMENT_LIMITS.maxMediaItems ? ' — tap to add more' : ''}`
+                        : 'Select 1 to 8 photos'}
+                    </strong>
+                    <span>
+                      Optimized at crisp 1080px on your device so multi-photo posts stay sharp and
+                      100% free-tier.
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <div className="mm-video-options">
+                  {storageStatus === 'unavailable' ? (
+                    <div className="mm-cloud-notice is-warn" role="status">
+                      <p>
+                        <strong>Direct video file uploads aren’t enabled on this project yet.</strong>{' '}
+                        Firebase Cloud Storage returns <code>404</code> (enabling Storage requires a
+                        Blaze plan in Firebase Console), so 100 MB file uploads cannot finish here.
+                      </p>
+                      <p className="mm-cloud-subnote">
+                        Share a video for free right now by pasting a direct <code>https://</code>{' '}
+                        video link below, or switch to Photos + Music.
+                      </p>
+                      <div className="mm-storage-notice-actions">
+                        <button
+                          type="button"
+                          className="mm-btn-secondary mm-btn-sm"
+                          onClick={() => {
+                            setMediaType('photos')
+                            setVideoUrl('')
+                            setFiles([])
+                            setError('')
+                          }}
+                        >
+                          <ImageIcon size={14} aria-hidden="true" />
+                          <span>Switch to Photos + Music</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {storageStatus === 'available' ? (
+                    <div className="mm-segmented mm-segmented-compact" role="tablist" aria-label="Video source">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={videoSource === 'upload'}
+                        className={`mm-seg-btn ${videoSource === 'upload' ? 'mm-seg-active' : ''}`}
+                        onClick={() => {
+                          setVideoSource('upload')
+                          setError('')
+                        }}
+                      >
+                        <Upload size={14} aria-hidden="true" />
+                        <span>Upload file</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={videoSource === 'link'}
+                        className={`mm-seg-btn ${videoSource === 'link' ? 'mm-seg-active' : ''}`}
+                        onClick={() => {
+                          setVideoSource('link')
+                          setFiles([])
+                          setError('')
+                        }}
+                      >
+                        <Link2 size={14} aria-hidden="true" />
+                        <span>Paste HTTPS link</span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {videoSource === 'upload' && storageStatus === 'available' ? (
+                    <>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="video/mp4,video/webm,video/quicktime"
+                        onChange={handleFileChange}
+                        className="ls-sr-only"
+                        aria-label="Select short video"
+                      />
+                      <button
+                        type="button"
+                        className="mm-upload-drop"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Upload size={22} aria-hidden="true" />
+                        <strong>
+                          {files.length > 0
+                            ? `${files[0].name} (${formatBytesLabel(files[0].size)}) — tap to change`
+                            : 'Choose 1 video clip (up to 100 MB raw)'}
+                        </strong>
+                        <span>
+                          Compressed on your device to 25 MB or smaller before uploading to Firebase
+                          Storage.
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <div className="mm-video-link-card">
+                      <label htmlFor="mm-video-url-input" className="mm-video-link-label">
+                        <Link2 size={15} aria-hidden="true" />
+                        <span>Direct HTTPS video link (.mp4, .webm, or .mov)</span>
+                      </label>
+                      <input
+                        id="mm-video-url-input"
+                        type="url"
+                        inputMode="url"
+                        placeholder="https://cdn.example.com/fellowship-clip.mp4"
+                        value={videoUrl}
+                        onChange={(e) => {
+                          setVideoUrl(e.target.value)
+                          if (error) setError('')
+                        }}
+                      />
+                      <p className="mm-video-link-hint">
+                        Works 100% free with any direct HTTPS video host (e.g. Cloudinary Free,
+                        Archive.org, or Cloudflare R2).
+                      </p>
+                      {videoUrl.trim().startsWith('https://') && !/\s/.test(videoUrl.trim()) ? (
+                        <div className="mm-video-link-preview">
+                          <video src={videoUrl.trim()} controls muted playsInline preload="metadata" />
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {previewUrls.length > 0 ? (
                 <div className="mm-preview-section">
@@ -583,7 +767,13 @@ export function MomentComposerSheet({
           ) : (
             <div className="mm-form-stack">
               {/* Live Instagram-style Multi-Slide Preview with Audio Overlay */}
-              {previewUrls.length > 0 ? (
+              {mediaType === 'video' && videoSource === 'link' && videoUrl.trim().startsWith('https://') ? (
+                <div className="mm-composer-hero-preview">
+                  <video src={videoUrl.trim()} controls muted playsInline loop preload="metadata" />
+                  <div className="mm-composer-hero-scrim" aria-hidden="true" />
+                  <div className="mm-composer-hero-top">Linked video</div>
+                </div>
+              ) : previewUrls.length > 0 ? (
                 <div className="mm-composer-hero-preview">
                   {previewUrls[Math.min(previewSlideIdx, previewUrls.length - 1)].type.startsWith('video/') ? (
                     <video

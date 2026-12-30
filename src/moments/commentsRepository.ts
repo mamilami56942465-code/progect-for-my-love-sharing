@@ -6,8 +6,8 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
-  Timestamp,
   writeBatch,
 } from 'firebase/firestore'
 import { auth, db } from '../firebase/config'
@@ -17,19 +17,10 @@ import { STORY_LIMITS, type MomentCommentRecord } from './types'
 const MOMENTS_COLLECTION = 'moments'
 const COMMENTS_SUBCOLLECTION = 'comments'
 
-function makeCommentId(): string {
-  const rand = Math.random().toString(36).slice(2, 10)
-  return `cmt-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '')
-}
+import { makeSafeId, toMs } from './firestoreHelpers'
 
-function toMs(val: unknown): number {
-  if (val instanceof Timestamp) return val.toMillis()
-  if (typeof val === 'number' && Number.isFinite(val)) return val
-  if (val && typeof val === 'object' && 'seconds' in val) {
-    const sec = Number((val as { seconds?: unknown }).seconds)
-    if (Number.isFinite(sec)) return sec * 1000
-  }
-  return Date.now()
+function makeCommentId(): string {
+  return makeSafeId('cmt')
 }
 
 export async function loadMomentComments(momentId: string): Promise<MomentCommentRecord[]> {
@@ -58,8 +49,8 @@ export async function loadMomentComments(momentId: string): Promise<MomentCommen
       }
     })
     return items.sort((a, b) => a.createdAtMs - b.createdAtMs)
-  } catch {
-    return []
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `${MOMENTS_COLLECTION}/${momentId}/${COMMENTS_SUBCOLLECTION}`)
   }
 }
 
@@ -71,7 +62,7 @@ export async function postMomentComment(params: {
 }): Promise<MomentCommentRecord> {
   const user = auth.currentUser
   if (!user || !user.emailVerified) {
-    throw new Error('Sign in with your email account to post a comment.')
+    throw new Error('Sign in with Google to post a comment.')
   }
   if (params.momentId.startsWith('local-') || params.momentId.startsWith('showcase-')) {
     throw new Error('Publish this post first before adding comments.')
@@ -122,17 +113,34 @@ export async function postMomentComment(params: {
 export async function deleteMomentComment(params: {
   momentId: string
   commentId: string
-}): Promise<void> {
+}): Promise<boolean> {
   try {
-    const batch = writeBatch(db)
-    batch.delete(
-      doc(db, MOMENTS_COLLECTION, params.momentId, COMMENTS_SUBCOLLECTION, params.commentId),
+    const commentRef = doc(
+      db,
+      MOMENTS_COLLECTION,
+      params.momentId,
+      COMMENTS_SUBCOLLECTION,
+      params.commentId,
     )
-    batch.update(doc(db, MOMENTS_COLLECTION, params.momentId), {
-      commentCount: increment(-1),
-      updatedAt: serverTimestamp(),
+    const momentRef = doc(db, MOMENTS_COLLECTION, params.momentId)
+    return await runTransaction(db, async (tx) => {
+      const commentSnap = await tx.get(commentRef)
+      if (!commentSnap.exists()) {
+        return false
+      }
+      const momentSnap = await tx.get(momentRef)
+      tx.delete(commentRef)
+      if (momentSnap.exists()) {
+        const currentCount = Number(momentSnap.data()?.commentCount ?? 0)
+        if (Number.isFinite(currentCount) && currentCount > 0) {
+          tx.update(momentRef, {
+            commentCount: currentCount - 1,
+            updatedAt: serverTimestamp(),
+          })
+        }
+      }
+      return true
     })
-    await batch.commit()
   } catch (error) {
     handleFirestoreError(
       error,

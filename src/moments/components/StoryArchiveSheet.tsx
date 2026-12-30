@@ -22,30 +22,38 @@ export function StoryArchiveSheet({
   onChanged,
 }: StoryArchiveSheetProps) {
   const [stories, setStories] = useState<StoryRecord[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const [renderedAtMs, setRenderedAtMs] = useState(0)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const currentKey = open && authorUid ? authorUid : null
+  const loading = Boolean(currentKey && loadedKey !== currentKey)
+
   useEffect(() => {
-    if (!open || !authorUid) return
+    if (!currentKey) return
     let active = true
-    setLoading(true)
-    setError(null)
-    void loadMyArchivedAndExpiredStories(authorUid)
+    void loadMyArchivedAndExpiredStories(currentKey)
       .then((items) => {
-        if (active) setStories(items)
+        if (!active) return
+        setError(null)
+        setRenderedAtMs(Date.now())
+        setStories(items)
+        setLoadedKey(currentKey)
       })
-      .finally(() => {
-        if (active) setLoading(false)
+      .catch((err) => {
+        if (!active) return
+        setError(err instanceof Error ? err.message : 'Could not load stories.')
+        setLoadedKey(currentKey)
       })
     return () => {
       active = false
     }
-  }, [open, authorUid])
+  }, [currentKey])
 
   if (!open) return null
 
-  const now = Date.now()
+  const now = renderedAtMs
 
   const handleToggleArchive = async (story: StoryRecord) => {
     setBusyId(story.id)

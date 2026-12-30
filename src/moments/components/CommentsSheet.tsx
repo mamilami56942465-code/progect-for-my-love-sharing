@@ -40,28 +40,35 @@ export function CommentsSheet({
   onCommentCountChange,
 }: CommentsSheetProps) {
   const [comments, setComments] = useState<MomentCommentRecord[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loadedMomentId, setLoadedMomentId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const listEndRef = useRef<HTMLDivElement | null>(null)
 
+  const targetMomentId = open && moment ? moment.id : null
+  const loading = Boolean(targetMomentId && loadedMomentId !== targetMomentId)
+
   useEffect(() => {
-    if (!open || !moment) return
+    if (!targetMomentId) return
     let active = true
-    setLoading(true)
-    setError(null)
-    void loadMomentComments(moment.id)
+    void loadMomentComments(targetMomentId)
       .then((items) => {
-        if (active) setComments(items)
+        if (!active) return
+        setError(null)
+        setComments(items)
+        setLoadedMomentId(targetMomentId)
       })
-      .finally(() => {
-        if (active) setLoading(false)
+      .catch((err) => {
+        if (!active) return
+        setComments([])
+        setError(extractUserFacingError(err))
+        setLoadedMomentId(targetMomentId)
       })
     return () => {
       active = false
     }
-  }, [open, moment])
+  }, [targetMomentId])
 
   useEffect(() => {
     if (!open) return
@@ -101,9 +108,11 @@ export function CommentsSheet({
 
   const handleDelete = async (comment: MomentCommentRecord) => {
     try {
-      await deleteMomentComment({ momentId: moment.id, commentId: comment.id })
+      const deleted = await deleteMomentComment({ momentId: moment.id, commentId: comment.id })
       setComments((prev) => prev.filter((c) => c.id !== comment.id))
-      onCommentCountChange?.(moment.id, -1)
+      if (deleted) {
+        onCommentCountChange?.(moment.id, -1)
+      }
     } catch (err) {
       setError(extractUserFacingError(err))
     }
@@ -207,14 +216,14 @@ export function CommentsSheet({
             <p className="ls-sheet-note">Publish this moment first to enable team comments.</p>
           ) : !isSignedIn ? (
             <div className="ls-comments-signin-bar">
-              <span>Sign in with your email account to leave a comment.</span>
+              <span>Sign in with Google to leave a comment.</span>
               {onRequestGoogleSignIn && (
                 <button
                   type="button"
                   className="ls-primary-btn"
                   onClick={onRequestGoogleSignIn}
                 >
-                  Sign In
+                  Sign in with Google
                 </button>
               )}
             </div>
@@ -223,6 +232,7 @@ export function CommentsSheet({
               <input
                 type="text"
                 className="ls-comment-input"
+                aria-label="Write a comment"
                 placeholder={`Comment as ${authorDisplayName}…`}
                 value={draft}
                 maxLength={STORY_LIMITS.commentMaxLength}

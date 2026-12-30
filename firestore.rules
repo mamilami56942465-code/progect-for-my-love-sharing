@@ -1301,6 +1301,10 @@ service cloud.firestore {
       return val is int && val >= 0 && val <= maxVal;
     }
 
+    function isOptionalNonNegInt(d, key, maxVal) {
+      return !(key in d) || d[key] == null || isNonNegInt(d[key], maxVal);
+    }
+
     function isCounterDeltaInBounds(key, minDelta, maxDelta) {
       return !(key in incoming().diff(existing()).affectedKeys()) || (
         incoming()[key] is int &&
@@ -1351,8 +1355,8 @@ service cloud.firestore {
         && isOptionalId(d, 'bgTrackId')
         && isOptionalString(d, 'bgTrackTitle', 300)
         && isOptionalString(d, 'bgTrackArtist', 300)
-        && isOptionalInt(d, 'bgTrackStartSec')
-        && isOptionalInt(d, 'bgTrackDurationSec')
+        && isOptionalNonNegInt(d, 'bgTrackStartSec', 36000)
+        && isOptionalNonNegInt(d, 'bgTrackDurationSec', 3600)
         && (!('commentCount' in d) || isNonNegInt(d.commentCount, 10000000))
         && d.mediaType in ['photos', 'video']
         && d.mediaItems is list && d.mediaItems.size() >= 1 && d.mediaItems.size() <= 8
@@ -1545,7 +1549,7 @@ service cloud.firestore {
         && d.source == 'audio'
         && isSafeHttpsUrl(d.audioUrl)
         && isOptionalString(d, 'storagePath', 400)
-        && isOptionalInt(d, 'durationSec')
+        && isOptionalNonNegInt(d, 'durationSec', 36000)
         && isOptionalString(d, 'addedByName', 100)
         && isValidId(d.addedByUid)
         && d.createdAt == request.time;
@@ -1656,7 +1660,8 @@ service cloud.firestore {
       allow create: if isVerified()
         && isValidId(momentId)
         && isValidMomentMedia(momentId)
-        && incoming().authorUid == request.auth.uid;
+        && incoming().authorUid == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/moments/$(momentId));
       allow update: if false;
       allow delete: if isValidId(momentId) && isLeader();
 
@@ -1671,7 +1676,8 @@ service cloud.firestore {
         allow create: if isVerified()
           && isValidId(momentId)
           && isValidMomentSlideDoc(momentId, slideIdx)
-          && incoming().authorUid == request.auth.uid;
+          && incoming().authorUid == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/moments/$(momentId));
         allow update: if false;
         allow delete: if isValidId(momentId) && isLeader();
       }
@@ -1696,15 +1702,15 @@ service cloud.firestore {
         && isOptionalId(d, 'bgTrackId')
         && isOptionalString(d, 'bgTrackTitle', 300)
         && isOptionalString(d, 'bgTrackArtist', 300)
-        && isOptionalInt(d, 'bgTrackStartSec')
-        && isOptionalInt(d, 'bgTrackDurationSec')
+        && isOptionalNonNegInt(d, 'bgTrackStartSec', 36000)
+        && isOptionalNonNegInt(d, 'bgTrackDurationSec', 3600)
         && d.status in ['active', 'archived']
         && isNonNegInt(d.viewCount, 1000000)
         && isNonNegInt(d.reactionCount, 1000000)
         && isNonNegInt(d.replyCount, 1000000)
         && d.expiresAt is timestamp
         && d.updatedAt == request.time
-        && (isCreate ? (d.createdAt == request.time && d.expiresAt > request.time) : (d.createdAt == existing().createdAt && d.expiresAt == existing().expiresAt));
+        && (isCreate ? (d.createdAt == request.time && d.expiresAt > request.time && d.expiresAt <= request.time + duration.value(26, 'h')) : (d.createdAt == existing().createdAt && d.expiresAt == existing().expiresAt));
     }
 
     // 34. STORIES (24-Hour Instagram-Style Stories — Public Active Read, Owner/Leader Archive & Delete)
@@ -1865,7 +1871,8 @@ service cloud.firestore {
       allow create: if isVerified()
         && isValidId(storyId)
         && isValidStoryMedia(storyId)
-        && incoming().authorUid == request.auth.uid;
+        && incoming().authorUid == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/stories/$(storyId));
       allow update: if false;
       allow delete: if isValidId(storyId) && (
         isLeader() ||

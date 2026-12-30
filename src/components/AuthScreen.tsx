@@ -139,25 +139,51 @@ export function AuthScreen({
 
         <div className="ls-segment" role="tablist" aria-label="Sign-in mode">
           <button
+            id="ls-tab-member"
             type="button"
             role="tab"
             aria-selected={entryMode === 'member'}
+            aria-controls="ls-panel-member"
+            tabIndex={entryMode === 'member' ? 0 : -1}
             className={`ls-segment-btn ${entryMode === 'member' ? 'ls-segment-active' : ''}`}
             onClick={() => {
               setEntryMode('member')
               setLocalError('')
             }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'End') {
+                e.preventDefault()
+                setEntryMode('admin')
+                setLocalError('')
+                document.getElementById('ls-tab-admin')?.focus()
+              } else if (e.key === 'Home') {
+                e.preventDefault()
+              }
+            }}
           >
             Member
           </button>
           <button
+            id="ls-tab-admin"
             type="button"
             role="tab"
             aria-selected={entryMode === 'admin'}
+            aria-controls="ls-panel-admin"
+            tabIndex={entryMode === 'admin' ? 0 : -1}
             className={`ls-segment-btn ${entryMode === 'admin' ? 'ls-segment-active' : ''}`}
             onClick={() => {
               setEntryMode('admin')
               setLocalError('')
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home') {
+                e.preventDefault()
+                setEntryMode('member')
+                setLocalError('')
+                document.getElementById('ls-tab-member')?.focus()
+              } else if (e.key === 'End') {
+                e.preventDefault()
+              }
             }}
           >
             Admin
@@ -165,7 +191,13 @@ export function AuthScreen({
         </div>
 
         {entryMode === 'member' ? (
-          <form className="ls-form" onSubmit={handleCodeSubmit}>
+          <form
+            id="ls-panel-member"
+            role="tabpanel"
+            aria-labelledby="ls-tab-member"
+            className="ls-form"
+            onSubmit={handleCodeSubmit}
+          >
             <div className="ls-field">
               <label htmlFor="ls-member-code">3-Digit ID</label>
               <input
@@ -198,7 +230,12 @@ export function AuthScreen({
             </button>
           </form>
         ) : (
-          <div className="ls-form">
+          <div
+            id="ls-panel-admin"
+            role="tabpanel"
+            aria-labelledby="ls-tab-admin"
+            className="ls-form"
+          >
             {embeddedInfo.isEmbedded || suggestExternalChrome ? (
               <div className="ls-auth-notice" role="status">
                 <p>

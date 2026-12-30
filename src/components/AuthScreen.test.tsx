@@ -120,6 +120,33 @@ describe('AuthScreen Admin Google sign-in flow', () => {
       configurable: true,
     })
   })
+
+  it('supports keyboard Arrow/Home/End navigation and links tabs to tabpanels', () => {
+    render(
+      <AuthScreen
+        authError=""
+        onMemberCodeSubmit={vi.fn(async () => undefined)}
+        onGoogleSignIn={vi.fn(async () => undefined)}
+      />,
+    )
+
+    const memberTab = screen.getByRole('tab', { name: 'Member' })
+    const adminTab = screen.getByRole('tab', { name: 'Admin' })
+
+    expect(memberTab).toHaveAttribute('aria-selected', 'true')
+    expect(memberTab).toHaveAttribute('tabindex', '0')
+    expect(adminTab).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tabpanel', { name: 'Member' })).toBeInTheDocument()
+
+    fireEvent.keyDown(memberTab, { key: 'ArrowRight' })
+    expect(adminTab).toHaveAttribute('aria-selected', 'true')
+    expect(adminTab).toHaveFocus()
+    expect(screen.getByRole('tabpanel', { name: 'Admin' })).toBeInTheDocument()
+
+    fireEvent.keyDown(adminTab, { key: 'Home' })
+    expect(memberTab).toHaveAttribute('aria-selected', 'true')
+    expect(memberTab).toHaveFocus()
+  })
 })
 
 describe('extractUserFacingError Google mobile error messages', () => {

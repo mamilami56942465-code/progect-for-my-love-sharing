@@ -467,7 +467,9 @@ export function MomentsFeedView({
 
   // Live cross-device feed sync + bounded initial pool fetch + reconnect/tab-focus refresh
   useEffect(() => {
-    void refreshCloudData(false)
+    const initialFetchTimer = window.setTimeout(() => {
+      void refreshCloudData(false)
+    }, 0)
 
     const unsubscribe = subscribeToPublishedMoments(
       (liveMoments) => {
@@ -494,6 +496,7 @@ export function MomentsFeedView({
     document.addEventListener('visibilitychange', handleVisibility)
 
     return () => {
+      window.clearTimeout(initialFetchTimer)
       unsubscribe()
       window.removeEventListener('online', handleOnline)
       document.removeEventListener('visibilitychange', handleVisibility)
@@ -524,8 +527,14 @@ export function MomentsFeedView({
   }, [])
 
   useEffect(() => {
-    void refreshLiveStories()
-  }, [refreshLiveStories])
+    let active = true
+    void loadActiveStories().then((items) => {
+      if (active) setLiveStories(items)
+    })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const liveStoryGroups = useMemo(
     () => groupStoriesByAuthor(liveStories, taste.seenStoryIds, currentUid),
@@ -963,9 +972,14 @@ export function MomentsFeedView({
           kind,
           nextActive,
           otherActive,
+        }).then((ok) => {
+          if (!ok) {
+            patchMomentCount(moment.id, kind === 'amen' ? 'amenCount' : 'loveCount', nextActive ? -1 : 1)
+            showToast('Could not sync that reaction right now. Check your connection.')
+          }
         })
       } else if (nextActive && !moment.isShowcase && !moment.id.startsWith('local-')) {
-        showToast('Saved on this device — sign in with email to sync counts.')
+        showToast('Saved on this device — sign in with Google to sync counts.')
       }
     },
     [canPublishToCloud, commitTasteUpdate, showToast],
@@ -984,10 +998,30 @@ export function MomentsFeedView({
     modalOpenRef.current =
       composerOpen ||
       storyViewerIndex !== null ||
+      storyComposerOpen ||
+      liveStoryViewerGroupIdx !== null ||
+      storyArchiveOpen ||
+      commentsTarget !== null ||
+      detailTarget !== null ||
+      audioPageTrackId !== null ||
+      resetDialogOpen ||
       reportTarget !== null ||
       deleteTarget !== null ||
       musicDrawerOpen
-  }, [composerOpen, storyViewerIndex, reportTarget, deleteTarget, musicDrawerOpen])
+  }, [
+    composerOpen,
+    storyViewerIndex,
+    storyComposerOpen,
+    liveStoryViewerGroupIdx,
+    storyArchiveOpen,
+    commentsTarget,
+    detailTarget,
+    audioPageTrackId,
+    resetDialogOpen,
+    reportTarget,
+    deleteTarget,
+    musicDrawerOpen,
+  ])
 
   // Keyboard shortcuts on desktop inside dark Reels theater (ArrowUp/ArrowDown/Space/M/L)
   useEffect(() => {
@@ -1385,14 +1419,6 @@ export function MomentsFeedView({
           </button>
           <button
             type="button"
-            className={`ig-hdr-icon-btn ${isReelSurface ? 'is-dark' : ''}`}
-            onClick={() => setComposerOpen(true)}
-            aria-label="Share a new moment"
-          >
-            <Plus size={20} strokeWidth={2.2} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
             className="mm-portal-btn"
             onClick={onOpenPortal}
           >
@@ -1402,29 +1428,31 @@ export function MomentsFeedView({
         </div>
       </header>
 
-      {/* Instagram Web Left Sidebar (desktop >= 1024px for light Instagram surfaces) */}
-      {!isReelSurface ? (
-        <aside className="ig-left-rail" aria-label="Primary navigation">
-          <button
-            type="button"
-            className="ig-brand-block kn-brand-trigger"
-            aria-label="KOINONIA — Love Sharing home"
-            onClick={() => {
-              setSurface('home')
-              setFamilyFilter('all')
-              setBrandReplayKey((prev) => prev + 1)
-              window.scrollTo({ top: 0, behavior: 'smooth' })
-            }}
-          >
-            <KoinoniaWordmark
-              key={`desktop-brand-${brandReplayKey}`}
-              variant="light"
-              size="lg"
-              showFlourish
-              interactive
-              subtitle="by Love Sharing"
-            />
-          </button>
+      {/* Persistent Web Left Sidebar (desktop >= 1024px across all surfaces including Reels) */}
+      <aside
+        className={`ig-left-rail ${isReelSurface ? 'ig-left-rail-dark' : ''}`}
+        aria-label="Primary navigation"
+      >
+        <button
+          type="button"
+          className="ig-brand-block kn-brand-trigger"
+          aria-label="KOINONIA — Love Sharing home"
+          onClick={() => {
+            setSurface('home')
+            setFamilyFilter('all')
+            setBrandReplayKey((prev) => prev + 1)
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+          }}
+        >
+          <KoinoniaWordmark
+            key={`desktop-brand-${brandReplayKey}-${isReelSurface ? 'dark' : 'light'}`}
+            variant={isReelSurface ? 'dark' : 'light'}
+            size="lg"
+            showFlourish
+            interactive
+            subtitle="by Love Sharing"
+          />
+        </button>
 
           <nav className="ig-rail-nav">
             <button
@@ -1448,12 +1476,13 @@ export function MomentsFeedView({
             <button
               type="button"
               className={`ig-rail-link ${isReelSurface ? 'is-active' : ''}`}
+              aria-current={isReelSurface ? 'page' : undefined}
               onClick={() => {
                 setSurface('reels')
                 setActiveIndex(0)
               }}
             >
-              <Clapperboard size={22} strokeWidth={1.85} aria-hidden="true" />
+              <Clapperboard size={22} strokeWidth={isReelSurface ? 2.3 : 1.85} aria-hidden="true" />
               <span>Reels</span>
             </button>
             <button
@@ -1509,11 +1538,10 @@ export function MomentsFeedView({
                 ? viewerDisplayName
                   ? `Signed in · ${viewerDisplayName}`
                   : 'Signed in · Ready to share'
-                : 'Sign in with email to post, like, and sync'}
+                : 'Sign in with Google to post, like, and sync'}
             </p>
           </div>
-        </aside>
-      ) : null}
+      </aside>
 
       {toast ? (
         <div className="mm-toast" role="status" aria-live="polite">
@@ -1524,6 +1552,7 @@ export function MomentsFeedView({
       {surface === 'home' ? (
         <div className="ig-home-layout">
           <main className="ig-feed-col" aria-label="Love Sharing team feed">
+            <h1 className="sr-only">KOINONIA — Love Sharing Community Feed</h1>
             {/* Instagram-style 24-Hour Stories Tray */}
             <section className="ig-stories-card" aria-label="Stories">
               <div className="ig-stories-strip">
@@ -1573,10 +1602,12 @@ export function MomentsFeedView({
                 {/* Existing highlight stories */}
                 {stories.slice(0, 6).map((story, idx) => {
                   const cover = story.moment.mediaItems[0]
+                  const famLower = story.moment.familyLabel.trim().toLowerCase()
                   const shortLabel =
-                    story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
-                    story.moment.familyLabel.trim().toLowerCase() === 'all families'
-                      ? 'All'
+                    famLower === 'all fellowship' || famLower === 'all families' || !famLower
+                      ? story.moment.authorDisplayName.trim().split(/\s+/)[0] ||
+                        story.moment.title.trim().split(/\s+/)[0] ||
+                        'Highlight'
                       : story.moment.familyLabel
                   return (
                     <button
@@ -1646,16 +1677,21 @@ export function MomentsFeedView({
                 >
                   All Team
                 </button>
-                {familyBreakdown.map(([famName]) => (
-                  <button
-                    key={famName}
-                    type="button"
-                    className={`ig-fam-btn ${familyFilter === famName ? 'is-active' : ''}`}
-                    onClick={() => setFamilyFilter(famName)}
-                  >
-                    {famName === 'All Fellowship' || famName === 'All Families' ? 'All' : famName}
-                  </button>
-                ))}
+                {familyBreakdown
+                  .filter(([famName]) => {
+                    const lower = famName.trim().toLowerCase()
+                    return lower !== 'all fellowship' && lower !== 'all families'
+                  })
+                  .map(([famName]) => (
+                    <button
+                      key={famName}
+                      type="button"
+                      className={`ig-fam-btn ${familyFilter === famName ? 'is-active' : ''}`}
+                      onClick={() => setFamilyFilter(famName)}
+                    >
+                      {famName}
+                    </button>
+                  ))}
               </div>
               <button
                 type="button"
@@ -1739,13 +1775,13 @@ export function MomentsFeedView({
 
             {!canPublishToCloud && uploadableLocalDrafts.length === 0 ? (
               <div className="ig-mobile-signin-strip" role="status">
-                <span>Sign in with your email to post, like, and sync with the team.</span>
+                <span>Sign in with Google to post, like, and sync with the team.</span>
                 <button
                   type="button"
                   className="mm-btn-primary ig-mobile-signin-btn"
                   onClick={onRequestGoogleSignIn ?? onOpenPortal}
                 >
-                  Sign in with Email
+                  Sign in with Google
                 </button>
               </div>
             ) : null}
@@ -1888,7 +1924,7 @@ export function MomentsFeedView({
               <p className="ig-team-copy">
                 {canPublishToCloud
                   ? 'You’re signed in and ready to post photos, like, save, and share moments with everyone.'
-                  : 'Sign in directly with your email to post, like, save, and push saved phone photos to everyone — no invite code needed.'}
+                  : 'Sign in directly with Google to post, like, save, and share photos with everyone — no invite code needed.'}
               </p>
               <div className="ig-team-actions">
                 <button
@@ -1913,7 +1949,7 @@ export function MomentsFeedView({
                     className="mm-btn-secondary"
                     onClick={onRequestGoogleSignIn ?? onOpenPortal}
                   >
-                    Sign in with Email
+                    Sign in with Google
                   </button>
                 )}
               </div>
@@ -2042,10 +2078,14 @@ export function MomentsFeedView({
                       />
                     </span>
                     <span className="mm-story-label">
-                      {story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
-                      story.moment.familyLabel.trim().toLowerCase() === 'all families'
-                        ? 'All'
-                        : story.moment.familyLabel}
+                      {(() => {
+                        const famLower = story.moment.familyLabel.trim().toLowerCase()
+                        return famLower === 'all fellowship' || famLower === 'all families' || !famLower
+                          ? story.moment.authorDisplayName.trim().split(/\s+/)[0] ||
+                              story.moment.title.trim().split(/\s+/)[0] ||
+                              'Highlight'
+                          : story.moment.familyLabel
+                      })()}
                     </span>
                   </button>
                 )
@@ -2428,7 +2468,9 @@ export function MomentsFeedView({
                       <span className="mm-story-label">
                         {story.moment.familyLabel.trim().toLowerCase() === 'all fellowship' ||
                         story.moment.familyLabel.trim().toLowerCase() === 'all families'
-                          ? 'All'
+                          ? story.moment.authorDisplayName.trim().split(/\s+/)[0] ||
+                            story.moment.title.trim().split(/\s+/)[0] ||
+                            'Highlight'
                           : story.moment.familyLabel}
                       </span>
                     </button>

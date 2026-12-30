@@ -57,8 +57,24 @@ export function LeaderMomentsView({
   }, [])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    let active = true
+    void Promise.all([loadAllMomentsForLeader(), loadMomentReportsForLeader()])
+      .then(([allMoments, allReports]) => {
+        if (!active) return
+        setError('')
+        setMoments(allMoments)
+        setReports(allReports)
+        setLoading(false)
+      })
+      .catch((err) => {
+        if (!active) return
+        setError(extractUserFacingError(err))
+        setLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   const openReports = reports.filter((r) => r.status === 'open')
   const filtered = moments.filter((m) => {

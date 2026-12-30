@@ -141,6 +141,15 @@ export function LeaderShell({
             >
               <Film size={18} aria-hidden="true" />
             </button>
+            <button
+              type="button"
+              className="ls-icon-btn"
+              onClick={() => onSelectTab('continuity')}
+              aria-label="Manage access and backups"
+              aria-current={activeTab === 'continuity' ? 'page' : undefined}
+            >
+              <Shield size={18} aria-hidden="true" />
+            </button>
             <PWAInstallButton variant="compact" />
             <button
               type="button"

@@ -11,6 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import { resolveCachedVideoUrl } from '../localMediaCache'
 import { formatRelativeMomentTime } from '../ranking'
 import { MOMENT_CATEGORY_MAP, type MomentReactionKind, type MomentRecord } from '../types'
 
@@ -50,12 +51,37 @@ export function PostDetailModal({
   onOpenInReels,
   onLeaderDelete,
 }: PostDetailModalProps) {
+  const [prevMomentId, setPrevMomentId] = useState<string | null>(moment?.id ?? null)
   const [slideIdx, setSlideIdx] = useState(0)
   const [burst, setBurst] = useState(false)
+  const [mediaFailed, setMediaFailed] = useState<Record<number, boolean>>({})
+  const [cachedVideoSrc, setCachedVideoSrc] = useState<string | null>(null)
+
+  const currentMomentId = moment?.id ?? null
+  if (currentMomentId !== prevMomentId) {
+    setPrevMomentId(currentMomentId)
+    setSlideIdx(0)
+    setMediaFailed({})
+    setCachedVideoSrc(null)
+  }
+
+  const activeSlideUrl = moment?.mediaItems[Math.min(slideIdx, Math.max(0, (moment?.mediaItems.length ?? 1) - 1))]?.url ?? ''
+  const activeSlideKind = moment?.mediaItems[Math.min(slideIdx, Math.max(0, (moment?.mediaItems.length ?? 1) - 1))]?.kind
 
   useEffect(() => {
-    setSlideIdx(0)
-  }, [moment?.id])
+    if (!moment || activeSlideKind !== 'video' || !activeSlideUrl.startsWith('https://')) {
+      return
+    }
+    let cancelled = false
+    void resolveCachedVideoUrl(activeSlideUrl).then((resolved) => {
+      if (!cancelled && resolved !== activeSlideUrl) {
+        setCachedVideoSrc(resolved)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [moment, activeSlideKind, activeSlideUrl])
 
   useEffect(() => {
     if (!moment) return
@@ -106,14 +132,27 @@ export function PostDetailModal({
 
       <div className="ig-detail-card">
         <div className="ig-detail-media" onDoubleClick={handleDoubleClick}>
-          {current?.kind === 'video' ? (
-            <video src={current.url} controls playsInline autoPlay className="ig-detail-img" />
+          {mediaFailed[safeIdx] ? (
+            <div className="ig-media-fallback">
+              <strong>Media unavailable</strong>
+              <span>Check your connection or try opening this post again.</span>
+            </div>
+          ) : current?.kind === 'video' ? (
+            <video
+              src={cachedVideoSrc ?? current.url}
+              controls
+              playsInline
+              autoPlay
+              className="ig-detail-img"
+              onError={() => setMediaFailed((prev) => ({ ...prev, [safeIdx]: true }))}
+            />
           ) : (
             <img
               src={current?.url}
               alt={current?.alt ?? moment.title}
               className="ig-detail-img"
               referrerPolicy="no-referrer"
+              onError={() => setMediaFailed((prev) => ({ ...prev, [safeIdx]: true }))}
             />
           )}
 
@@ -200,7 +239,8 @@ export function PostDetailModal({
                   type="button"
                   className={`ig-action-btn ${loveActive ? 'is-love' : ''}`}
                   onClick={() => onReaction(moment, 'love')}
-                  aria-label="Like post"
+                  aria-label={loveActive ? 'Unlike post' : 'Like post'}
+                  aria-pressed={loveActive}
                 >
                   <Heart size={23} fill={loveActive ? 'currentColor' : 'none'} aria-hidden="true" />
                 </button>
@@ -216,7 +256,8 @@ export function PostDetailModal({
                   type="button"
                   className={`ig-action-btn ${amenActive ? 'is-amen' : ''}`}
                   onClick={() => onReaction(moment, 'amen')}
-                  aria-label="Say Amen"
+                  aria-label={amenActive ? 'Remove Amen' : 'Say Amen'}
+                  aria-pressed={amenActive}
                 >
                   <HeartHandshake size={22} aria-hidden="true" />
                 </button>
@@ -233,7 +274,8 @@ export function PostDetailModal({
                 type="button"
                 className={`ig-action-btn ${savedActive ? 'is-saved' : ''}`}
                 onClick={() => onToggleBookmark(moment)}
-                aria-label="Save post"
+                aria-label={savedActive ? 'Remove saved post' : 'Save post'}
+                aria-pressed={savedActive}
               >
                 <Bookmark size={22} fill={savedActive ? 'currentColor' : 'none'} aria-hidden="true" />
               </button>

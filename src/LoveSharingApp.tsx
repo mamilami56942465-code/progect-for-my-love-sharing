@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { AuthProvider, useAuth } from './firebase/authContext'
 import { extractUserFacingError } from './firebase/errorHandler'
 import { MomentsFeedView } from './moments/components/MomentsFeedView'
-import { LeaderMomentsView } from './moments/components/LeaderMomentsView'
 import {
   addMemberRecord,
   approveOrUpdateUserAccess,
@@ -38,21 +37,12 @@ import {
   type ActorInfo,
 } from './firebase/repository'
 import type { LeaderWorkspaceData, MemberCodePortalDoc, MemberPortalData } from './firebase/types'
-import { AccessPendingScreen, AuthScreen } from './components/AuthScreen'
 import { LeaderShell, type LeaderTab } from './components/LeaderShell'
-import { LeaderOverviewView } from './components/LeaderOverviewView'
-import { LeaderMembersView } from './components/LeaderMembersView'
-import { LeaderFamiliesView } from './components/LeaderFamiliesView'
-import { LeaderActivitiesView } from './components/LeaderActivitiesView'
-import { LeaderContinuityView } from './components/LeaderContinuityView'
-import { CodeMemberProfileView, MemberPortalView } from './components/MemberPortalView'
 import { OfflineIndicator } from './components/PWAInstallButton'
-import { PreviewWorkbench, type PreviewRole } from './components/PreviewWorkbench'
+import type { PreviewRole } from './components/PreviewWorkbench'
 import { resolveMemberCode } from './data/memberCodeModel'
 import { buildWorkspaceMemberIdGroups } from './data/memberIdDocument'
-import { MysteryQuestEntryCard } from './mysteryQuest/components/MysteryQuestEntryCard'
-import { MysteryQuestLeaderView } from './mysteryQuest/components/MysteryQuestLeaderView'
-import { MysteryQuestMemberHub, type HubTab } from './mysteryQuest/components/MysteryQuestMemberHub'
+import type { HubTab } from './mysteryQuest/components/MysteryQuestMemberHub'
 import {
   applyLocalCampusCheer,
   applyLocalContribution,
@@ -87,6 +77,71 @@ import {
   type LeaderMysteryWorkspaceData,
   type MemberMysteryPortalData,
 } from './mysteryQuest/repository'
+
+const AuthScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AuthScreen })),
+)
+const AccessPendingScreen = lazy(() =>
+  import('./components/AuthScreen').then((m) => ({ default: m.AccessPendingScreen })),
+)
+const LeaderOverviewView = lazy(() =>
+  import('./components/LeaderOverviewView').then((m) => ({ default: m.LeaderOverviewView })),
+)
+const LeaderMembersView = lazy(() =>
+  import('./components/LeaderMembersView').then((m) => ({ default: m.LeaderMembersView })),
+)
+const LeaderFamiliesView = lazy(() =>
+  import('./components/LeaderFamiliesView').then((m) => ({ default: m.LeaderFamiliesView })),
+)
+const LeaderActivitiesView = lazy(() =>
+  import('./components/LeaderActivitiesView').then((m) => ({ default: m.LeaderActivitiesView })),
+)
+const LeaderContinuityView = lazy(() =>
+  import('./components/LeaderContinuityView').then((m) => ({ default: m.LeaderContinuityView })),
+)
+const LeaderMomentsView = lazy(() =>
+  import('./moments/components/LeaderMomentsView').then((m) => ({ default: m.LeaderMomentsView })),
+)
+const CodeMemberProfileView = lazy(() =>
+  import('./components/MemberPortalView').then((m) => ({ default: m.CodeMemberProfileView })),
+)
+const MemberPortalView = lazy(() =>
+  import('./components/MemberPortalView').then((m) => ({ default: m.MemberPortalView })),
+)
+const PreviewWorkbench = lazy(() =>
+  import('./components/PreviewWorkbench').then((m) => ({ default: m.PreviewWorkbench })),
+)
+const MysteryQuestEntryCard = lazy(() =>
+  import('./mysteryQuest/components/MysteryQuestEntryCard').then((m) => ({
+    default: m.MysteryQuestEntryCard,
+  })),
+)
+const MysteryQuestLeaderView = lazy(() =>
+  import('./mysteryQuest/components/MysteryQuestLeaderView').then((m) => ({
+    default: m.MysteryQuestLeaderView,
+  })),
+)
+const MysteryQuestMemberHub = lazy(() =>
+  import('./mysteryQuest/components/MysteryQuestMemberHub').then((m) => ({
+    default: m.MysteryQuestMemberHub,
+  })),
+)
+
+function ViewSuspenseFallback() {
+  return (
+    <main className="ls-auth-shell" aria-busy="true">
+      <section className="ls-auth-card">
+        <div className="ls-auth-brand">
+          <img src="/pwa-192x192.png" alt="Love Sharing" className="ls-brand-icon" />
+          <div>
+            <h1 className="ls-auth-title">Love Sharing</h1>
+            <p className="ls-auth-sub">Loading view…</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  )
+}
 
 const MEMBER_CODE_STORAGE_KEY = 'ls_member_code_v1'
 
@@ -551,7 +606,7 @@ function AuthenticatedWorkspace() {
         onClick={() => setShowMomentsFront(true)}
       >
         <ArrowLeft size={16} aria-hidden="true" />
-        <span>Back to Moments</span>
+        <span>Back to KOINONIA</span>
       </button>
       <span className="mm-portal-return-hint">Love Sharing · Portal</span>
     </div>
@@ -884,18 +939,32 @@ function AuthenticatedWorkspace() {
   if (isMemberOrParentActive) {
     if (!portal) {
       return (
-        <main className="ls-auth-shell" aria-busy="true">
-          <section className="ls-auth-card">
-            <div className="ls-auth-brand">
-              <img src="/pwa-192x192.png" alt="Love Sharing" className="ls-brand-icon" />
-              <div>
-                <h1 className="ls-auth-title">Love Sharing</h1>
-                <p className="ls-auth-sub">Loading profile…</p>
+        <>
+          {returnToMomentsBar}
+          <main className="ls-auth-shell" aria-busy="true">
+            <section className="ls-auth-card">
+              <div className="ls-auth-brand">
+                <img src="/pwa-192x192.png" alt="Love Sharing" className="ls-brand-icon" />
+                <div>
+                  <h1 className="ls-auth-title">Love Sharing</h1>
+                  <p className="ls-auth-sub">Loading profile…</p>
+                </div>
               </div>
-            </div>
-            {dataError ? <p className="ls-error-line">{dataError}</p> : null}
-          </section>
-        </main>
+              {dataError ? (
+                <p className="ls-error-line" role="alert">
+                  {dataError}
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className="ls-btn ls-btn-ghost ls-btn-full"
+                onClick={signOut}
+              >
+                Sign out
+              </button>
+            </section>
+          </main>
+        </>
       )
     }
 
@@ -1464,17 +1533,19 @@ export function LoveSharingApp() {
   const previewRole = getDevPreviewRole()
   if (previewRole) {
     return (
-      <>
+      <Suspense fallback={<ViewSuspenseFallback />}>
         <OfflineIndicator />
         <PreviewWorkbench role={previewRole} />
-      </>
+      </Suspense>
     )
   }
 
   return (
     <AuthProvider>
       <OfflineIndicator />
-      <AuthenticatedWorkspace />
+      <Suspense fallback={<ViewSuspenseFallback />}>
+        <AuthenticatedWorkspace />
+      </Suspense>
     </AuthProvider>
   )
 }

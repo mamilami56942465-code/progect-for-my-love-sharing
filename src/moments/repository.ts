@@ -11,7 +11,6 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -62,30 +61,18 @@ import {
   type MomentStatus,
 } from './types'
 
+import { makeSafeId, toMs, toNonNegInt } from './firestoreHelpers'
+import {
+  checkFirebaseStorageAvailability,
+  storageNotEnabledMessage,
+  translateStorageUploadError,
+  validateExternalVideoUrl,
+} from './storageStatus'
+
 const MOMENTS_COLLECTION = 'moments'
 const MOMENT_MEDIA_COLLECTION = 'momentMedia'
 const REPORTS_COLLECTION = 'momentReports'
 const CLASSICAL_TRACKS_COLLECTION = 'classicalTracks'
-
-function makeSafeId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 10)
-  return `${prefix}-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '')
-}
-
-function toMs(val: unknown): number {
-  if (val instanceof Timestamp) return val.toMillis()
-  if (typeof val === 'number' && Number.isFinite(val)) return val
-  if (val && typeof val === 'object' && 'seconds' in val) {
-    const sec = Number((val as { seconds?: unknown }).seconds)
-    if (Number.isFinite(sec)) return sec * 1000
-  }
-  return Date.now()
-}
-
-function toNonNegInt(val: unknown): number {
-  if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return 0
-  return Math.floor(val)
-}
 
 function mapDocToMoment(id: string, data: Record<string, unknown>): MomentRecord {
   const rawMedia = Array.isArray(data.mediaItems) ? data.mediaItems : []
@@ -516,6 +503,7 @@ export interface PublishMomentParams {
   authorMemberCode?: string | null
   mediaType: 'photos' | 'video'
   files: File[]
+  videoUrl?: string | null
   bgTrackId?: string | null
   bgTrackTitle?: string | null
   bgTrackArtist?: string | null
@@ -530,6 +518,9 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     throw new Error('Sign in with Google to publish moments to the shared fellowship feed.')
   }
 
+  const externalVideoUrl =
+    params.mediaType === 'video' && params.videoUrl?.trim() ? params.videoUrl.trim() : null
+
   const validation = validateMomentDraft({
     title: params.title,
     caption: params.caption,
@@ -538,11 +529,14 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     familyLabel: params.familyLabel,
     authorDisplayName: params.authorDisplayName,
     mediaType: params.mediaType,
-    fileCount: params.files.length,
+    fileCount: externalVideoUrl ? 1 : params.files.length,
     videoSizeBytes:
-      params.mediaType === 'video' && params.files[0] && params.files[0].size <= MOMENT_LIMITS.maxRawVideoFileBytes
+      !externalVideoUrl &&
+      params.mediaType === 'video' &&
+      params.files[0] &&
+      params.files[0].size <= MOMENT_LIMITS.maxRawVideoFileBytes
         ? undefined
-        : params.mediaType === 'video'
+        : !externalVideoUrl && params.mediaType === 'video'
           ? params.files[0]?.size
           : undefined,
   })
@@ -593,10 +587,27 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
           `These ${files.length} photos together are ${formatBytesLabel(firestoreTotalBytes)}, above the ${formatBytesLabel(maxCombinedBytes)} free-tier limit.`,
         )
       }
+    } else if (externalVideoUrl) {
+      const checked = validateExternalVideoUrl(externalVideoUrl)
+      if (!checked.valid) {
+        throw new Error(checked.error)
+      }
+      params.onProgress?.(60, 'Linking video…')
+      mediaItems.push({
+        url: checked.url,
+        alt: params.title.trim().slice(0, MOMENT_LIMITS.altMaxLength),
+        kind: 'video',
+      })
     } else {
       const rawFile = params.files[0]
       if (rawFile.size > MOMENT_LIMITS.maxRawVideoFileBytes) {
         throw new Error('Choose a video clip 100 MB or smaller so your phone can shrink it safely.')
+      }
+
+      params.onProgress?.(5, 'Checking cloud video storage…')
+      const availability = await checkFirebaseStorageAvailability()
+      if (!availability.available) {
+        throw new Error(storageNotEnabledMessage('video'))
       }
 
       const compressedVideo = await compressVideoForMoment(rawFile, (pct, lbl) => {
@@ -833,36 +844,9 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     if (uploadedPaths.length > 0) {
       await Promise.allSettled(uploadedPaths.map((p) => deleteObject(storageRef(storage, p))))
     }
-    const code =
-      error && typeof error === 'object' && 'code' in error
-        ? String((error as { code?: unknown }).code).toLowerCase()
-        : ''
-    const msg = error instanceof Error ? error.message.toLowerCase() : ''
-    if (
-      code.includes('storage/bucket-not-found') ||
-      msg.includes('storage/bucket-not-found') ||
-      msg.includes('not found') && code.includes('storage/')
-    ) {
-      throw new Error(
-        'Cloud photo storage is not enabled yet for this Firebase project (emerald-sphere-cg33w). Open Firebase Console → Storage → Get Started (free Spark plan, US region), then publish storage.rules.',
-      )
-    }
-    if (
-      code.includes('storage/unauthorized') ||
-      code.includes('storage/unauthenticated') ||
-      msg.includes('storage/unauthorized')
-    ) {
-      throw new Error(
-        'Firebase Storage rules need to be enabled once in the Firebase Console before cloud uploads can complete.',
-      )
-    }
-    if (code.includes('storage/quota-exceeded') || msg.includes('quota-exceeded')) {
-      throw new Error(
-        'Cloud storage quota is full right now. Try smaller compressed photos or ask a leader to clear older clips.',
-      )
-    }
-    if (code.includes('storage/retry-limit-exceeded') || code.includes('storage/canceled')) {
-      throw new Error('Upload was interrupted by the network. Please check your connection and retry.')
+    const translated = translateStorageUploadError(error, params.mediaType === 'video' ? 'video' : 'photo')
+    if (translated) {
+      throw new Error(translated)
     }
     handleFirestoreError(error, OperationType.CREATE, `${MOMENTS_COLLECTION}/${momentId}`, {
       emailVerifiedClaim,
@@ -1414,6 +1398,10 @@ export async function addCustomClassicalTrackToCloud(
       if (file.size <= 0 || file.size > AUDIO_LIMITS.maxAudioFileBytes) {
         throw new Error('Audio file must be 8 MB or smaller.')
       }
+      const availability = await checkFirebaseStorageAvailability()
+      if (!availability.available) {
+        throw new Error(storageNotEnabledMessage('audio'))
+      }
       const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mp3'
       const safeExt = ['mp3', 'm4a', 'mp4', 'aac', 'wav', 'ogg', 'webm'].includes(ext) ? ext : 'mp3'
       storagePath = `moments/audio/${trackId}/track.${safeExt}`
@@ -1478,20 +1466,14 @@ export async function addCustomClassicalTrackToCloud(
     if (storagePath) {
       await Promise.allSettled([deleteObject(storageRef(storage, storagePath))])
     }
+    const translated = translateStorageUploadError(error, 'audio')
+    if (translated) {
+      throw new Error(translated)
+    }
     const code =
       error && typeof error === 'object' && 'code' in error
         ? String((error as { code?: unknown }).code).toLowerCase()
         : ''
-    if (code.includes('storage/bucket-not-found')) {
-      throw new Error(
-        'Cloud audio storage is not enabled yet for emerald-sphere-cg33w. Enable Firebase Storage (free Spark plan) in Firebase Console, or paste an https:// audio link.',
-      )
-    }
-    if (code.includes('storage/unauthorized') || code.includes('storage/unauthenticated')) {
-      throw new Error(
-        'Audio uploads need the updated Firebase Storage rules enabled once in Firebase Console. You can also paste an https:// audio link or save locally.',
-      )
-    }
     if (error instanceof Error && !code.startsWith('permission-denied')) {
       throw error
     }

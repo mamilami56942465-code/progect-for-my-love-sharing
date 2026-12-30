@@ -145,6 +145,7 @@ export function InstagramPostCard({
   const [videoMuted, setVideoMuted] = useState(true)
   const [videoPaused, setVideoPaused] = useState(false)
   const [failedSlides, setFailedSlides] = useState<Record<number, boolean>>({})
+  const [failedVideos, setFailedVideos] = useState<Record<number, boolean>>({})
   const [cachedVideoSrcs, setCachedVideoSrcs] = useState<Record<string, string>>({})
 
   const isThisTrackPlaying = Boolean(
@@ -454,21 +455,28 @@ export function InstagramPostCard({
               }}
             >
               {slide.kind === 'video' ? (
-                <>
-                  <video
-                    src={cachedVideoSrcs[slide.url] ?? slide.url}
-                    poster={slide.posterUrl ?? undefined}
-                    playsInline
-                    loop
-                    muted={videoMuted}
-                    autoPlay
-                    className="ig-media-el"
-                    onPlay={() => {
-                      if (slide.url.startsWith('https://')) {
-                        void warmVideoIntoDeviceCache(slide.url)
-                      }
-                    }}
-                  />
+                failedVideos[idx] ? (
+                  <div className="ig-media-fallback">
+                    <strong>Video unavailable</strong>
+                    <span>Check your connection or try again later.</span>
+                  </div>
+                ) : (
+                  <>
+                    <video
+                      src={cachedVideoSrcs[slide.url] ?? slide.url}
+                      poster={slide.posterUrl ?? undefined}
+                      playsInline
+                      loop
+                      muted={videoMuted}
+                      autoPlay
+                      className="ig-media-el"
+                      onError={() => setFailedVideos((prev) => ({ ...prev, [idx]: true }))}
+                      onPlay={() => {
+                        if (slide.url.startsWith('https://')) {
+                          void warmVideoIntoDeviceCache(slide.url)
+                        }
+                      }}
+                    />
                   {videoPaused ? (
                     <span className="ig-play-indicator" aria-hidden="true">
                       <Play size={26} fill="currentColor" />
@@ -491,6 +499,7 @@ export function InstagramPostCard({
                     </span>
                   ) : null}
                 </>
+                )
               ) : failedSlides[idx] ? (
                 <div className="ig-media-fallback">
                   <strong>{moment.title}</strong>
@@ -591,7 +600,11 @@ export function InstagramPostCard({
             className={`ig-mute-btn ${isThisTrackPlaying ? 'is-playing' : ''}`}
             onClick={(e) => {
               e.stopPropagation()
-              onToggleTrack(moment.bgTrackId!)
+              onToggleTrack(
+                moment.bgTrackId!,
+                moment.bgTrackStartSec,
+                moment.bgTrackDurationSec,
+              )
             }}
             aria-label={
               isThisTrackPlaying
@@ -669,7 +682,11 @@ export function InstagramPostCard({
             type="button"
             className="ig-action-btn"
             onClick={() => onOpenComments?.(moment)}
-            aria-label={`Comments on ${moment.title}`}
+            aria-label={
+              (moment.commentCount ?? 0) > 0
+                ? `Comments on ${moment.title} (${moment.commentCount})`
+                : `Comments on ${moment.title}`
+            }
           >
             <MessageCircle size={23} strokeWidth={1.9} aria-hidden="true" />
           </button>

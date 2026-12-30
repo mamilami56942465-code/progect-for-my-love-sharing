@@ -8,6 +8,7 @@ import {
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   Timestamp,
   updateDoc,
@@ -42,25 +43,7 @@ const STORIES_COLLECTION = 'stories'
 const STORY_MEDIA_COLLECTION = 'storyMedia'
 const FS_STORY_PREFIX = 'fs-story://'
 
-function makeStoryId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 10)
-  return `${prefix}-${Date.now().toString(36)}-${rand}`.replace(/[^a-zA-Z0-9_-]/g, '')
-}
-
-function toMs(val: unknown): number {
-  if (val instanceof Timestamp) return val.toMillis()
-  if (typeof val === 'number' && Number.isFinite(val)) return val
-  if (val && typeof val === 'object' && 'seconds' in val) {
-    const sec = Number((val as { seconds?: unknown }).seconds)
-    if (Number.isFinite(sec)) return sec * 1000
-  }
-  return Date.now()
-}
-
-function toNonNegInt(val: unknown): number {
-  if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return 0
-  return Math.floor(val)
-}
+import { makeSafeId as makeStoryId, toMs, toNonNegInt } from './firestoreHelpers'
 
 function mapDocToStory(id: string, data: Record<string, unknown>): StoryRecord {
   const rawPos = data.textPosition
@@ -286,7 +269,7 @@ async function fetchServerNowMs(): Promise<number> {
 export async function publishStoryToFirebase(params: PublishStoryParams): Promise<StoryRecord> {
   const user = auth.currentUser
   if (!user || !user.emailVerified) {
-    throw new Error('Sign in with your email account to post a Story.')
+    throw new Error('Sign in with Google to post a Story.')
   }
   const storyId = makeStoryId('sty')
   params.onProgress?.(20, 'Optimizing story photo…')
@@ -474,26 +457,33 @@ export async function reactToStory(
   storyId: string,
   emoji: StoryEmoji,
   viewerName: string,
-  hadPreviousReaction: boolean,
+  _hadPreviousReaction?: boolean,
 ): Promise<boolean> {
   const user = auth.currentUser
   if (!user || !user.emailVerified || !storyId) return false
   try {
     const reactionRef = doc(db, STORIES_COLLECTION, storyId, 'reactions', user.uid)
-    const batch = writeBatch(db)
-    batch.set(reactionRef, {
-      viewerUid: user.uid,
-      viewerName: (viewerName.trim() || user.displayName || 'Member').slice(0, 100),
-      emoji,
-      updatedAt: serverTimestamp(),
-    })
-    if (!hadPreviousReaction) {
-      batch.update(doc(db, STORIES_COLLECTION, storyId), {
-        reactionCount: increment(1),
+    const storyRef = doc(db, STORIES_COLLECTION, storyId)
+    await runTransaction(db, async (tx) => {
+      const [reactionSnap, storySnap] = await Promise.all([
+        tx.get(reactionRef),
+        tx.get(storyRef),
+      ])
+      if (!storySnap.exists()) return
+      tx.set(reactionRef, {
+        viewerUid: user.uid,
+        viewerName: (viewerName.trim() || user.displayName || 'Member').slice(0, 100),
+        emoji,
         updatedAt: serverTimestamp(),
       })
-    }
-    await batch.commit()
+      if (!reactionSnap.exists()) {
+        const currentCount = Number(storySnap.data()?.reactionCount ?? 0)
+        tx.update(storyRef, {
+          reactionCount: (Number.isFinite(currentCount) && currentCount >= 0 ? currentCount : 0) + 1,
+          updatedAt: serverTimestamp(),
+        })
+      }
+    })
     return true
   } catch {
     return false
@@ -507,7 +497,7 @@ export async function sendStoryReply(
 ): Promise<StoryReplyRecord> {
   const user = auth.currentUser
   if (!user || !user.emailVerified) {
-    throw new Error('Sign in with your email account to reply to this Story.')
+    throw new Error('Sign in with Google to reply to this Story.')
   }
   const clean = text.trim().slice(0, STORY_LIMITS.replyMaxLength)
   if (!clean) throw new Error('Write a short message first.')
@@ -611,8 +601,25 @@ export async function archiveStoryByOwner(
   }
 }
 
+async function deleteStorySubcollection(storyId: string, subName: 'views' | 'reactions' | 'replies'): Promise<void> {
+  try {
+    const snap = await getDocs(query(collection(db, STORIES_COLLECTION, storyId, subName), limit(150)))
+    if (snap.empty) return
+    const batch = writeBatch(db)
+    snap.docs.forEach((d) => batch.delete(d.ref))
+    await batch.commit()
+  } catch {
+    // Non-blocking cleanup for accounts without full subcollection delete rights
+  }
+}
+
 export async function deleteStoryByOwnerOrLeader(storyId: string): Promise<void> {
   try {
+    await Promise.allSettled([
+      deleteStorySubcollection(storyId, 'views'),
+      deleteStorySubcollection(storyId, 'reactions'),
+      deleteStorySubcollection(storyId, 'replies'),
+    ])
     await deleteDoc(doc(db, STORIES_COLLECTION, storyId))
     await deleteDoc(doc(db, STORY_MEDIA_COLLECTION, storyId)).catch(() => {})
   } catch (error) {

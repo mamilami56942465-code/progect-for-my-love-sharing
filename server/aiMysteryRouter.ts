@@ -100,9 +100,10 @@ export function getUpstreamErrorMessage(error: unknown): { status: number; messa
         message: 'የተመረጠው የAI ሞዴል በአሁኑ ሰዓት አልተገኘም። እባክዎ ትንሽ ቆይተው ደግመው ይሞክሩ።',
       }
     }
+    console.error('[aiMysteryRouter] Upstream AI error:', raw)
     return {
       status: 502,
-      message: `የAI አገልግሎት ምላሽ መስጠት አልቻለም (${raw.slice(0, 120)})።`,
+      message: 'የAI አገልግሎት ምላሽ መስጠት አልቻለም። እባክዎ ትንሽ ቆይተው ደግመው ይሞክሩ።',
     }
   }
   return {
@@ -116,8 +117,52 @@ function cleanString(value: unknown, maxLen: number): string {
   return value.trim().slice(0, maxLen)
 }
 
+const AI_RATE_LIMIT_WINDOW_MS = 60_000
+const AI_RATE_LIMIT_MAX_REQUESTS = 12
+const AI_RATE_LIMIT_MAX_BUCKETS = 2000
+
+function createIpRateLimiter(
+  windowMs = AI_RATE_LIMIT_WINDOW_MS,
+  maxRequests = AI_RATE_LIMIT_MAX_REQUESTS,
+) {
+  const buckets = new Map<string, number[]>()
+
+  return (req: Request, res: Response, next: () => void) => {
+    const now = Date.now()
+    const rawKey =
+      (typeof req.ip === 'string' && req.ip) ||
+      (typeof req.socket?.remoteAddress === 'string' && req.socket.remoteAddress) ||
+      'unknown'
+    const key = rawKey.slice(0, 128)
+    const cutoff = now - windowMs
+
+    if (buckets.size > AI_RATE_LIMIT_MAX_BUCKETS) {
+      for (const [entryKey, times] of buckets.entries()) {
+        if (times.length === 0 || times[times.length - 1] <= cutoff) {
+          buckets.delete(entryKey)
+        }
+      }
+    }
+
+    const recent = (buckets.get(key) ?? []).filter((ts) => ts > cutoff)
+    if (recent.length >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((recent[0] + windowMs - now) / 1000))
+      res.setHeader('Retry-After', String(retryAfterSec))
+      res.status(429).json({
+        error: 'በጣም ብዙ የAI ጥያቄዎች ተልከዋል። እባክዎ ትንሽ ቆይተው ደግመው ይሞክሩ።',
+      })
+      return
+    }
+
+    recent.push(now)
+    buckets.set(key, recent)
+    next()
+  }
+}
+
 export function createAiMysteryRouter(): Router {
   const router = Router()
+  const aiRateLimiter = createIpRateLimiter()
 
   router.get('/status', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store')
@@ -126,6 +171,8 @@ export function createAiMysteryRouter(): Router {
       model: AI_MYSTERY_MODEL,
     })
   })
+
+  router.use(aiRateLimiter)
 
   // 1. Live Tabletop Socratic Nudge (NEVER reveals the answer)
   router.post('/mystery-nudge', async (req: Request, res: Response) => {
