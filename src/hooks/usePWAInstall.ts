@@ -1,4 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
+import {
+  detectInAppBrowser,
+  detectIOSUserAgent,
+  dismissInstallBanner,
+  isInstallBannerDismissed,
+  resolveInstallMode,
+  shouldShowInstallBanner,
+  type PWAInstallMode,
+} from './pwaInstallLogic'
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[]
@@ -23,21 +32,37 @@ function detectStandalone(): boolean {
   )
 }
 
-function detectIOS(): boolean {
-  if (typeof window === 'undefined') return false
-  const ua = window.navigator.userAgent
-  return /iphone|ipad|ipod/i.test(ua) && !('MSStream' in window)
+function getSafeStorage(): Storage | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function getUserAgent(): string {
+  return typeof window === 'undefined' ? '' : window.navigator.userAgent
 }
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null)
   const [isInstalled, setIsInstalled] = useState<boolean>(detectStandalone)
-  const [isIOS] = useState<boolean>(detectIOS)
+  const [isIOS] = useState<boolean>(() =>
+    detectIOSUserAgent(getUserAgent(), typeof window !== 'undefined' && 'MSStream' in window),
+  )
+  const [inAppInfo] = useState(() => detectInAppBrowser(getUserAgent()))
+  const [dismissed, setDismissed] = useState<boolean>(() =>
+    isInstallBannerDismissed(getSafeStorage()),
+  )
+  const [readyToShow, setReadyToShow] = useState<boolean>(false)
 
   useEffect(() => {
     const onBeforeInstallPrompt = (event: BeforeInstallPromptEvent) => {
       event.preventDefault()
       setDeferredPrompt(event)
+      // Surface banner promptly when the browser signals native install readiness.
+      setReadyToShow(true)
     }
 
     const onAppInstalled = () => {
@@ -53,11 +78,16 @@ export function usePWAInstall() {
       }
     }
 
+    const revealTimer = window.setTimeout(() => {
+      setReadyToShow(true)
+    }, 1500)
+
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt)
     window.addEventListener('appinstalled', onAppInstalled)
     mediaQuery.addEventListener('change', onDisplayModeChange)
 
     return () => {
+      window.clearTimeout(revealTimer)
       window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt)
       window.removeEventListener('appinstalled', onAppInstalled)
       mediaQuery.removeEventListener('change', onDisplayModeChange)
@@ -75,12 +105,29 @@ export function usePWAInstall() {
     return outcome
   }, [deferredPrompt])
 
+  const dismiss = useCallback(() => {
+    dismissInstallBanner(getSafeStorage())
+    setDismissed(true)
+  }, [])
+
+  const mode: PWAInstallMode = resolveInstallMode({
+    isInstalled,
+    hasNativePrompt: Boolean(deferredPrompt),
+    userAgent: getUserAgent(),
+    hasMSStream: typeof window !== 'undefined' && 'MSStream' in window,
+  })
+
   return {
     isInstallable: !isInstalled && (Boolean(deferredPrompt) || isIOS),
     hasNativePrompt: Boolean(deferredPrompt),
     isInstalled,
     isIOS,
+    inAppAppName: inAppInfo.appName,
+    isInAppBrowser: inAppInfo.isInApp,
+    mode,
+    showBanner: readyToShow && shouldShowInstallBanner({ mode, dismissed }),
     install,
+    dismiss,
   }
 }
 

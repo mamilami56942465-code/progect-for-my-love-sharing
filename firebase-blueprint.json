@@ -661,6 +661,8 @@
         "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "familyLabel": { "type": "string", "maxLength": 60 },
+        "parentCommentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "replyToAuthorName": { "type": "string", "maxLength": 100 },
         "text": { "type": "string", "minLength": 1, "maxLength": 500 },
         "createdAt": { "type": "string", "format": "date-time" }
       },

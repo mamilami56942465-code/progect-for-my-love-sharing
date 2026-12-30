@@ -168,6 +168,8 @@ export interface MomentCommentRecord {
   authorUid: string
   authorDisplayName: string
   familyLabel?: string | null
+  parentCommentId?: string | null
+  replyToAuthorName?: string | null
   text: string
   createdAtMs: number
 }

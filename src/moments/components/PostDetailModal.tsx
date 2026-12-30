@@ -282,8 +282,24 @@ export function PostDetailModal({
             </div>
             <p className="ig-counts-line ls-mono">
               {moment.loveCount} {moment.loveCount === 1 ? 'like' : 'likes'} · {moment.amenCount} amens
-              {moment.commentCount ? ` · ${moment.commentCount} comments` : ''}
+              {moment.commentCount
+                ? ` · ${moment.commentCount} ${moment.commentCount === 1 ? 'comment' : 'comments'}`
+                : ''}
             </p>
+            {!moment.id.startsWith('local-') && !moment.id.startsWith('showcase-') ? (
+              <button
+                type="button"
+                className="ls-detail-comment-cta"
+                onClick={() => onOpenComments(moment)}
+              >
+                <MessageCircle size={15} aria-hidden="true" />
+                <span>
+                  {moment.commentCount
+                    ? `View ${moment.commentCount === 1 ? '1 comment' : `all ${moment.commentCount} comments`} & reply`
+                    : 'Add a comment or reply…'}
+                </span>
+              </button>
+            ) : null}
             {isLeader && onLeaderDelete && !moment.id.startsWith('local-') ? (
               <button
                 type="button"

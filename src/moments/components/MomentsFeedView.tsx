@@ -554,6 +554,11 @@ export function MomentsFeedView({
         ? { ...curr, commentCount: Math.max(0, (curr.commentCount ?? 0) + delta) }
         : curr,
     )
+    setDetailTarget((curr) =>
+      curr && curr.id === momentId
+        ? { ...curr, commentCount: Math.max(0, (curr.commentCount ?? 0) + delta) }
+        : curr,
+    )
   }, [])
 
   const audioPageTrack = useMemo(

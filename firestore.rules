@@ -1492,12 +1492,22 @@ service cloud.firestore {
           && isValidId(commentId)
           && isVerified()
           && incoming().keys().hasAll(['id', 'momentId', 'authorUid', 'authorDisplayName', 'text', 'createdAt'])
-          && incoming().keys().hasOnly(['id', 'momentId', 'authorUid', 'authorDisplayName', 'familyLabel', 'text', 'createdAt'])
+          && incoming().keys().hasOnly(['id', 'momentId', 'authorUid', 'authorDisplayName', 'familyLabel', 'parentCommentId', 'replyToAuthorName', 'text', 'createdAt'])
           && incoming().id == commentId
           && incoming().momentId == momentId
           && incoming().authorUid == request.auth.uid
           && isNonEmptyString(incoming().authorDisplayName, 300)
           && isOptionalString(incoming(), 'familyLabel', 180)
+          && isOptionalId(incoming(), 'parentCommentId')
+          && isOptionalString(incoming(), 'replyToAuthorName', 100)
+          && (
+            !('parentCommentId' in incoming())
+            || incoming().parentCommentId == null
+            || (
+              incoming().parentCommentId != commentId
+              && exists(/databases/$(database)/documents/moments/$(momentId)/comments/$(incoming().parentCommentId))
+            )
+          )
           && isNonEmptyString(incoming().text, 1500)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/moments/$(momentId))

@@ -38,6 +38,7 @@ import {
 } from './firebase/repository'
 import type { LeaderWorkspaceData, MemberCodePortalDoc, MemberPortalData } from './firebase/types'
 import { LeaderShell, type LeaderTab } from './components/LeaderShell'
+import { PWAInstallBanner } from './components/PWAInstallBanner'
 import { OfflineIndicator } from './components/PWAInstallButton'
 import type { PreviewRole } from './components/PreviewWorkbench'
 import { resolveMemberCode } from './data/memberCodeModel'
@@ -1535,6 +1536,7 @@ export function LoveSharingApp() {
     return (
       <Suspense fallback={<ViewSuspenseFallback />}>
         <OfflineIndicator />
+        <PWAInstallBanner />
         <PreviewWorkbench role={previewRole} />
       </Suspense>
     )
@@ -1543,6 +1545,7 @@ export function LoveSharingApp() {
   return (
     <AuthProvider>
       <OfflineIndicator />
+      <PWAInstallBanner />
       <Suspense fallback={<ViewSuspenseFallback />}>
         <AuthenticatedWorkspace />
       </Suspense>

@@ -768,14 +768,26 @@ export function InstagramPostCard({
           ) : null}
         </p>
 
-        {(moment.commentCount ?? 0) > 0 && onOpenComments ? (
-          <button
-            type="button"
-            className="ls-view-comments-btn"
-            onClick={() => onOpenComments(moment)}
-          >
-            View {moment.commentCount === 1 ? '1 comment' : `all ${moment.commentCount} comments`}
-          </button>
+        {onOpenComments && !moment.id.startsWith('local-') && !moment.id.startsWith('showcase-') ? (
+          <div className="ls-card-comments-row">
+            {(moment.commentCount ?? 0) > 0 ? (
+              <button
+                type="button"
+                className="ls-view-comments-btn"
+                onClick={() => onOpenComments(moment)}
+              >
+                View {moment.commentCount === 1 ? '1 comment' : `all ${moment.commentCount} comments`}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ls-add-comment-inline-btn"
+              onClick={() => onOpenComments(moment)}
+              aria-label={`Add a comment on ${moment.title}`}
+            >
+              Add a comment…
+            </button>
+          </div>
         ) : null}
 
         <p className="ig-footer-meta">

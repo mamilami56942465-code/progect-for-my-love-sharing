@@ -2899,5 +2899,138 @@ a:focus-visible {
   background: #f3efe6;
 }
 
+/* Floating PWA Install Notification Banner */
+.ls-pwa-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  z-index: 44;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #143a2f;
+  color: #f4f7f5;
+  box-shadow: 0 12px 32px rgba(10, 26, 21, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  animation: ls-pwa-banner-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes ls-pwa-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ls-pwa-banner {
+    animation: none;
+  }
+}
+
+.ls-pwa-banner-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: #ffffff;
+}
+
+.ls-pwa-banner-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ls-pwa-banner-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ls-pwa-banner-sub {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: rgba(244, 247, 245, 0.84);
+}
+
+.ls-pwa-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ls-pwa-banner-install {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 99px;
+  background: #fef3c7;
+  color: #143a2f;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.ls-pwa-banner-install:hover:not(:disabled) {
+  background: #fde68a;
+}
+
+.ls-pwa-banner-install:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.ls-pwa-banner-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 99px;
+  border: none;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4f7f5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ls-pwa-banner-close:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.ls-pwa-banner-install:focus-visible,
+.ls-pwa-banner-close:focus-visible {
+  outline: 2px solid #fef3c7;
+  outline-offset: 2px;
+}
+
+@media (min-width: 901px) {
+  .ls-pwa-banner {
+    left: auto;
+    right: 20px;
+    bottom: 20px;
+    width: min(396px, calc(100vw - 40px));
+  }
+}
+
 
 

@@ -31,7 +31,7 @@ export async function loadMomentComments(momentId: string): Promise<MomentCommen
     const colRef = collection(db, MOMENTS_COLLECTION, momentId, COMMENTS_SUBCOLLECTION)
     let snap
     try {
-      snap = await getDocs(query(colRef, orderBy('createdAt', 'asc'), limit(120)))
+      snap = await getDocs(query(colRef, orderBy('createdAt', 'desc'), limit(120)))
     } catch {
       snap = await getDocs(query(colRef, limit(120)))
     }
@@ -44,6 +44,14 @@ export async function loadMomentComments(momentId: string): Promise<MomentCommen
         authorDisplayName:
           typeof r.authorDisplayName === 'string' ? r.authorDisplayName : 'Fellowship Member',
         familyLabel: typeof r.familyLabel === 'string' ? r.familyLabel : null,
+        parentCommentId:
+          typeof r.parentCommentId === 'string' && r.parentCommentId.trim()
+            ? r.parentCommentId.trim()
+            : null,
+        replyToAuthorName:
+          typeof r.replyToAuthorName === 'string' && r.replyToAuthorName.trim()
+            ? r.replyToAuthorName.trim()
+            : null,
         text: typeof r.text === 'string' ? r.text : '',
         createdAtMs: toMs(r.createdAt),
       }
@@ -59,6 +67,8 @@ export async function postMomentComment(params: {
   text: string
   authorDisplayName: string
   familyLabel?: string | null
+  parentCommentId?: string | null
+  replyToAuthorName?: string | null
 }): Promise<MomentCommentRecord> {
   const user = auth.currentUser
   if (!user || !user.emailVerified) {
@@ -74,6 +84,10 @@ export async function postMomentComment(params: {
   const commentId = makeCommentId()
   const safeAuthor = (params.authorDisplayName.trim() || user.displayName || 'Member').slice(0, 100)
   const safeFamily = params.familyLabel?.trim().slice(0, 60) || null
+  const safeParentId = params.parentCommentId?.trim() || null
+  const safeReplyTo = safeParentId
+    ? params.replyToAuthorName?.trim().slice(0, 100) || null
+    : null
 
   try {
     const batch = writeBatch(db)
@@ -83,6 +97,8 @@ export async function postMomentComment(params: {
       authorUid: user.uid,
       authorDisplayName: safeAuthor,
       ...(safeFamily ? { familyLabel: safeFamily } : {}),
+      ...(safeParentId ? { parentCommentId: safeParentId } : {}),
+      ...(safeReplyTo ? { replyToAuthorName: safeReplyTo } : {}),
       text: clean,
       createdAt: serverTimestamp(),
     })
@@ -98,6 +114,8 @@ export async function postMomentComment(params: {
       authorUid: user.uid,
       authorDisplayName: safeAuthor,
       familyLabel: safeFamily,
+      parentCommentId: safeParentId,
+      replyToAuthorName: safeReplyTo,
       text: clean,
       createdAtMs: Date.now(),
     }
