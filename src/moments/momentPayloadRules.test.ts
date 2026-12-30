@@ -136,14 +136,39 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
     expect('data:image/jpeg;base64,'.length).toBe(23)
     expect('data:image/png;base64,'.length).toBe(22)
 
+    const manifestPayload = {
+      id: momentId,
+      momentId,
+      authorUid: 'uid123456',
+      slides: [],
+      slideCount: 2,
+      totalBytes: slideDataUrl.length * 2,
+      createdAt: 'SERVER_TS',
+    }
+    assertMatchesKeyLists('function isValidMomentMedia(', manifestPayload)
+
+    const slideDocPayload = {
+      id: `${momentId}_0`,
+      momentId,
+      slideIndex: 0,
+      authorUid: 'uid123456',
+      dataUrl: slideDataUrl,
+      width: 1080,
+      height: 1350,
+      contentType: 'image/webp',
+      totalBytes: slideDataUrl.length,
+      createdAt: 'SERVER_TS',
+    }
+    assertMatchesKeyLists('function isValidMomentSlideDoc(', slideDocPayload)
+
     const storyId = 'sty-abc123-media'
     const storyMedia = {
       id: storyId,
       storyId,
       authorUid: 'uid123456',
       dataUrl: slideDataUrl,
-      width: 680,
-      height: 850,
+      width: 1080,
+      height: 1350,
       contentType: 'image/webp',
       totalBytes: slideDataUrl.length,
       createdAt: 'SERVER_TS',
@@ -275,10 +300,10 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
   })
 
   it('computes safe free-tier per-slide budgets and reorders multi-photo arrays cleanly', () => {
-    expect(computePerSlideByteBudget(1)).toBe(185_000)
-    expect(computePerSlideByteBudget(4)).toBe(175_000)
-    expect(computePerSlideByteBudget(8)).toBe(87_500)
-    expect(computePerSlideByteBudget(20)).toBe(87_500)
+    expect(computePerSlideByteBudget(1)).toBe(680_000)
+    expect(computePerSlideByteBudget(8)).toBe(680_000)
+    expect(computePerSlideByteBudget(20)).toBe(680_000)
+    expect(computePerSlideByteBudget(4, 700_000)).toBe(175_000)
     expect(computePerSlideByteBudget(8, 300_000)).toBe(55_000)
 
     expect(deriveTitleFromCaption('')).toBe('Fellowship Moment')
@@ -298,7 +323,10 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
     expect(isValidFirestoreImageDataUrl(validWebp)).toBe(true)
     expect(isValidFirestoreImageDataUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe(false)
     expect(isValidFirestoreImageDataUrl('https://example.com/pic.jpg')).toBe(false)
-    expect(isValidFirestoreImageDataUrl('data:image/jpeg;base64,' + 'A'.repeat(230_000))).toBe(false)
+    expect(isValidFirestoreImageDataUrl('data:image/jpeg;base64,' + 'A'.repeat(770_000))).toBe(false)
+    expect(isValidFirestoreImageDataUrl('data:image/jpeg;base64,' + 'A'.repeat(230_000), 220_000)).toBe(
+      false,
+    )
 
     const ok = validateMomentFirestorePayloads({
       momentId: 'mom-test-123',
@@ -330,7 +358,7 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
       authorKind: 'leader',
       mediaType: 'photos',
       mediaUrls: ['fs-media://bad/0'],
-      slides: [{ dataUrl: validWebp, width: 1500, height: 800, contentType: 'image/webp' }],
+      slides: [{ dataUrl: validWebp, width: 1700, height: 800, contentType: 'image/webp' }],
       totalBytes: 790_000,
     })
     expect(bad.valid).toBe(false)
@@ -401,7 +429,7 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
       mediaUrl: 'fs-story://sty-test-789',
       dataUrl: validWebp,
       width: 720,
-      height: 1280,
+      height: 1700,
       contentType: 'image/webp',
       totalBytes: validWebp.length,
       expiresAtMs: nowMs + 24 * 60 * 60 * 1000,

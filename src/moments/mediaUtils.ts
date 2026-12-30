@@ -24,8 +24,8 @@ const VALID_CATEGORIES = new Set<MomentCategory>([
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const SAFE_DATA_IMAGE_RE = /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/
 
-export function isValidFirestoreImageDataUrl(url: string): boolean {
-  if (typeof url !== 'string' || url.length < 30 || url.length > 220_000) return false
+export function isValidFirestoreImageDataUrl(url: string, maxBytes = 760_000): boolean {
+  if (typeof url !== 'string' || url.length < 30 || url.length > maxBytes) return false
   if (
     !(
       url.startsWith('data:image/webp;base64,') ||
@@ -69,13 +69,19 @@ export function truncateToUtf8Bytes(str: string, maxBytes: number): string {
 }
 
 /**
- * Pure helper for calculating a safe per-slide base64 byte budget so 1–8 photos
- * always stay comfortably beneath Firestore's 780 KB rule cap (and 1 MB hard limit).
+ * Pure helper for calculating a safe per-slide base64 byte budget.
+ * With per-slide Firestore docs (`momentMedia/{momentId}/slides/{index}`), each photo
+ * independently enjoys a crisp ~680 KB budget (1080px WebP/JPEG at high quality)
+ * even when posting 8 photos at once. Passing a smaller `totalBudgetBytes` keeps
+ * legacy single-document budgeting compatible.
  */
-export function computePerSlideByteBudget(fileCount: number, totalBudgetBytes = 700_000): number {
+export function computePerSlideByteBudget(fileCount: number, totalBudgetBytes?: number): number {
+  if (typeof totalBudgetBytes !== 'number') {
+    return 680_000
+  }
   const safeCount = Math.max(1, Math.min(MOMENT_LIMITS.maxMediaItems, Math.floor(fileCount)))
   const perSlide = Math.floor(totalBudgetBytes / safeCount)
-  return Math.max(55_000, Math.min(185_000, perSlide))
+  return Math.max(55_000, Math.min(680_000, perSlide))
 }
 
 /**
@@ -201,10 +207,23 @@ export function validateMomentDraft(input: MomentDraftInput): MomentDraftValidat
 
 export function isAcceptedImageFile(file: File): boolean {
   const mime = (file.type || '').toLowerCase()
-  if (['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) return true
+  if (
+    [
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'image/heic',
+      'image/heif',
+      'image/heic-sequence',
+      'image/heif-sequence',
+    ].includes(mime)
+  ) {
+    return true
+  }
   if (!mime || mime === 'application/octet-stream') {
     const ext = file.name.split('.').pop()?.toLowerCase() || ''
-    return ['jpg', 'jpeg', 'png', 'webp'].includes(ext)
+    return ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext)
   }
   return false
 }
@@ -342,14 +361,14 @@ export function validateMomentFirestorePayloads(
     }
     let computedTotal = 0
     input.slides.forEach((slide, idx) => {
-      if (!isValidFirestoreImageDataUrl(slide.dataUrl)) {
-        errors.push(`Photo ${idx + 1} could not be encoded cleanly (must be compressed WebP/JPEG/PNG under 220 KB).`)
+      if (!isValidFirestoreImageDataUrl(slide.dataUrl, 760_000)) {
+        errors.push(`Photo ${idx + 1} could not be encoded cleanly (must be WebP/JPEG/PNG under 760 KB).`)
       }
       computedTotal += slide.dataUrl.length
-      if (slide.width != null && (!Number.isInteger(slide.width) || slide.width < 1 || slide.width > 1200)) {
+      if (slide.width != null && (!Number.isInteger(slide.width) || slide.width < 1 || slide.width > 1600)) {
         errors.push(`Photo ${idx + 1} has an invalid width (${String(slide.width)}).`)
       }
-      if (slide.height != null && (!Number.isInteger(slide.height) || slide.height < 1 || slide.height > 1200)) {
+      if (slide.height != null && (!Number.isInteger(slide.height) || slide.height < 1 || slide.height > 1600)) {
         errors.push(`Photo ${idx + 1} has an invalid height (${String(slide.height)}).`)
       }
       if (slide.contentType && !['image/webp', 'image/jpeg', 'image/png'].includes(slide.contentType)) {
@@ -357,9 +376,10 @@ export function validateMomentFirestorePayloads(
       }
     })
     const reportedTotal = input.totalBytes ?? computedTotal
-    if (!Number.isInteger(reportedTotal) || reportedTotal <= 0 || reportedTotal > 780_000) {
+    const maxCombinedBytes = input.slides.length * 780_000
+    if (!Number.isInteger(reportedTotal) || reportedTotal <= 0 || reportedTotal > maxCombinedBytes) {
       errors.push(
-        `Combined photo size (${formatBytesLabel(reportedTotal)}) exceeds the 760 KB free-tier post limit. Try fewer photos.`,
+        `Combined photo size (${formatBytesLabel(reportedTotal)}) exceeds the free-tier post limit. Try fewer photos.`,
       )
     }
   }
@@ -416,21 +436,21 @@ export function validateStoryFirestorePayloads(
   if (!(fsStoryRe.test(input.mediaUrl) || isSafeMediaUrl(input.mediaUrl))) {
     errors.push('Story photo reference is invalid.')
   }
-  if (!isValidFirestoreImageDataUrl(input.dataUrl)) {
-    errors.push('Story photo could not be compressed under 220 KB (WebP/JPEG/PNG).')
+  if (!isValidFirestoreImageDataUrl(input.dataUrl, 760_000)) {
+    errors.push('Story photo could not be compressed under 760 KB (WebP/JPEG/PNG).')
   }
-  if (input.width != null && (!Number.isInteger(input.width) || input.width < 1 || input.width > 1200)) {
+  if (input.width != null && (!Number.isInteger(input.width) || input.width < 1 || input.width > 1600)) {
     errors.push(`Story photo width is invalid (${String(input.width)}).`)
   }
-  if (input.height != null && (!Number.isInteger(input.height) || input.height < 1 || input.height > 1200)) {
+  if (input.height != null && (!Number.isInteger(input.height) || input.height < 1 || input.height > 1600)) {
     errors.push(`Story photo height is invalid (${String(input.height)}).`)
   }
   if (input.contentType && !['image/webp', 'image/jpeg', 'image/png'].includes(input.contentType)) {
     errors.push(`Unsupported Story photo format (${input.contentType}).`)
   }
-  if (!Number.isInteger(input.totalBytes) || input.totalBytes <= 0 || input.totalBytes > 240_000) {
+  if (!Number.isInteger(input.totalBytes) || input.totalBytes <= 0 || input.totalBytes > 780_000) {
     errors.push(
-      `Story photo size (${formatBytesLabel(input.totalBytes)}) exceeds the 240 KB free-tier limit.`,
+      `Story photo size (${formatBytesLabel(input.totalBytes)}) exceeds the 780 KB free-tier limit.`,
     )
   }
   if (input.caption && getUtf8ByteLength(input.caption) > 660) {
@@ -503,54 +523,273 @@ function normalizeDataUrlPrefix(
   return null
 }
 
+interface DecodedImageSource {
+  source: CanvasImageSource
+  width: number
+  height: number
+  cleanup: () => void
+}
+
+function isHeicLikeFile(file: File): boolean {
+  const mime = (file.type || '').toLowerCase()
+  if (mime.includes('heic') || mime.includes('heif')) return true
+  const ext = file.name.split('.').pop()?.toLowerCase() || ''
+  return ext === 'heic' || ext === 'heif'
+}
+
+async function loadImageElement(src: string): Promise<HTMLImageElement> {
+  const el = new Image()
+  el.decoding = 'sync'
+  await new Promise<void>((resolve, reject) => {
+    el.onload = () => resolve()
+    el.onerror = () => reject(new Error('image-decode-failed'))
+    el.src = src
+  })
+  if (typeof el.decode === 'function') {
+    try {
+      await el.decode()
+    } catch {
+      // Some older WebViews throw on decode() even when naturalWidth > 0
+    }
+  }
+  if (!el.naturalWidth || !el.naturalHeight) {
+    throw new Error('image-empty-dimensions')
+  }
+  return el
+}
+
 /**
- * Adaptive on-device photo compression for free zero-card Firestore photo storage.
- * Guarantees valid WebP/JPEG data URLs and integer dimensions <= 1200px, and shrinks
- * aggressively all the way to 220px/0.16 if needed so 6–8 detailed phone photos never
- * overflow Firestore's 780 KB rule cap.
+ * Resilient 3-tier image decoder for Android Chrome, iOS Safari, and mobile WebViews:
+ * 1. createImageBitmap(file, { imageOrientation: 'from-image' }) (handles EXIF & content:// streams)
+ * 2. Blob object URL + <img>.decode()
+ * 3. FileReader.readAsDataURL(file) + <img>.decode() (avoids transient blob URL read failures)
+ */
+async function decodeImageFile(file: File): Promise<DecodedImageSource> {
+  if (!file || file.size === 0) {
+    throw new Error('The selected photo file appears empty. Please pick another photo.')
+  }
+
+  // Tier 1: Native ImageBitmap decoder (fast, handles EXIF rotation properly)
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' })
+      if (bitmap.width > 0 && bitmap.height > 0) {
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          cleanup: () => {
+            try {
+              bitmap.close()
+            } catch {
+              // Ignore
+            }
+          },
+        }
+      }
+      bitmap.close()
+    } catch {
+      try {
+        const bitmap = await createImageBitmap(file)
+        if (bitmap.width > 0 && bitmap.height > 0) {
+          return {
+            source: bitmap,
+            width: bitmap.width,
+            height: bitmap.height,
+            cleanup: () => {
+              try {
+                bitmap.close()
+              } catch {
+                // Ignore
+              }
+            },
+          }
+        }
+        bitmap.close()
+      } catch {
+        // Fall through to HTMLImageElement decoders
+      }
+    }
+  }
+
+  // Tier 2: Blob object URL
+  let objectUrl: string | null = null
+  try {
+    objectUrl = URL.createObjectURL(file)
+    const img = await loadImageElement(objectUrl)
+    const urlToRevoke = objectUrl
+    objectUrl = null
+    return {
+      source: img,
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      cleanup: () => URL.revokeObjectURL(urlToRevoke),
+    }
+  } catch {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl)
+      objectUrl = null
+    }
+  }
+
+  // Tier 3: FileReader data URL (recovers from flaky Android content:// blob reads)
+  try {
+    const rawDataUrl = await blobToDataUrl(file)
+    if (rawDataUrl.startsWith('data:image/') || rawDataUrl.startsWith('data:application/octet-stream')) {
+      const img = await loadImageElement(rawDataUrl)
+      return {
+        source: img,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        cleanup: () => {},
+      }
+    }
+  } catch {
+    // Fall through to clear user error
+  }
+
+  if (isHeicLikeFile(file)) {
+    throw new Error(
+      'This photo is in HEIC format, which this browser cannot open directly. Please convert it to JPG/PNG or select a screenshot of it.',
+    )
+  }
+  throw new Error(
+    'Could not read the selected photo. Please try selecting it again or choose a JPG, PNG, or WebP copy.',
+  )
+}
+
+/**
+ * Multi-step high-quality downscaler that halves oversized camera photos in stages
+ * (e.g., 4000px -> 2000px -> 1080px) with high-quality smoothing to keep text and faces crisp.
+ */
+function renderHighQualityCanvas(
+  source: CanvasImageSource,
+  srcWidth: number,
+  srcHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  fillWhite: boolean,
+): HTMLCanvasElement {
+  let curSource: CanvasImageSource = source
+  let curW = srcWidth
+  let curH = srcHeight
+
+  while (curW * 0.5 > targetWidth * 1.15 && curH * 0.5 > targetHeight * 1.15) {
+    const stepW = Math.max(targetWidth, Math.round(curW * 0.5))
+    const stepH = Math.max(targetHeight, Math.round(curH * 0.5))
+    const stepCanvas = document.createElement('canvas')
+    stepCanvas.width = stepW
+    stepCanvas.height = stepH
+    const stepCtx = stepCanvas.getContext('2d')
+    if (!stepCtx) break
+    stepCtx.imageSmoothingEnabled = true
+    stepCtx.imageSmoothingQuality = 'high'
+    if (fillWhite) {
+      stepCtx.fillStyle = '#ffffff'
+      stepCtx.fillRect(0, 0, stepW, stepH)
+    }
+    stepCtx.drawImage(curSource, 0, 0, stepW, stepH)
+    curSource = stepCanvas
+    curW = stepW
+    curH = stepH
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = targetWidth
+  canvas.height = targetHeight
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas is unavailable for image processing.')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  if (fillWhite) {
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, targetWidth, targetHeight)
+  }
+  ctx.drawImage(curSource, 0, 0, targetWidth, targetHeight)
+  return canvas
+}
+
+/**
+ * High-quality adaptive on-device photo encoder for free zero-card Firestore storage.
+ * - Uses 3-tier decoding so Android/iOS camera photos read reliably.
+ * - Passes through already-sized WebP/JPEG/PNG photos with ZERO lossy re-compression.
+ * - Uses step-down high-quality smoothing starting at 1080px (quality 0.88 -> 0.70)
+ *   before gently stepping down resolution so photos stay sharp and clean.
  */
 export async function compressImageForFirestore(
   file: File,
-  maxBase64Bytes = 180_000,
+  maxBase64Bytes = 680_000,
 ): Promise<FirestoreCompressedImageResult> {
   if (!isAcceptedImageFile(file)) {
-    throw new Error('Only JPG, PNG, and WebP photos are supported.')
+    throw new Error('Only JPG, PNG, WebP, or supported HEIC photos are supported.')
   }
   if (file.size > MOMENT_LIMITS.maxPhotoFileBytes) {
-    throw new Error('Each photo must be 10 MB or smaller before compression.')
+    throw new Error('Each photo must be 10 MB or smaller before processing.')
   }
 
-  const objectUrl = URL.createObjectURL(file)
+  const strictCap = Math.min(740_000, Math.max(40_000, maxBase64Bytes))
+  const decoded = await decodeImageFile(file)
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image()
-      el.onload = () => resolve(el)
-      el.onerror = () => reject(new Error('Could not read the selected photo.'))
-      el.src = objectUrl
-    })
+    const srcW = Math.max(1, decoded.width)
+    const srcH = Math.max(1, decoded.height)
+    const maxSrcEdge = Math.max(srcW, srcH)
 
-    const dimensions = [840, 680, 560, 440, 360, 280, 220]
-    const qualities = [0.76, 0.62, 0.5, 0.38, 0.28, 0.2, 0.16]
-    const strictCap = Math.min(215_000, Math.max(40_000, maxBase64Bytes))
+    // Zero-loss passthrough: if the uploaded photo is already WebP/JPEG/PNG, <= 1280px,
+    // and fits inside the budget, skip canvas re-encoding completely!
+    const mime = (file.type || '').toLowerCase()
+    const isDirectMime =
+      mime === 'image/webp' || mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png'
+    if (isDirectMime && maxSrcEdge <= 1280 && Math.ceil(file.size * 1.37) <= strictCap) {
+      const directDataUrl = await blobToDataUrl(file)
+      const directType = normalizeDataUrlPrefix(directDataUrl, mime === 'image/jpg' ? 'image/jpeg' : mime)
+      if (directType && isValidFirestoreImageDataUrl(directDataUrl, strictCap)) {
+        return {
+          dataUrl: directDataUrl,
+          width: Math.round(srcW),
+          height: Math.round(srcH),
+          contentType: directType,
+          bytes: directDataUrl.length,
+        }
+      }
+    }
+
+    // Quality-first ladder: prefer sharp 1080px/960px/840px at crisp quality (never 220px/0.16!)
+    const attempts: ReadonlyArray<{ maxEdge: number; qualities: ReadonlyArray<number> }> = [
+      { maxEdge: 1080, qualities: [0.88, 0.82, 0.76, 0.70] },
+      { maxEdge: 960, qualities: [0.84, 0.78, 0.72] },
+      { maxEdge: 840, qualities: [0.80, 0.72, 0.64] },
+      { maxEdge: 720, qualities: [0.76, 0.66] },
+      { maxEdge: 600, qualities: [0.68, 0.56] },
+    ]
 
     let bestResult: FirestoreCompressedImageResult | null = null
 
-    for (const maxEdge of dimensions) {
-      const ratio = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight, 1))
-      const width = Math.max(1, Math.min(1200, Math.round((img.naturalWidth || 1) * ratio)))
-      const height = Math.max(1, Math.min(1200, Math.round((img.naturalHeight || 1) * ratio)))
+    for (const tier of attempts) {
+      const ratio = Math.min(1, tier.maxEdge / maxSrcEdge)
+      const width = Math.max(1, Math.min(1600, Math.round(srcW * ratio)))
+      const height = Math.max(1, Math.min(1600, Math.round(srcH * ratio)))
 
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) throw new Error('Canvas is unavailable for image compression.')
-      // Fill white background so transparent PNGs compress cleanly to JPEG if WebP is unavailable
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, width, height)
-      ctx.drawImage(img, 0, 0, width, height)
+      // Keep crisp PNG text/posters untouched when they fit within budget
+      if (mime === 'image/png' && tier.maxEdge === 1080) {
+        const pngCanvas = renderHighQualityCanvas(decoded.source, srcW, srcH, width, height, false)
+        const pngBlob = await encodeCanvasBlob(pngCanvas, 'image/png', 1)
+        if (pngBlob && pngBlob.size > 0 && Math.ceil(pngBlob.size * 1.37) <= strictCap) {
+          const pngUrl = await blobToDataUrl(pngBlob)
+          if (pngUrl.startsWith('data:image/png;base64,') && isValidFirestoreImageDataUrl(pngUrl, strictCap)) {
+            return {
+              dataUrl: pngUrl,
+              width,
+              height,
+              contentType: 'image/png',
+              bytes: pngUrl.length,
+            }
+          }
+        }
+      }
 
-      for (const quality of qualities) {
+      const canvas = renderHighQualityCanvas(decoded.source, srcW, srcH, width, height, true)
+
+      for (const quality of tier.qualities) {
         let blob = await encodeCanvasBlob(canvas, 'image/webp', quality)
         if (!blob || (blob.type !== 'image/webp' && blob.type !== 'image/jpeg')) {
           blob = await encodeCanvasBlob(canvas, 'image/jpeg', quality)
@@ -559,8 +798,7 @@ export async function compressImageForFirestore(
 
         let dataUrl = await blobToDataUrl(blob)
         let contentType = normalizeDataUrlPrefix(dataUrl, blob.type)
-        // Guarantee strict JPEG fallback if browser emitted non-standard header
-        if (!contentType || !isValidFirestoreImageDataUrl(dataUrl)) {
+        if (!contentType || !isValidFirestoreImageDataUrl(dataUrl, 760_000)) {
           const jpegBlob = await encodeCanvasBlob(canvas, 'image/jpeg', quality)
           if (!jpegBlob || jpegBlob.size === 0) continue
           dataUrl = await blobToDataUrl(jpegBlob)
@@ -585,65 +823,46 @@ export async function compressImageForFirestore(
       }
     }
 
-    if (bestResult && bestResult.bytes <= 215_000 && isValidFirestoreImageDataUrl(bestResult.dataUrl)) {
+    if (bestResult && bestResult.bytes <= 740_000 && isValidFirestoreImageDataUrl(bestResult.dataUrl, 740_000)) {
       return bestResult
     }
     throw new Error(
-      'This photo is too detailed to fit inside the free-tier post limit. Try cropping it or posting fewer photos at once.',
+      'This photo is too large to fit inside the free-tier limit. Try cropping it slightly and posting again.',
     )
   } finally {
-    URL.revokeObjectURL(objectUrl)
+    decoded.cleanup()
   }
 }
 
 /**
- * Compresses uploaded photos on-device to <= 1080px max edge (~180–300 KB WebP/JPEG)
- * so campus phones load Moments rapidly and stay well within Firebase Storage quotas.
+ * Compresses uploaded photos on-device to <= 1080px max edge at high quality
+ * using the same resilient 3-tier decoder and step-down canvas scaler.
  */
 export async function compressImageForMoment(
   file: File,
   maxDimension: number = MOMENT_LIMITS.maxPhotoDimensionPx,
 ): Promise<CompressedImageResult> {
   if (!isAcceptedImageFile(file)) {
-    throw new Error('Only JPG, PNG, and WebP photos are supported.')
+    throw new Error('Only JPG, PNG, WebP, or supported HEIC photos are supported.')
   }
   if (file.size > MOMENT_LIMITS.maxPhotoFileBytes) {
     throw new Error('Each photo must be 10 MB or smaller before compression.')
   }
 
-  const objectUrl = URL.createObjectURL(file)
+  const decoded = await decodeImageFile(file)
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image()
-      el.onload = () => resolve(el)
-      el.onerror = () => reject(new Error('Could not read the selected photo.'))
-      el.src = objectUrl
-    })
+    const srcW = Math.max(1, decoded.width)
+    const srcH = Math.max(1, decoded.height)
+    const ratio = Math.min(1, maxDimension / Math.max(srcW, srcH, 1))
+    const width = Math.max(1, Math.round(srcW * ratio))
+    const height = Math.max(1, Math.round(srcH * ratio))
 
-    const ratio = Math.min(1, maxDimension / Math.max(img.naturalWidth, img.naturalHeight, 1))
-    const width = Math.max(1, Math.round((img.naturalWidth || 1) * ratio))
-    const height = Math.max(1, Math.round((img.naturalHeight || 1) * ratio))
-
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('Canvas is unavailable for image compression.')
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, width, height)
-    ctx.drawImage(img, 0, 0, width, height)
-
-    const preferredType = 'image/webp'
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) resolve(result)
-          else reject(new Error('Failed to compress photo.'))
-        },
-        preferredType,
-        0.82,
-      )
-    })
+    const canvas = renderHighQualityCanvas(decoded.source, srcW, srcH, width, height, true)
+    let blob = await encodeCanvasBlob(canvas, 'image/webp', 0.88)
+    if (!blob || (blob.type !== 'image/webp' && blob.type !== 'image/jpeg')) {
+      blob = await encodeCanvasBlob(canvas, 'image/jpeg', 0.88)
+    }
+    if (!blob) throw new Error('Failed to process photo.')
 
     const isWebp = blob.type === 'image/webp'
     return {
@@ -654,7 +873,7 @@ export async function compressImageForMoment(
       extension: isWebp ? 'webp' : 'jpg',
     }
   } finally {
-    URL.revokeObjectURL(objectUrl)
+    decoded.cleanup()
   }
 }
 

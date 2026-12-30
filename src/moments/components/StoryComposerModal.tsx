@@ -117,7 +117,7 @@ export function StoryComposerModal({
     const picked = e.target.files?.[0]
     if (!picked) return
     if (!isAcceptedImageFile(picked)) {
-      setError('Please pick a JPG, PNG, or WebP photo.')
+      setError('Please pick a JPG, PNG, WebP, or HEIC photo.')
       return
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl)
@@ -250,13 +250,13 @@ export function StoryComposerModal({
               >
                 <ImagePlus size={36} />
                 <strong>Choose a Story photo</strong>
-                <span>Optimized automatically for fast Ethiopian mobile data</span>
+                <span>Crisp 1080px quality · stays 100% free-tier</span>
               </button>
             )}
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/*"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
               hidden
               onChange={handleFileChange}
             />

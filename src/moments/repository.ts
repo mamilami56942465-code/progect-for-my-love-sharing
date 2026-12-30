@@ -194,7 +194,7 @@ async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promis
   }
   if (neededIds.size === 0) return moments
 
-  const slidesByMomentId = new Map<string, CachedMomentSlide[]>()
+  const slidesByMomentId = new Map<string, Array<CachedMomentSlide | null>>()
   const missingFromCache: string[] = []
 
   await Promise.all(
@@ -213,20 +213,61 @@ async function hydrateMomentsWithFirestoreMedia(moments: MomentRecord[]): Promis
       missingFromCache.map(async (momentId) => {
         const snap = await getDoc(doc(db, MOMENT_MEDIA_COLLECTION, momentId))
         if (!snap.exists()) return
-        const raw = snap.data() as { slides?: unknown }
-        if (!Array.isArray(raw.slides)) return
-        const validSlides: CachedMomentSlide[] = raw.slides
-          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
-          .map((s) => ({
-            dataUrl: typeof s.dataUrl === 'string' ? s.dataUrl : '',
-            width: typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : null,
-            height: typeof s.height === 'number' && Number.isFinite(s.height) ? s.height : null,
-            contentType: typeof s.contentType === 'string' ? s.contentType : undefined,
-          }))
-          .filter((s) => s.dataUrl.startsWith('data:image/'))
-        if (validSlides.length > 0) {
-          slidesByMomentId.set(momentId, validSlides)
-          await saveCachedMomentMediaSlides(momentId, validSlides)
+        const raw = snap.data() as { slides?: unknown; slideCount?: unknown }
+        if (Array.isArray(raw.slides) && raw.slides.length > 0) {
+          // Legacy inline format (1–8 compressed slides stored inside momentMedia/{momentId})
+          const validSlides: CachedMomentSlide[] = raw.slides
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+            .map((s) => ({
+              dataUrl: typeof s.dataUrl === 'string' ? s.dataUrl : '',
+              width: typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : null,
+              height: typeof s.height === 'number' && Number.isFinite(s.height) ? s.height : null,
+              contentType: typeof s.contentType === 'string' ? s.contentType : undefined,
+            }))
+            .filter((s) => s.dataUrl.startsWith('data:image/'))
+          if (validSlides.length > 0) {
+            slidesByMomentId.set(momentId, validSlides)
+            await saveCachedMomentMediaSlides(momentId, validSlides)
+          }
+          return
+        }
+
+        if (
+          typeof raw.slideCount === 'number' &&
+          Number.isInteger(raw.slideCount) &&
+          raw.slideCount >= 1 &&
+          raw.slideCount <= MOMENT_LIMITS.maxMediaItems
+        ) {
+          // High-resolution subcollection format: momentMedia/{momentId}/slides/{0..slideCount-1}
+          const slideSnaps = await Promise.allSettled(
+            Array.from({ length: raw.slideCount }, (_, idx) =>
+              getDoc(doc(db, MOMENT_MEDIA_COLLECTION, momentId, 'slides', String(idx))),
+            ),
+          )
+          const indexedSlides: Array<CachedMomentSlide | null> = new Array(raw.slideCount).fill(null)
+          let loadedCount = 0
+          slideSnaps.forEach((res, idx) => {
+            if (res.status !== 'fulfilled' || !res.value.exists()) return
+            const s = res.value.data() as Record<string, unknown>
+            const dataUrl = typeof s.dataUrl === 'string' ? s.dataUrl : ''
+            if (!dataUrl.startsWith('data:image/')) return
+            indexedSlides[idx] = {
+              dataUrl,
+              width: typeof s.width === 'number' && Number.isFinite(s.width) ? s.width : null,
+              height: typeof s.height === 'number' && Number.isFinite(s.height) ? s.height : null,
+              contentType: typeof s.contentType === 'string' ? s.contentType : undefined,
+            }
+            loadedCount += 1
+          })
+          if (loadedCount > 0) {
+            slidesByMomentId.set(momentId, indexedSlides)
+            if (loadedCount === raw.slideCount) {
+              const completeSlides = indexedSlides.filter(
+                (s): s is CachedMomentSlide => s !== null,
+              )
+              await saveCachedMomentMediaSlides(momentId, completeSlides)
+            }
+          }
         }
       }),
     )
@@ -518,17 +559,18 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
 
   try {
     if (params.mediaType === 'photos') {
-      // Zero-card free-tier path: compress photos adaptively into `momentMedia/{momentId}`
-      // while keeping `moments/{momentId}` tiny (~1.5 KB) for cheap counter updates.
+      // Zero-card free-tier path: each photo gets its own crisp 1080px Firestore doc
+      // (`momentMedia/{momentId}/slides/{index}`, up to 760 KB each) while `moments/{momentId}`
+      // stays compact (~1.5 KB) for cheap counter updates.
       const files = params.files.slice(0, MOMENT_LIMITS.maxMediaItems)
-      const perSlideBudget = computePerSlideByteBudget(files.length, 700_000)
+      const perSlideBudget = computePerSlideByteBudget(files.length)
       for (let i = 0; i < files.length; i++) {
         params.onProgress?.(
-          Math.round(((i + 0.3) / files.length) * 70),
-          `Compressing photo ${i + 1}/${files.length} for fast mobile loading…`,
+          Math.round(((i + 0.3) / files.length) * 85),
+          `Preparing photo ${i + 1}/${files.length} in crisp quality…`,
         )
         const compressed = await compressImageForFirestore(files[i], perSlideBudget)
-        firestoreTotalBytes += compressed.bytes
+        firestoreTotalBytes += compressed.dataUrl.length
         firestoreSlides.push({
           dataUrl: compressed.dataUrl,
           width: compressed.width,
@@ -544,47 +586,11 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         })
       }
 
-      // Second adaptive shrink pass: if 5–8 dense phone photos still exceed 720 KB combined,
-      // re-compress the largest slides tighter so multi-photo posts never get rejected.
-      let shrinkRound = 0
-      while (firestoreTotalBytes > 720_000 && shrinkRound < 2) {
-        shrinkRound += 1
-        const targetPerSlide = Math.max(
-          48_000,
-          Math.floor((680_000 / Math.max(1, files.length)) * (shrinkRound === 1 ? 0.92 : 0.78)),
-        )
-        params.onProgress?.(
-          75 + shrinkRound * 5,
-          `Optimizing multi-photo size (${formatBytesLabel(firestoreTotalBytes)})…`,
-        )
-        const ranked = firestoreSlides
-          .map((s, idx) => ({ idx, len: s.dataUrl.length }))
-          .sort((a, b) => b.len - a.len)
-        for (const entry of ranked) {
-          if (firestoreTotalBytes <= 700_000) break
-          if (entry.len <= targetPerSlide) continue
-          const recompressed = await compressImageForFirestore(files[entry.idx], targetPerSlide)
-          if (recompressed.bytes < entry.len) {
-            firestoreTotalBytes -= entry.len - recompressed.bytes
-            firestoreSlides[entry.idx] = {
-              dataUrl: recompressed.dataUrl,
-              width: recompressed.width,
-              height: recompressed.height,
-              contentType: recompressed.contentType,
-            }
-            mediaItems[entry.idx] = {
-              ...mediaItems[entry.idx],
-              width: recompressed.width,
-              height: recompressed.height,
-            }
-          }
-        }
-      }
-
       firestoreTotalBytes = firestoreSlides.reduce((sum, s) => sum + s.dataUrl.length, 0)
-      if (firestoreTotalBytes > 760_000) {
+      const maxCombinedBytes = files.length * 780_000
+      if (firestoreTotalBytes > maxCombinedBytes) {
         throw new Error(
-          `These ${files.length} photos together are ${formatBytesLabel(firestoreTotalBytes)}, above the 760 KB free-tier post limit. Try removing 1–2 photos and posting again.`,
+          `These ${files.length} photos together are ${formatBytesLabel(firestoreTotalBytes)}, above the ${formatBytesLabel(maxCombinedBytes)} free-tier limit.`,
         )
       }
     } else {
@@ -748,13 +754,29 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     const commitMomentWrite = async () => {
       if (firestoreSlides.length > 0) {
         const batch = writeBatch(db)
+        // High-resolution manifest doc (slides live in /slides/{0..N-1} so each photo stays crisp)
         batch.set(doc(db, MOMENT_MEDIA_COLLECTION, momentId), {
           id: momentId,
           momentId,
           authorUid: user.uid,
-          slides: firestoreSlides,
+          slides: [],
+          slideCount: firestoreSlides.length,
           totalBytes: firestoreTotalBytes,
           createdAt: serverTimestamp(),
+        })
+        firestoreSlides.forEach((slide, idx) => {
+          batch.set(doc(db, MOMENT_MEDIA_COLLECTION, momentId, 'slides', String(idx)), {
+            id: `${momentId}_${idx}`,
+            momentId,
+            slideIndex: idx,
+            authorUid: user.uid,
+            dataUrl: slide.dataUrl,
+            ...(slide.width != null ? { width: slide.width } : {}),
+            ...(slide.height != null ? { height: slide.height } : {}),
+            ...(slide.contentType ? { contentType: slide.contentType } : {}),
+            totalBytes: slide.dataUrl.length,
+            createdAt: serverTimestamp(),
+          })
         })
         batch.set(doc(db, MOMENTS_COLLECTION, momentId), payload)
         await batch.commit()
@@ -1161,14 +1183,35 @@ async function deleteSubcollectionDocs(parentPath: string, subName: string): Pro
   return deleted
 }
 
+async function deleteMomentMediaDocs(momentId: string): Promise<void> {
+  try {
+    const manifestRef = doc(db, MOMENT_MEDIA_COLLECTION, momentId)
+    const snap = await getDoc(manifestRef).catch(() => null)
+    const slideCount =
+      snap && snap.exists() && typeof (snap.data() as { slideCount?: unknown }).slideCount === 'number'
+        ? Math.min(8, Math.max(0, Math.floor((snap.data() as { slideCount: number }).slideCount)))
+        : 0
+    if (slideCount > 0) {
+      await Promise.allSettled(
+        Array.from({ length: slideCount }, (_, i) =>
+          deleteDoc(doc(db, MOMENT_MEDIA_COLLECTION, momentId, 'slides', String(i))).catch(() => {}),
+        ),
+      )
+    }
+    await deleteDoc(manifestRef).catch(() => {})
+  } catch {
+    // Non-blocking cleanup
+  }
+}
+
 export async function deleteMomentByLeader(moment: MomentRecord): Promise<void> {
   try {
     await Promise.allSettled([
       deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${moment.id}`, 'reactions'),
       deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${moment.id}`, 'comments'),
+      deleteMomentMediaDocs(moment.id),
     ])
     await deleteDoc(doc(db, MOMENTS_COLLECTION, moment.id))
-    await deleteDoc(doc(db, MOMENT_MEDIA_COLLECTION, moment.id)).catch(() => {})
     const expectedPrefix = `moments/${moment.id}/`
     const paths = moment.mediaItems
       .flatMap((item) => [item.storagePath, item.posterStoragePath])
@@ -1211,8 +1254,8 @@ export async function wipeAllMomentsAndStoriesByLeader(
         await Promise.allSettled([
           deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${mDoc.id}`, 'reactions'),
           deleteSubcollectionDocs(`${MOMENTS_COLLECTION}/${mDoc.id}`, 'comments'),
+          deleteMomentMediaDocs(mDoc.id),
         ])
-        await deleteDoc(doc(db, MOMENT_MEDIA_COLLECTION, mDoc.id)).catch(() => {})
         await deleteDoc(mDoc.ref)
         momentsDeleted += 1
       }

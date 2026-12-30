@@ -235,7 +235,7 @@ export function MomentComposerSheet({
     if (mediaType === 'photos') {
       const invalidType = selected.find((f) => !isAcceptedImageFile(f))
       if (invalidType) {
-        setError('Only JPG, PNG, and WebP photos are supported.')
+        setError('Only JPG, PNG, WebP, or HEIC photos are supported.')
         return
       }
       const oversize = selected.find((f) => f.size > MOMENT_LIMITS.maxPhotoFileBytes)
@@ -297,8 +297,8 @@ export function MomentComposerSheet({
     const mediaItems: MomentMediaItem[] = []
     if (mediaType === 'photos') {
       for (let i = 0; i < files.length; i++) {
-        // Compress on-device before data URL encoding so localStorage previews do not overflow.
-        const compressed = await compressImageForMoment(files[i], 720)
+        // Keep local drafts at crisp 1080px so publishing later avoids double lossy compression.
+        const compressed = await compressImageForMoment(files[i], 1080)
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader()
           reader.onload = () => resolve(String(reader.result ?? ''))
@@ -497,7 +497,7 @@ export function MomentComposerSheet({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept={mediaType === 'photos' ? 'image/jpeg,image/png,image/webp' : 'video/mp4,video/webm,video/quicktime'}
+                accept={mediaType === 'photos' ? 'image/jpeg,image/png,image/webp,image/heic,image/heif' : 'video/mp4,video/webm,video/quicktime'}
                 multiple={mediaType === 'photos'}
                 onChange={handleFileChange}
                 className="ls-sr-only"
@@ -521,7 +521,7 @@ export function MomentComposerSheet({
                 </strong>
                 <span>
                   {mediaType === 'photos'
-                    ? 'Automatically compressed on your device so multi-photo posts publish fast and stay 100% free-tier.'
+                    ? 'Optimized at crisp 1080px on your device so multi-photo posts stay sharp and 100% free-tier.'
                     : 'Note: Short videos require external video storage (Cloudinary Free or Firebase Blaze). For free zero-card sharing right now, use Photos + Music.'}
                 </span>
               </button>

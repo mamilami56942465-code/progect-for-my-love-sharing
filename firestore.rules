@@ -1582,22 +1582,63 @@ service cloud.firestore {
     function isValidMomentMedia(momentId) {
       let d = incoming();
       return d.keys().hasAll(['id', 'momentId', 'authorUid', 'slides', 'totalBytes', 'createdAt'])
-        && d.keys().hasOnly(['id', 'momentId', 'authorUid', 'slides', 'totalBytes', 'createdAt'])
+        && d.keys().hasOnly(['id', 'momentId', 'authorUid', 'slides', 'slideCount', 'totalBytes', 'createdAt'])
         && d.id == momentId
         && d.momentId == momentId
         && isValidId(d.id)
         && isValidId(d.authorUid)
         && d.slides is list
-        && d.slides.size() >= 1
-        && d.slides.size() <= 8
-        && isValidMomentMediaSlide(d.slides[0])
-        && (d.slides.size() < 2 || isValidMomentMediaSlide(d.slides[1]))
-        && (d.slides.size() < 3 || isValidMomentMediaSlide(d.slides[2]))
-        && (d.slides.size() < 4 || isValidMomentMediaSlide(d.slides[3]))
-        && (d.slides.size() < 5 || isValidMomentMediaSlide(d.slides[4]))
-        && (d.slides.size() < 6 || isValidMomentMediaSlide(d.slides[5]))
-        && (d.slides.size() < 7 || isValidMomentMediaSlide(d.slides[6]))
-        && (d.slides.size() < 8 || isValidMomentMediaSlide(d.slides[7]))
+        && (
+          // Legacy inline mode (1–8 compressed slides in one document <= 780 KB)
+          (d.slides.size() >= 1
+            && d.slides.size() <= 8
+            && isValidMomentMediaSlide(d.slides[0])
+            && (d.slides.size() < 2 || isValidMomentMediaSlide(d.slides[1]))
+            && (d.slides.size() < 3 || isValidMomentMediaSlide(d.slides[2]))
+            && (d.slides.size() < 4 || isValidMomentMediaSlide(d.slides[3]))
+            && (d.slides.size() < 5 || isValidMomentMediaSlide(d.slides[4]))
+            && (d.slides.size() < 6 || isValidMomentMediaSlide(d.slides[5]))
+            && (d.slides.size() < 7 || isValidMomentMediaSlide(d.slides[6]))
+            && (d.slides.size() < 8 || isValidMomentMediaSlide(d.slides[7]))
+            && d.totalBytes is int
+            && d.totalBytes > 0
+            && d.totalBytes <= 780000) ||
+          // High-resolution subcollection mode (each photo gets its own crisp <= 760 KB doc)
+          (d.slides.size() == 0
+            && ('slideCount' in d)
+            && d.slideCount is int
+            && d.slideCount >= 1
+            && d.slideCount <= 8
+            && d.totalBytes is int
+            && d.totalBytes > 0
+            && d.totalBytes <= 6240000)
+        )
+        && d.createdAt == request.time;
+    }
+
+    function isValidMomentSlideDoc(momentId, slideIdx) {
+      let d = incoming();
+      return slideIdx in ['0', '1', '2', '3', '4', '5', '6', '7']
+        && d.keys().hasAll(['id', 'momentId', 'slideIndex', 'authorUid', 'dataUrl', 'totalBytes', 'createdAt'])
+        && d.keys().hasOnly(['id', 'momentId', 'slideIndex', 'authorUid', 'dataUrl', 'width', 'height', 'contentType', 'totalBytes', 'createdAt'])
+        && d.id == momentId + '_' + slideIdx
+        && d.momentId == momentId
+        && isValidId(d.momentId)
+        && d.slideIndex is int
+        && d.slideIndex >= 0
+        && d.slideIndex <= 7
+        && isValidId(d.authorUid)
+        && d.dataUrl is string
+        && d.dataUrl.size() >= 30
+        && d.dataUrl.size() <= 760000
+        && (
+          d.dataUrl[0:23] == 'data:image/webp;base64,' ||
+          d.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
+          d.dataUrl[0:22] == 'data:image/png;base64,'
+        )
+        && (!('width' in d) || d.width == null || (d.width is int && d.width >= 1 && d.width <= 1600))
+        && (!('height' in d) || d.height == null || (d.height is int && d.height >= 1 && d.height <= 1600))
+        && (!('contentType' in d) || d.contentType in ['image/webp', 'image/jpeg', 'image/png'])
         && d.totalBytes is int
         && d.totalBytes > 0
         && d.totalBytes <= 780000
@@ -1618,6 +1659,22 @@ service cloud.firestore {
         && incoming().authorUid == request.auth.uid;
       allow update: if false;
       allow delete: if isValidId(momentId) && isLeader();
+
+      // Per-slide high-resolution image docs (1 photo per doc, crisp <= 760 KB WebP/JPEG/PNG)
+      match /slides/{slideIdx} {
+        allow get: if isValidId(momentId) && slideIdx in ['0', '1', '2', '3', '4', '5', '6', '7'] && (
+          isLeader() ||
+          (exists(/databases/$(database)/documents/moments/$(momentId)) &&
+            get(/databases/$(database)/documents/moments/$(momentId)).data.status == 'published')
+        );
+        allow list: if false;
+        allow create: if isVerified()
+          && isValidId(momentId)
+          && isValidMomentSlideDoc(momentId, slideIdx)
+          && incoming().authorUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isValidId(momentId) && isLeader();
+      }
     }
 
     function isValidStory(storyId, isCreate) {
@@ -1781,18 +1838,18 @@ service cloud.firestore {
         && isValidId(d.authorUid)
         && d.dataUrl is string
         && d.dataUrl.size() >= 30
-        && d.dataUrl.size() <= 220000
+        && d.dataUrl.size() <= 760000
         && (
           d.dataUrl[0:23] == 'data:image/webp;base64,' ||
           d.dataUrl[0:23] == 'data:image/jpeg;base64,' ||
           d.dataUrl[0:22] == 'data:image/png;base64,'
         )
-        && (!('width' in d) || d.width == null || (d.width is int && d.width >= 1 && d.width <= 1200))
-        && (!('height' in d) || d.height == null || (d.height is int && d.height >= 1 && d.height <= 1200))
+        && (!('width' in d) || d.width == null || (d.width is int && d.width >= 1 && d.width <= 1600))
+        && (!('height' in d) || d.height == null || (d.height is int && d.height >= 1 && d.height <= 1600))
         && (!('contentType' in d) || d.contentType in ['image/webp', 'image/jpeg', 'image/png'])
         && d.totalBytes is int
         && d.totalBytes > 0
-        && d.totalBytes <= 240000
+        && d.totalBytes <= 780000
         && d.createdAt == request.time;
     }
 

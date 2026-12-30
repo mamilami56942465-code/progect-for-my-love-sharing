@@ -193,7 +193,7 @@ export const STORY_LIMITS = {
   replyMaxLength: 400,
   commentMaxLength: 500,
   defaultDurationMs: 6500,
-  maxPhotoBytes: 185_000,
+  maxPhotoBytes: 680_000,
 } as const
 
 export interface StoryRecord {
