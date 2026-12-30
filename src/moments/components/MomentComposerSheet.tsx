@@ -742,7 +742,7 @@ export function MomentComposerSheet({
                 <div className="mm-music-picker-head">
                   <span className="mm-music-picker-title">
                     <Music2 size={14} aria-hidden="true" />
-                    <span>Add Music (like Instagram)</span>
+                    <span>Add Music</span>
                   </span>
                   <div className="mm-music-picker-head-actions">
                     {selectedTrackId ? (
@@ -943,7 +943,7 @@ export function MomentComposerSheet({
                 <div className="mm-cloud-notice is-warn" role="note">
                   <p>
                     <strong>Not shared with other phones yet.</strong> Sign in once with Google to
-                    publish this moment to the shared Love Sharing feed. If you save as a device
+                    publish this post to the shared KOINONIA feed. If you save as a device
                     draft, only this browser will see it.
                   </p>
                   {mediaType === 'video' ? (
@@ -1001,7 +1001,7 @@ export function MomentComposerSheet({
                   disabled={busy}
                   onClick={() => void handleSubmit('cloud')}
                 >
-                  {busy ? 'Publishing…' : 'Publish to Team Feed'}
+                  {busy ? 'Publishing…' : 'Publish to KOINONIA'}
                 </button>
               ) : (
                 <>

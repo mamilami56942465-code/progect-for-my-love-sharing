@@ -57,7 +57,7 @@
   font-family: var(--font-display);
   font-weight: 700;
   font-size: 17px;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.08em;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
@@ -65,6 +65,692 @@
   min-height: 44px;
   display: inline-flex;
   align-items: center;
+}
+
+/* ============================================================================
+   KOINONIA KINETIC IDENTITY — STUDIO CRAFT
+   1. Live Fraunces variable-axis morphing (wght 440→880→760, SOFT 0→100→22→100)
+   2. Optical blur-to-razor focus pull dipped in molten copper-gold ink
+   3. Left-to-right tapered ink-draw + SVG animateMotion fountain-pen nib spark
+   4. Directional cursor-tracking 3D perspective tilt + golden horizon hairline
+   5. Layered emerald-enamel K seal with animated gold perimeter light trace
+   ============================================================================ */
+@keyframes kn3-char-rise {
+  0% {
+    opacity: 0;
+    filter: blur(2.6px);
+    transform: translate3d(-5px, 14px, 0) rotate(-4.5deg) scale(0.88);
+  }
+  56% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0.6px, -2px, 0) rotate(0.7deg) scale(1.035);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+}
+
+@keyframes kn3-morph-cure-light {
+  0% {
+    color: #cf6d16;
+    font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 144, 'wght' 460;
+  }
+  42% {
+    color: #e08220;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 860;
+  }
+  100% {
+    color: #0e3529;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+}
+
+@keyframes kn3-morph-cure-dark {
+  0% {
+    color: #f3c46b;
+    font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 144, 'wght' 460;
+  }
+  42% {
+    color: #f8d88f;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 860;
+  }
+  100% {
+    color: #fbf6ec;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+}
+
+@keyframes kn3-lead-cure-light {
+  0% {
+    color: #cf6d16;
+    font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 144, 'wght' 520;
+  }
+  42% {
+    color: #e58a24;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 900;
+  }
+  100% {
+    color: #0e3529;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 830;
+  }
+}
+
+@keyframes kn3-lead-cure-dark {
+  0% {
+    color: #f3c46b;
+    font-variation-settings: 'SOFT' 0, 'WONK' 0, 'opsz' 144, 'wght' 520;
+  }
+  42% {
+    color: #fae0a2;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 900;
+  }
+  100% {
+    color: #fbf6ec;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 830;
+  }
+}
+
+@keyframes kn3-wave-light {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0);
+    color: #0e3529;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+  80% {
+    transform: translate3d(0, -3px, 0) scale(1.045);
+    color: #d47015;
+    font-variation-settings: 'SOFT' 18, 'WONK' 1, 'opsz' 144, 'wght' 880;
+  }
+  89% {
+    transform: translate3d(0, 0.4px, 0) scale(0.994);
+    color: #0e3529;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 730;
+  }
+}
+
+@keyframes kn3-wave-dark {
+  0%,
+  72%,
+  100% {
+    transform: translate3d(0, 0, 0);
+    color: #fbf6ec;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+  80% {
+    transform: translate3d(0, -3px, 0) scale(1.045);
+    color: #f8ce72;
+    font-variation-settings: 'SOFT' 18, 'WONK' 1, 'opsz' 144, 'wght' 880;
+  }
+  89% {
+    transform: translate3d(0, 0.4px, 0) scale(0.994);
+    color: #fbf6ec;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 730;
+  }
+}
+
+@keyframes kn3-hover-light {
+  0% {
+    transform: translate3d(0, 0, 0);
+    color: #0e3529;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+  42% {
+    transform: translate3d(0, -3.5px, 0) scale(1.06);
+    color: #dc7514;
+    font-variation-settings: 'SOFT' 12, 'WONK' 1, 'opsz' 144, 'wght' 900;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    color: #0e3529;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+}
+
+@keyframes kn3-hover-dark {
+  0% {
+    transform: translate3d(0, 0, 0);
+    color: #fbf6ec;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+  42% {
+    transform: translate3d(0, -3.5px, 0) scale(1.06);
+    color: #fae096;
+    font-variation-settings: 'SOFT' 12, 'WONK' 1, 'opsz' 144, 'wght' 900;
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+    color: #fbf6ec;
+    font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  }
+}
+
+@keyframes kn3-stroke-draw {
+  0% {
+    opacity: 0.35;
+    clip-path: inset(0 100% 0 0);
+    transform: translate3d(-4px, 1px, 0);
+  }
+  16% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(0 0% 0 0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kn3-stroke-ribbon {
+  0%,
+  66% {
+    transform: translateX(-72px);
+    opacity: 0;
+  }
+  72% {
+    opacity: 1;
+  }
+  92% {
+    transform: translateX(240px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(240px);
+    opacity: 0;
+  }
+}
+
+@keyframes kn3-stroke-ribbon-hover {
+  0% {
+    transform: translateX(-72px);
+    opacity: 0;
+  }
+  16% {
+    opacity: 1;
+  }
+  88% {
+    transform: translateX(240px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(240px);
+    opacity: 0;
+  }
+}
+
+@keyframes kn3-ripple-out {
+  0% {
+    opacity: 0.85;
+    transform: scaleX(0.08);
+  }
+  65% {
+    opacity: 0.45;
+    transform: scaleX(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1.22);
+  }
+}
+
+@keyframes kn3-sub-in {
+  0% {
+    opacity: 0;
+    filter: blur(1.5px);
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes kn3-seal-orbit {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes kn3-badge-sheen {
+  0%,
+  64% {
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  74% {
+    opacity: 0.72;
+  }
+  94% {
+    transform: translate3d(280%, 0, 0) skewX(-22deg);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(280%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.kn-brand-trigger {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kn-brand-trigger:active {
+  transform: scale(0.96);
+}
+
+.kn-brand-trigger:hover .kn3-stroke-wrap {
+  transform: translate3d(2px, -0.5px, 0) scaleX(1.04);
+}
+
+.kn-brand-trigger:hover .kn3-stroke-sheen-bar {
+  animation: kn3-stroke-ribbon-hover 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.kn-brand-trigger:hover .kn3-wordmark .kn3-char-morph {
+  animation: kn3-hover-light 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 34ms);
+}
+
+.kn-brand-trigger:hover .kn3-wordmark.is-dark .kn3-char-morph {
+  animation: kn3-hover-dark 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 34ms);
+}
+
+.kn3-wordmark {
+  display: inline-flex;
+  align-items: flex-start;
+  width: fit-content;
+  line-height: 1;
+  user-select: none;
+  position: relative;
+  perspective: 520px;
+}
+
+.kn3-stage {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  transform-style: preserve-3d;
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.kn3-wordmark.is-interactive .kn3-stage {
+  transform: rotateX(var(--kn3-rx, 0deg)) rotateY(var(--kn3-ry, 0deg));
+}
+
+.kn3-wordmark.is-interactive.is-tilted .kn3-stage {
+  transition: transform 90ms ease-out;
+}
+
+.kn3-script {
+  position: relative;
+  display: inline-block;
+  font-family: 'Fraunces', 'Playfair Display', Georgia, serif;
+  font-style: italic;
+  font-weight: 700;
+  font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 740;
+  font-optical-sizing: auto;
+  letter-spacing: -0.04em;
+  line-height: 0.92;
+  white-space: nowrap;
+  color: #0e3529;
+  padding-right: 0.08em;
+}
+
+.kn3-char {
+  display: inline-block;
+  transform-origin: left bottom;
+}
+
+.kn3-char-morph {
+  display: inline-block;
+  transform-origin: center bottom;
+  will-change: transform, color;
+}
+
+.kn3-wordmark.is-animated .kn3-char {
+  opacity: 0;
+  animation: kn3-char-rise 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation-delay: calc(var(--i, 0) * 44ms);
+}
+
+.kn3-wordmark.is-animated .kn3-char-morph {
+  animation: kn3-morph-cure-light 920ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 44ms) both;
+}
+
+.kn3-wordmark.is-animated .kn3-lead .kn3-char-morph {
+  animation: kn3-lead-cure-light 920ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kn3-wordmark.is-dark.is-animated .kn3-char-morph {
+  animation: kn3-morph-cure-dark 920ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 44ms) both;
+}
+
+.kn3-wordmark.is-dark.is-animated .kn3-lead .kn3-char-morph {
+  animation: kn3-lead-cure-dark 920ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kn3-wordmark.has-shimmer .kn3-char-morph {
+  animation:
+    kn3-morph-cure-light 920ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 44ms) 1 backwards,
+    kn3-wave-light 5.4s cubic-bezier(0.22, 1, 0.36, 1) calc(1.25s + var(--i, 0) * 48ms) infinite;
+}
+
+.kn3-wordmark.has-shimmer .kn3-lead .kn3-char-morph {
+  animation:
+    kn3-lead-cure-light 920ms cubic-bezier(0.22, 1, 0.36, 1) 1 backwards,
+    kn3-wave-light 5.4s cubic-bezier(0.22, 1, 0.36, 1) 1.25s infinite;
+}
+
+.kn3-wordmark.is-dark.has-shimmer .kn3-char-morph {
+  animation:
+    kn3-morph-cure-dark 920ms cubic-bezier(0.22, 1, 0.36, 1) calc(var(--i, 0) * 44ms) 1 backwards,
+    kn3-wave-dark 5.4s cubic-bezier(0.22, 1, 0.36, 1) calc(1.25s + var(--i, 0) * 48ms) infinite;
+}
+
+.kn3-wordmark.is-dark.has-shimmer .kn3-lead .kn3-char-morph {
+  animation:
+    kn3-lead-cure-dark 920ms cubic-bezier(0.22, 1, 0.36, 1) 1 backwards,
+    kn3-wave-dark 5.4s cubic-bezier(0.22, 1, 0.36, 1) 1.25s infinite;
+}
+
+.kn3-lead {
+  display: inline-block;
+  font-size: 1.08em;
+  font-weight: 800;
+  letter-spacing: -0.055em;
+  margin-right: -0.025em;
+  transform: translateY(0.01em);
+}
+
+.kn3-wordmark.is-dark .kn3-script {
+  color: #fbf6ec;
+}
+
+/* Size scales — punchy, iconic, unmistakable */
+.kn3-wordmark.is-sm .kn3-script {
+  font-size: 24px;
+}
+
+.kn3-wordmark.is-md .kn3-script {
+  font-size: 33px;
+}
+
+.kn3-wordmark.is-lg .kn3-script {
+  font-size: 39px;
+}
+
+/* Tapered calligrapher's ink flick sweeping underneath the baseline */
+.kn3-stroke-wrap {
+  position: relative;
+  display: block;
+  width: 96%;
+  margin-top: -3px;
+  margin-left: 2%;
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: visible;
+}
+
+.kn3-wordmark.is-sm .kn3-stroke-wrap {
+  margin-top: -2px;
+}
+
+.kn3-wordmark.is-lg .kn3-stroke-wrap {
+  margin-top: -3.5px;
+}
+
+.kn3-stroke {
+  display: block;
+  width: 100%;
+  height: 7.5px;
+  overflow: visible;
+}
+
+.kn3-wordmark.is-sm .kn3-stroke {
+  height: 5.5px;
+}
+
+.kn3-wordmark.is-lg .kn3-stroke {
+  height: 9px;
+}
+
+.kn3-wordmark.is-animated .kn3-stroke {
+  animation: kn3-stroke-draw 620ms cubic-bezier(0.22, 1, 0.36, 1) 240ms both;
+}
+
+.kn3-stroke-sheen-bar {
+  opacity: 0;
+  transform: translateX(-72px);
+  animation: kn3-stroke-ribbon 5.4s cubic-bezier(0.22, 1, 0.36, 1) 1.4s infinite;
+}
+
+.kn3-ripple-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    rgba(226, 131, 34, 0) 0%,
+    rgba(240, 173, 77, 0.85) 50%,
+    rgba(226, 131, 34, 0) 100%
+  );
+  transform-origin: center;
+  pointer-events: none;
+  animation: kn3-ripple-out 780ms cubic-bezier(0.16, 1, 0.3, 1) 620ms both;
+}
+
+.kn3-wordmark.is-dark .kn3-ripple-line {
+  background: linear-gradient(
+    90deg,
+    rgba(248, 216, 146, 0) 0%,
+    rgba(255, 240, 200, 0.92) 50%,
+    rgba(248, 216, 146, 0) 100%
+  );
+}
+
+.kn3-sub-row {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-top: 6px;
+  margin-left: 2px;
+  width: 96%;
+}
+
+.kn3-sub {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: #5b6d66;
+  white-space: nowrap;
+}
+
+.kn3-wordmark.is-animated .kn3-sub {
+  animation: kn3-sub-in 520ms cubic-bezier(0.16, 1, 0.3, 1) 500ms both;
+}
+
+.kn3-wordmark.is-dark .kn3-sub {
+  color: rgba(251, 246, 236, 0.72);
+}
+
+/* Cursor-reactive golden horizon hairline beneath subtitle */
+.kn3-horizon {
+  display: block;
+  margin-top: 6px;
+  width: 100%;
+  height: 1px;
+  border-radius: 99px;
+  background: linear-gradient(
+    90deg,
+    rgba(14, 53, 41, 0.08) 0%,
+    rgba(217, 130, 34, 0.75) var(--kn3-lx, 50%),
+    rgba(14, 53, 41, 0.08) 100%
+  );
+  opacity: 0.55;
+  transition: opacity 220ms ease;
+}
+
+.kn-brand-trigger:hover .kn3-horizon {
+  opacity: 1;
+}
+
+/* Emerald-Enamel Kinetic K Seal */
+.kn3-seal-inner {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.kn3-seal-rim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.kn3-seal-trace {
+  stroke-dasharray: 22 78;
+  stroke-dashoffset: 100;
+  animation: kn3-seal-orbit 5.4s linear infinite;
+}
+
+.kn3-monogram-glyph {
+  position: relative;
+  z-index: 1;
+  font-family: 'Fraunces', 'Playfair Display', Georgia, serif;
+  font-style: italic;
+  font-weight: 800;
+  font-variation-settings: 'SOFT' 100, 'WONK' 1, 'opsz' 144, 'wght' 820;
+  line-height: 1;
+  display: inline-block;
+  transform: translate(-1px, -0.5px);
+  transition:
+    transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    font-variation-settings 240ms ease,
+    color 240ms ease;
+}
+
+.kn3-monogram-glyph.is-dark {
+  color: #fbf6ec;
+}
+
+.kn3-monogram-glyph.is-light {
+  color: #0e3529;
+}
+
+.kn-caught-up-mark {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.kn-caught-up-mark .kn3-stage {
+  align-items: center;
+}
+
+.kn-caught-up-mark .kn3-sub-row {
+  align-items: center;
+  margin-left: 0;
+}
+
+.kn-monogram-badge {
+  position: relative;
+  overflow: hidden;
+  width: 44px !important;
+  height: 44px !important;
+  padding: 0 !important;
+  background:
+    radial-gradient(circle at 22% 18%, rgba(255, 240, 200, 0.14) 0%, transparent 55%),
+    linear-gradient(145deg, #16513f 0%, #0a251c 100%) !important;
+  color: #fbf6ec !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 214, 0.2),
+    0 8px 20px -8px rgba(14, 53, 41, 0.58);
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 260ms ease;
+}
+
+.kn-monogram-badge::after {
+  content: '';
+  position: absolute;
+  inset: -4px auto -4px 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 240, 200, 0) 0%,
+    rgba(248, 216, 146, 0.34) 50%,
+    rgba(255, 240, 200, 0) 100%
+  );
+  pointer-events: none;
+  animation: kn3-badge-sheen 5.4s cubic-bezier(0.22, 1, 0.36, 1) 1.6s infinite;
+}
+
+.ig-team-badge-row:hover .kn-monogram-badge {
+  transform: translateY(-2px) rotate(-3deg) scale(1.04);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 214, 0.32),
+    0 12px 24px -8px rgba(14, 53, 41, 0.65);
+}
+
+.ig-team-badge-row:hover .kn3-seal-trace {
+  animation-duration: 1.9s;
+}
+
+.ig-team-badge-row:hover .kn3-monogram-glyph {
+  transform: translate(-1px, -1px) scale(1.08);
+  color: #f9dfa0;
+  font-variation-settings: 'SOFT' 25, 'WONK' 1, 'opsz' 144, 'wght' 900;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-brand-trigger,
+  .kn3-stage,
+  .kn3-char,
+  .kn3-char-morph,
+  .kn3-stroke-wrap,
+  .kn3-stroke,
+  .kn3-stroke-sheen-bar,
+  .kn3-nib-group,
+  .kn3-ripple-line,
+  .kn3-sub,
+  .kn3-seal-trace,
+  .kn3-monogram-glyph,
+  .kn-monogram-badge,
+  .kn-monogram-badge::after {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    filter: none !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  .kn3-stroke-sheen-bar,
+  .kn3-nib-group,
+  .kn3-ripple-line,
+  .kn3-seal-trace,
+  .kn-monogram-badge::after {
+    display: none !important;
+  }
 }
 
 .mm-desktop-nav {
@@ -2638,7 +3324,7 @@
     font-family: var(--font-display);
     font-size: 22px;
     font-weight: 700;
-    letter-spacing: -0.025em;
+    letter-spacing: 0.09em;
     color: #143a2f;
   }
 

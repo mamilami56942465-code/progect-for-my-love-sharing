@@ -32,7 +32,7 @@ const NAV_ITEMS: Array<{
   { id: 'families', label: 'Families', shortLabel: 'Families', icon: Home },
   { id: 'activities', label: 'Activities', shortLabel: 'Events', icon: CalendarCheck },
   { id: 'mystery', label: 'Mystery Quest', shortLabel: 'Quest', icon: Compass },
-  { id: 'moments', label: 'Moments', shortLabel: 'Moments', icon: Film },
+  { id: 'moments', label: 'KOINONIA', shortLabel: 'KOINONIA', icon: Film },
   { id: 'continuity', label: 'Access', shortLabel: 'Access', icon: Shield },
 ]
 
@@ -106,7 +106,7 @@ export function LeaderShell({
               onClick={onBackToMoments}
             >
               <Film size={15} aria-hidden="true" />
-              <span>View Moments</span>
+              <span>Open KOINONIA</span>
             </button>
           ) : null}
           <button
@@ -137,7 +137,7 @@ export function LeaderShell({
               type="button"
               className="ls-icon-btn"
               onClick={() => onSelectTab('moments')}
-              aria-label="Moderate Moments"
+              aria-label="Moderate KOINONIA"
             >
               <Film size={18} aria-hidden="true" />
             </button>

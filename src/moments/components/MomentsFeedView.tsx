@@ -3,7 +3,6 @@ import {
   Camera,
   Archive,
   Bookmark,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clapperboard,
@@ -100,6 +99,7 @@ import {
   type StoryRecord,
 } from '../types'
 import { AudioPageSheet } from './AudioPageSheet'
+import { KoinoniaMark, KoinoniaWordmark } from './KoinoniaWordmark'
 import { ClassicalPlaylistSheet } from './ClassicalPlaylistSheet'
 import { CommentsSheet } from './CommentsSheet'
 import { InstagramPostCard, InstagramPostSkeleton } from './InstagramPostCard'
@@ -324,6 +324,7 @@ export function MomentsFeedView({
   onClearAuthError,
 }: MomentsFeedViewProps) {
   const [surface, setSurface] = useState<FeedSurface>('home')
+  const [brandReplayKey, setBrandReplayKey] = useState(0)
   const [homeOrder, setHomeOrder] = useState<'for-you' | 'latest'>('for-you')
   const [familyFilter, setFamilyFilter] = useState<string>('all')
   const [exploreCategory, setExploreCategory] = useState<MomentCategory | 'all'>('all')
@@ -1031,7 +1032,7 @@ export function MomentsFeedView({
       const updated = { ...prev, savedIds: nextIds }
       return nextSaved ? updateLocalAffinity(updated, moment, 'save') : updated
     }, nextSaved)
-    showToast(nextSaved ? 'Saved to your Moments.' : 'Removed from Saved.')
+    showToast(nextSaved ? 'Saved in KOINONIA.' : 'Removed from Saved.')
     void toggleMomentBookmarkInCloud({ momentId: moment.id, nextSaved })
   }
 
@@ -1149,7 +1150,7 @@ export function MomentsFeedView({
       return
     }
     if (!isLeader) {
-      const msg = 'Only the Love Sharing leader can publish saved posters from before to the team feed.'
+      const msg = 'Only the Love Sharing leader can publish saved posters from before to KOINONIA.'
       setPublishError(msg)
       showToast(msg)
       return
@@ -1191,7 +1192,7 @@ export function MomentsFeedView({
       return
     }
     if (!isLeader) {
-      const msg = 'Only the Love Sharing leader can publish saved posters from before to the team feed.'
+      const msg = 'Only the Love Sharing leader can publish saved posters from before to KOINONIA.'
       setPublishError(msg)
       showToast(msg)
       return
@@ -1279,7 +1280,7 @@ export function MomentsFeedView({
       showToast('Saved only on this device. Sign in with Google to share with everyone.')
     } else {
       setCloudMoments((prev) => [created, ...prev.filter((m) => m.id !== created.id)])
-      showToast('Published to the shared Love Sharing feed!')
+      showToast('Published to KOINONIA!')
     }
     setSurface('home')
     setFamilyFilter('all')
@@ -1330,18 +1331,25 @@ export function MomentsFeedView({
       <header className={`mm-topbar ${isReelSurface ? 'mm-topbar-dark' : 'ig-topbar-mobile'}`}>
         <button
           type="button"
-          className="mm-brand-btn"
+          className="mm-brand-btn kn-brand-trigger"
+          aria-label="KOINONIA home"
           onClick={() => {
             setSurface('home')
             setFamilyFilter('all')
+            setBrandReplayKey((prev) => prev + 1)
             window.scrollTo({ top: 0, behavior: 'smooth' })
           }}
         >
-          Love Sharing
+          <KoinoniaWordmark
+            key={`mobile-brand-${brandReplayKey}-${isReelSurface ? 'dark' : 'light'}`}
+            variant={isReelSurface ? 'dark' : 'light'}
+            size="sm"
+            showFlourish
+          />
         </button>
 
         {/* Desktop 4-link nav (only visible inside dark Reels theater) */}
-        <nav className="mm-desktop-nav" aria-label="Moments views">
+        <nav className="mm-desktop-nav" aria-label="KOINONIA views">
           {(
             [
               { id: 'home', label: 'Home' },
@@ -1399,15 +1407,23 @@ export function MomentsFeedView({
         <aside className="ig-left-rail" aria-label="Primary navigation">
           <button
             type="button"
-            className="ig-brand-block"
+            className="ig-brand-block kn-brand-trigger"
+            aria-label="KOINONIA — Love Sharing home"
             onClick={() => {
               setSurface('home')
               setFamilyFilter('all')
+              setBrandReplayKey((prev) => prev + 1)
               window.scrollTo({ top: 0, behavior: 'smooth' })
             }}
           >
-            <span className="ig-brand-wordmark">Love Sharing</span>
-            <span className="ig-brand-sub">AMUECSF Team Feed</span>
+            <KoinoniaWordmark
+              key={`desktop-brand-${brandReplayKey}`}
+              variant="light"
+              size="lg"
+              showFlourish
+              interactive
+              subtitle="by Love Sharing"
+            />
           </button>
 
           <nav className="ig-rail-nav">
@@ -1747,7 +1763,7 @@ export function MomentsFeedView({
                 <h2>{familyFilter === 'all' ? 'No posts yet' : `No posts for ${familyFilter}`}</h2>
                 <p>
                   {familyFilter === 'all'
-                    ? 'When you share a photo or multi-photo moment, it will appear here for everyone in real time.'
+                    ? 'When you share a photo or multi-photo post on KOINONIA, it will appear here for everyone in real time.'
                     : 'Try viewing all families or share the first post for this group.'}
                 </p>
                 <div className="ig-empty-actions">
@@ -1814,10 +1830,17 @@ export function MomentsFeedView({
                 })}
 
                 <section className="ig-caught-up" aria-label="You are all caught up">
-                  <CheckCircle2 size={28} strokeWidth={1.7} aria-hidden="true" />
+                  <div className="kn-caught-up-mark">
+                    <KoinoniaWordmark
+                      variant="light"
+                      size="md"
+                      showFlourish
+                      subtitle="by Love Sharing"
+                    />
+                  </div>
                   <h2>You’re all caught up</h2>
                   <p>
-                    You’ve seen every recent post from your Love Sharing team. Watch in Reels or
+                    You’ve seen every recent post on KOINONIA. Watch in Reels or
                     share a new photo moment.
                   </p>
                   <div className="ig-empty-actions">
@@ -1848,15 +1871,17 @@ export function MomentsFeedView({
           <aside className="ig-right-rail" aria-label="Team access and families">
             <div className="ig-team-panel">
               <div className="ig-team-badge-row">
-                <span className="ig-team-monogram" aria-hidden="true">
-                  LS
+                <span className="ig-team-monogram kn-monogram-badge" aria-hidden="true">
+                  <KoinoniaMark variant="dark" size={24} framed />
                 </span>
                 <div>
-                  <strong className="ig-team-title">Love Sharing Team</strong>
+                  <strong className="ig-team-title">
+                    <KoinoniaWordmark variant="light" size="sm" showFlourish={false} />
+                  </strong>
                   <p className="ig-team-sub">
                     {canPublishToCloud
-                      ? viewerFamilyLabel || 'Verified Member'
-                      : 'Private fellowship feed'}
+                      ? viewerFamilyLabel || 'Love Sharing · Verified'
+                      : 'Love Sharing community feed'}
                   </p>
                 </div>
               </div>
@@ -1983,7 +2008,7 @@ export function MomentsFeedView({
             </div>
 
             <div className="ig-rail-footer">
-              <span>AMUECSF · Love Sharing</span>
+              <span>KOINONIA · Love Sharing</span>
               <button
                 type="button"
                 className="ig-clear-link"
@@ -2304,7 +2329,14 @@ export function MomentsFeedView({
                 aria-label="You are all caught up"
               >
                 <div className="mm-caught-up-card">
-                  <p className="mm-kicker-text">Love Sharing · Fellowship</p>
+                  <div className="kn-caught-up-mark">
+                    <KoinoniaWordmark
+                      variant="dark"
+                      size="md"
+                      showFlourish
+                      subtitle="by Love Sharing"
+                    />
+                  </div>
                   <h2 className="mm-caught-up-title">You’re all caught up</h2>
                   <p className="mm-caught-up-body">
                     Take a quiet moment to thank God for your family, check in on a friend, or add
@@ -2600,7 +2632,7 @@ export function MomentsFeedView({
         </main>
       ) : surface === 'profile' ? (
         <ProfileView
-          profileName={viewingProfile ? viewingProfile.authorName : viewerDisplayName || 'Love Sharing'}
+          profileName={viewingProfile ? viewingProfile.authorName : viewerDisplayName || 'KOINONIA'}
           profileSublabel={
             viewingProfile
               ? viewingProfile.familyLabel
@@ -2708,7 +2740,7 @@ export function MomentsFeedView({
       {/* Mobile Bottom Thumb Navigation (<= 56px, 5 crisp Instagram hitboxes >= 44px) */}
       <nav
         className={`mm-bottom-nav ig-bnav-5 ${isReelSurface ? 'is-dark' : 'is-light'}`}
-        aria-label="Moments navigation"
+        aria-label="KOINONIA navigation"
       >
         <button
           type="button"

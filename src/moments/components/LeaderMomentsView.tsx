@@ -137,7 +137,7 @@ export function LeaderMomentsView({
       <div className="ls-sheet">
         <div className="mm-leader-head">
           <div>
-            <h2 className="ls-section-title">Moments Moderation</h2>
+            <h2 className="ls-section-title">KOINONIA Moderation</h2>
             <p className="ls-muted-sm">
               {moments.length} cloud post{moments.length === 1 ? '' : 's'} · {openReports.length} open report
               {openReports.length === 1 ? '' : 's'}
@@ -146,7 +146,7 @@ export function LeaderMomentsView({
           <div className="mm-leader-actions">
             {onBackToFeed ? (
               <button type="button" className="ls-btn ls-btn-ghost ls-btn-sm" onClick={onBackToFeed}>
-                Open Feed
+                Open KOINONIA
               </button>
             ) : null}
             <button
@@ -166,7 +166,7 @@ export function LeaderMomentsView({
               className="ls-btn ls-btn-ghost ls-btn-sm"
               onClick={() => void refresh()}
               disabled={loading}
-              aria-label="Refresh moments"
+              aria-label="Refresh KOINONIA posts"
             >
               <RefreshCw size={15} aria-hidden="true" />
             </button>

@@ -38,7 +38,7 @@ function saveLocalBio(bio: string): void {
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return 'LS'
+  if (parts.length === 0) return 'KN'
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
 }
@@ -63,11 +63,11 @@ export function ProfileView({
   const [editingBio, setEditingBio] = useState(false)
   const [bioDraft, setBioDraft] = useState(bio)
 
-  const displayName = profileName.trim() || (isSignedIn ? 'Fellowship Member' : 'Love Sharing')
+  const displayName = profileName.trim() || (isSignedIn ? 'Fellowship Member' : 'KOINONIA')
   const handle = displayName
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '.')
-    .replace(/^\.+|\.+$/g, '') || 'lovesharing'
+    .replace(/^\.+|\.+$/g, '') || 'koinonia'
 
   const totalLikes = posts.reduce((acc, m) => acc + Math.max(0, m.loveCount), 0)
   const totalAmens = posts.reduce((acc, m) => acc + Math.max(0, m.amenCount), 0)
@@ -165,7 +165,7 @@ export function ProfileView({
               <p className="ig-profile-bio-text">{bio}</p>
             ) : isOwnProfile ? (
               <p className="ig-profile-bio-text is-muted">
-                AMUECSF Love Sharing community member.
+                KOINONIA · AMUECSF Love Sharing community member.
               </p>
             ) : null}
           </div>
