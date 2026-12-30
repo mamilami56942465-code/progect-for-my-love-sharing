@@ -43,7 +43,9 @@ import { publishMomentToFirebase } from '../repository'
 import { saveLocalMomentDraft } from '../localStore'
 import { checkFirebaseStorageAvailability } from '../storageStatus'
 import {
+  buildYouTubeEmbedUrl,
   extractVideoHighlightFrames,
+  extractYouTubeVideoId,
   normalizeSmartVideoUrl,
   uploadVideoToCloudinary,
   type VideoHostConfig,
@@ -305,7 +307,7 @@ export function MomentComposerSheet({
       setFiles(frames)
       setPreviewSlideIdx(0)
       setExtractNote(
-        `Created ${frames.length} crisp highlight slides from "${clip.name}". Reorder or remove any slide, then add worship music on Step 2!`,
+        `Created ${frames.length} photo slides from your video. Edit the order, then pick music if you like.`,
       )
     } catch (err) {
       setError(extractUserFacingError(err))
@@ -388,7 +390,7 @@ export function MomentComposerSheet({
       }
     } else {
       if (!canDirectUploadVideo) {
-        setError('Pick a video to turn into Highlight Slides, paste an https:// video link, or ask the leader to enable free 1-tap video uploads.')
+        setError('Paste a YouTube or video link, or pick a video from your phone.')
         return
       }
       if (files.length === 0) {
@@ -696,44 +698,19 @@ export function MomentComposerSheet({
                   ) : null}
                 </>
               ) : (
-                <div className="mm-video-options">
+                <div className="mm-video-simple-stack">
                   <input
                     ref={highlightVideoInputRef}
                     type="file"
                     accept="video/mp4,video/webm,video/quicktime"
                     onChange={(e) => void handleExtractHighlightsChange(e)}
                     className="ls-sr-only"
-                    aria-label="Pick a video to turn into highlight slides"
+                    aria-label="Pick a video from your phone"
                   />
 
                   {canDirectUploadVideo ? (
                     <>
-                      <div className="mm-vhost-banner-ok" role="status">
-                        <span>
-                          <Video size={14} aria-hidden="true" />
-                          <strong>
-                            {videoHostConfig
-                              ? '1-tap video uploads enabled (free)'
-                              : 'Direct video uploads ready'}
-                          </strong>
-                        </span>
-                        {isLeader ? (
-                          <button
-                            type="button"
-                            className="mm-vhost-manage-link"
-                            onClick={() => setHostSetupOpen(true)}
-                          >
-                            <Settings2 size={13} aria-hidden="true" />
-                            <span>Manage</span>
-                          </button>
-                        ) : null}
-                      </div>
-
-                      <div
-                        className="mm-segmented mm-segmented-compact"
-                        role="tablist"
-                        aria-label="Video source"
-                      >
+                      <div className="mm-segmented mm-segmented-compact" role="tablist" aria-label="Video source">
                         <button
                           type="button"
                           role="tab"
@@ -745,7 +722,7 @@ export function MomentComposerSheet({
                           }}
                         >
                           <Upload size={14} aria-hidden="true" />
-                          <span>Upload from phone</span>
+                          <span>From phone</span>
                         </button>
                         <button
                           type="button"
@@ -762,121 +739,184 @@ export function MomentComposerSheet({
                           <span>Paste link</span>
                         </button>
                       </div>
+
+                      {videoSource === 'upload' ? (
+                        <>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="video/mp4,video/webm,video/quicktime"
+                            onChange={handleFileChange}
+                            className="ls-sr-only"
+                            aria-label="Choose a video"
+                          />
+                          <button
+                            type="button"
+                            className="mm-upload-drop"
+                            onClick={() => fileInputRef.current?.click()}
+                          >
+                            <Upload size={22} aria-hidden="true" />
+                            <strong>
+                              {files.length > 0
+                                ? `${files[0].name} (${formatBytesLabel(files[0].size)})`
+                                : 'Choose a video'}
+                            </strong>
+                            <span>MP4, MOV, or WebM · up to 100 MB</span>
+                          </button>
+                        </>
+                      ) : (
+                        <div className="mm-video-simple-card">
+                          <label htmlFor="mm-video-url-input" className="mm-video-simple-label">
+                            Paste a YouTube or video link
+                          </label>
+                          <input
+                            id="mm-video-url-input"
+                            type="url"
+                            inputMode="url"
+                            placeholder="https://youtube.com/... or .mp4"
+                            value={videoUrl}
+                            onChange={(e) => {
+                              setVideoUrl(e.target.value)
+                              if (error) setError('')
+                            }}
+                          />
+                          {smartLinkCheck?.valid && smartLinkCheck.url ? (
+                            <p className="mm-vhost-status mm-smart-link-note">
+                              <Check size={14} aria-hidden="true" />
+                              <span>{smartLinkCheck.note ?? 'Ready to post.'}</span>
+                            </p>
+                          ) : smartLinkCheck && !smartLinkCheck.valid && videoUrl.trim().length > 8 ? (
+                            <p className="mm-smart-link-warn">{smartLinkCheck.error}</p>
+                          ) : (
+                            <p className="mm-video-simple-hint">
+                              YouTube Unlisted links are free forever.
+                            </p>
+                          )}
+                          {smartLinkCheck?.valid && smartLinkCheck.url ? (
+                            <div className="mm-video-simple-preview">
+                              {(() => {
+                                const ytId = extractYouTubeVideoId(smartLinkCheck.url)
+                                return ytId ? (
+                                  <iframe
+                                    src={buildYouTubeEmbedUrl(ytId)}
+                                    title="YouTube video preview"
+                                    className="ls-video-embed"
+                                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                    allowFullScreen
+                                    referrerPolicy="strict-origin-when-cross-origin"
+                                  />
+                                ) : (
+                                  <video
+                                    src={smartLinkCheck.url}
+                                    poster={smartLinkCheck.posterUrl ?? undefined}
+                                    controls
+                                    muted
+                                    playsInline
+                                    preload="metadata"
+                                  />
+                                )
+                              })()}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {isLeader && videoHostConfig ? (
+                        <button
+                          type="button"
+                          className="mm-video-leader-link"
+                          onClick={() => setHostSetupOpen(true)}
+                        >
+                          <Settings2 size={13} aria-hidden="true" />
+                          <span>Upload settings</span>
+                        </button>
+                      ) : null}
                     </>
                   ) : (
-                    <div className="mm-video-magic-card">
+                    <>
+                      <div className="mm-video-simple-card">
+                        <label htmlFor="mm-video-url-input" className="mm-video-simple-label">
+                          Paste a YouTube or video link
+                        </label>
+                        <input
+                          id="mm-video-url-input"
+                          type="url"
+                          inputMode="url"
+                          placeholder="https://youtube.com/... or .mp4"
+                          value={videoUrl}
+                          onChange={(e) => {
+                            setVideoUrl(e.target.value)
+                            if (error) setError('')
+                          }}
+                        />
+                        {smartLinkCheck?.valid && smartLinkCheck.url ? (
+                          <p className="mm-vhost-status mm-smart-link-note">
+                            <Check size={14} aria-hidden="true" />
+                            <span>{smartLinkCheck.note ?? 'Ready to post.'}</span>
+                          </p>
+                        ) : smartLinkCheck && !smartLinkCheck.valid && videoUrl.trim().length > 8 ? (
+                          <p className="mm-smart-link-warn">{smartLinkCheck.error}</p>
+                        ) : (
+                          <p className="mm-video-simple-hint">
+                            YouTube Unlisted links are free forever and play right here.
+                          </p>
+                        )}
+                        {smartLinkCheck?.valid && smartLinkCheck.url ? (
+                          <div className="mm-video-simple-preview">
+                            {(() => {
+                              const ytId = extractYouTubeVideoId(smartLinkCheck.url)
+                              return ytId ? (
+                                <iframe
+                                  src={buildYouTubeEmbedUrl(ytId)}
+                                  title="YouTube video preview"
+                                  className="ls-video-embed"
+                                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                                  allowFullScreen
+                                  referrerPolicy="strict-origin-when-cross-origin"
+                                />
+                              ) : (
+                                <video
+                                  src={smartLinkCheck.url}
+                                  poster={smartLinkCheck.posterUrl ?? undefined}
+                                  controls
+                                  muted
+                                  playsInline
+                                  preload="metadata"
+                                />
+                              )
+                            })()}
+                          </div>
+                        ) : null}
+                      </div>
+
                       <button
                         type="button"
-                        className="mm-video-highlight-cta"
+                        className="mm-video-alt-btn"
                         disabled={extractingFrames}
                         onClick={() => highlightVideoInputRef.current?.click()}
                       >
-                        <Sparkles size={20} aria-hidden="true" />
-                        <div className="mm-video-highlight-copy">
+                        <Video size={17} aria-hidden="true" />
+                        <span className="mm-video-alt-copy">
                           <strong>
                             {extractingFrames
-                              ? 'Creating crisp highlight slides…'
-                              : 'Pick a phone video → Auto Highlight Reel'}
+                              ? 'Preparing slides…'
+                              : 'Or use a video from your phone'}
                           </strong>
-                          <span>
-                            Works right now with zero setup — captures up to 6 sharp moments from
-                            your clip so you can add worship music &amp; post in seconds.
-                          </span>
-                        </div>
+                          <span>Turns your clip into a swipeable photo post with music.</span>
+                        </span>
                       </button>
 
                       {isLeader ? (
                         <button
                           type="button"
-                          className="mm-vhost-setup-cta"
+                          className="mm-video-leader-link"
                           onClick={() => setHostSetupOpen(true)}
                         >
-                          <Video size={15} aria-hidden="true" />
-                          <span>Enable full-motion 1-tap video uploads (Free · 60s setup)</span>
+                          <Settings2 size={13} aria-hidden="true" />
+                          <span>Turn on direct phone uploads</span>
                         </button>
-                      ) : (
-                        <p className="mm-video-nonleader-note">
-                          Want full-motion sound-on uploads? Ask a fellowship leader to enable free
-                          1-tap video hosting once — then every phone uploads directly.
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {videoSource === 'upload' && canDirectUploadVideo ? (
-                    <>
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept="video/mp4,video/webm,video/quicktime"
-                        onChange={handleFileChange}
-                        className="ls-sr-only"
-                        aria-label="Select short video"
-                      />
-                      <button
-                        type="button"
-                        className="mm-upload-drop"
-                        onClick={() => fileInputRef.current?.click()}
-                      >
-                        <Upload size={22} aria-hidden="true" />
-                        <strong>
-                          {files.length > 0
-                            ? `${files[0].name} (${formatBytesLabel(files[0].size)}) — tap to change`
-                            : 'Choose 1 video from your phone (up to 100 MB)'}
-                        </strong>
-                        <span>
-                          {videoHostConfig
-                            ? 'Uploaded directly in the background & auto-optimized with a cover thumbnail — zero Firebase Storage cost.'
-                            : 'Compressed on your device to 25 MB or smaller before uploading to Firebase Storage.'}
-                        </span>
-                      </button>
-                    </>
-                  ) : (
-                    <div className="mm-video-link-card">
-                      <label htmlFor="mm-video-url-input" className="mm-video-link-label">
-                        <Link2 size={15} aria-hidden="true" />
-                        <span>Paste a direct HTTPS video link</span>
-                      </label>
-                      <input
-                        id="mm-video-url-input"
-                        type="url"
-                        inputMode="url"
-                        placeholder="https://res.cloudinary.com/.../clip.mp4"
-                        value={videoUrl}
-                        onChange={(e) => {
-                          setVideoUrl(e.target.value)
-                          if (error) setError('')
-                        }}
-                      />
-                      {smartLinkCheck && smartLinkCheck.valid && smartLinkCheck.url ? (
-                        <p className="mm-vhost-status mm-smart-link-note">
-                          <Check size={14} aria-hidden="true" />
-                          <span>
-                            <strong>{smartLinkCheck.providerLabel}</strong>
-                            {smartLinkCheck.note ? ` · ${smartLinkCheck.note}` : ' link ready'}
-                          </span>
-                        </p>
-                      ) : smartLinkCheck && !smartLinkCheck.valid && videoUrl.trim().length > 8 ? (
-                        <p className="mm-smart-link-warn">{smartLinkCheck.error}</p>
-                      ) : (
-                        <p className="mm-video-link-hint">
-                          Auto-optimizes Cloudinary &amp; Dropbox links and supports Archive.org
-                          direct .mp4 or Cloudflare R2 links.
-                        </p>
-                      )}
-                      {smartLinkCheck?.valid && smartLinkCheck.url ? (
-                        <div className="mm-video-link-preview">
-                          <video
-                            src={smartLinkCheck.url}
-                            poster={smartLinkCheck.posterUrl ?? undefined}
-                            controls
-                            muted
-                            playsInline
-                            preload="metadata"
-                          />
-                        </div>
                       ) : null}
-                    </div>
+                    </>
                   )}
                 </div>
               )}
@@ -940,19 +980,35 @@ export function MomentComposerSheet({
               {/* Live Instagram-style Multi-Slide Preview with Audio Overlay */}
               {mediaType === 'video' && videoSource === 'link' && smartLinkCheck?.valid && smartLinkCheck.url ? (
                 <div className="mm-composer-hero-preview">
-                  <video
-                    src={smartLinkCheck.url}
-                    poster={smartLinkCheck.posterUrl ?? undefined}
-                    controls
-                    muted
-                    playsInline
-                    loop
-                    preload="metadata"
-                  />
-                  <div className="mm-composer-hero-scrim" aria-hidden="true" />
-                  <div className="mm-composer-hero-top">
-                    {smartLinkCheck.providerLabel ?? 'Linked'} video
-                  </div>
+                  {(() => {
+                    const ytId = extractYouTubeVideoId(smartLinkCheck.url)
+                    return ytId ? (
+                      <iframe
+                        src={buildYouTubeEmbedUrl(ytId)}
+                        title="YouTube video preview"
+                        className="ls-video-embed"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                        referrerPolicy="strict-origin-when-cross-origin"
+                      />
+                    ) : (
+                      <>
+                        <video
+                          src={smartLinkCheck.url}
+                          poster={smartLinkCheck.posterUrl ?? undefined}
+                          controls
+                          muted
+                          playsInline
+                          loop
+                          preload="metadata"
+                        />
+                        <div className="mm-composer-hero-scrim" aria-hidden="true" />
+                        <div className="mm-composer-hero-top">
+                          {smartLinkCheck.providerLabel ?? 'Video'}
+                        </div>
+                      </>
+                    )
+                  })()}
                 </div>
               ) : previewUrls.length > 0 ? (
                 <div className="mm-composer-hero-preview">

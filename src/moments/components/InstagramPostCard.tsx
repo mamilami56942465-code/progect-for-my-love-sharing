@@ -26,6 +26,7 @@ import { resolveCachedVideoUrl, warmVideoIntoDeviceCache } from '../localMediaCa
 import { formatDurationLabel } from '../mediaUtils'
 import { formatRelativeMomentTime } from '../ranking'
 import { MOMENT_CATEGORY_MAP, type MomentReactionKind, type MomentRecord } from '../types'
+import { buildYouTubeEmbedUrl, extractYouTubeVideoId, isYouTubeEmbedUrl } from '../videoHost'
 
 interface InstagramPostCardProps {
   moment: MomentRecord
@@ -176,7 +177,7 @@ export function InstagramPostCard({
   // Check device Cache API for video clips so repeat watches use 0 bytes of Firebase bandwidth
   useEffect(() => {
     const videoUrls = moment.mediaItems
-      .filter((s) => s.kind === 'video' && s.url.startsWith('https://'))
+      .filter((s) => s.kind === 'video' && s.url.startsWith('https://') && !isYouTubeEmbedUrl(s.url))
       .map((s) => s.url)
     if (videoUrls.length === 0) return
     let cancelled = false
@@ -460,18 +461,30 @@ export function InstagramPostCard({
           onScroll={handleScroll}
           aria-label={totalSlides > 1 ? `Photo carousel with ${totalSlides} slides` : moment.title}
         >
-          {slides.map((slide, idx) => (
+          {slides.map((slide, idx) => {
+            const ytId = slide.kind === 'video' ? extractYouTubeVideoId(slide.url) : null
+            return (
             <div
               key={`${moment.id}-slide-${idx}`}
               className="ig-carousel-slide"
               onClick={(e) => {
+                if (ytId) return
                 const videoEl =
                   slide.kind === 'video' ? e.currentTarget.querySelector('video') : null
                 handleMediaClick(slide.kind === 'video', videoEl)
               }}
             >
               {slide.kind === 'video' ? (
-                failedVideos[idx] ? (
+                ytId ? (
+                  <iframe
+                    src={buildYouTubeEmbedUrl(ytId)}
+                    title={slide.alt || moment.title}
+                    className="ls-video-embed"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                    referrerPolicy="strict-origin-when-cross-origin"
+                  />
+                ) : failedVideos[idx] ? (
                   <div className="ig-media-fallback">
                     <strong>Video unavailable</strong>
                     <span>Check your connection or try again later.</span>
@@ -533,7 +546,8 @@ export function InstagramPostCard({
                 />
               )}
             </div>
-          ))}
+            )
+          })}
         </div>
 
         {/* Auto-advancing Story-style progress bars while background music is playing */}

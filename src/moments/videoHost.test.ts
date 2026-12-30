@@ -3,6 +3,8 @@ import {
   buildCloudinaryOptimizedVideoUrl,
   buildCloudinaryPosterUrl,
   buildCloudinaryUploadUrl,
+  extractYouTubeVideoId,
+  isYouTubeEmbedUrl,
   normalizeSmartVideoUrl,
   testCloudinaryPreset,
   validateCloudinaryConfig,
@@ -82,9 +84,32 @@ describe('normalizeSmartVideoUrl', () => {
     expect(res.url).toBe('https://www.dropbox.com/s/abc123/worship.mp4?raw=1')
   })
 
-  it('explains why YouTube, Google Drive, and Archive.org details pages cannot play directly', () => {
-    expect(normalizeSmartVideoUrl('https://youtu.be/dQw4w9WgXcQ').valid).toBe(false)
+  it('converts YouTube watch, youtu.be, Shorts, and Live links to privacy-enhanced embeds with HQ poster', () => {
+    const id = 'dQw4w9WgXcQ'
+    const variants = [
+      `https://youtu.be/${id}`,
+      `https://www.youtube.com/watch?v=${id}&t=12s`,
+      `https://m.youtube.com/shorts/${id}`,
+      `https://youtube.com/live/${id}`,
+      `https://www.youtube-nocookie.com/embed/${id}`,
+    ]
+    for (const link of variants) {
+      expect(extractYouTubeVideoId(link)).toBe(id)
+      const res = normalizeSmartVideoUrl(link)
+      expect(res.valid).toBe(true)
+      expect(res.providerLabel).toBe('YouTube')
+      expect(res.url).toBe(`https://www.youtube-nocookie.com/embed/${id}`)
+      expect(res.posterUrl).toBe(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`)
+      expect(isYouTubeEmbedUrl(res.url ?? '')).toBe(true)
+    }
+  })
+
+  it('rejects YouTube channel/playlist URLs, Google Drive, TikTok, and Archive.org details pages', () => {
+    expect(extractYouTubeVideoId('https://www.youtube.com/@koinonia')).toBeNull()
+    expect(normalizeSmartVideoUrl('https://www.youtube.com/@koinonia').valid).toBe(false)
+    expect(normalizeSmartVideoUrl('https://www.youtube.com/playlist?list=PL12345').valid).toBe(false)
     expect(normalizeSmartVideoUrl('https://drive.google.com/file/d/123/view').valid).toBe(false)
+    expect(normalizeSmartVideoUrl('https://www.tiktok.com/@user/video/123').valid).toBe(false)
     expect(normalizeSmartVideoUrl('https://archive.org/details/my-clip').valid).toBe(false)
   })
 

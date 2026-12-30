@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, Music2, Pause, Play, X } from 'lucide-react'
 import { formatRelativeMomentTime } from '../ranking'
 import { MOMENT_CATEGORY_MAP, type MomentRecord } from '../types'
+import { buildYouTubeEmbedUrl, extractYouTubeVideoId } from '../videoHost'
 
 interface StoryViewerModalProps {
   stories: MomentRecord[]
@@ -96,16 +97,31 @@ export function StoryViewerModal({
     <div className="mm-story-overlay" role="dialog" aria-modal="true" aria-label={`Story: ${currentStory.title}`}>
       <div className="mm-story-stage">
         {currentSlide.kind === 'video' ? (
-          <video
-            key={currentSlide.url}
-            src={currentSlide.url}
-            poster={currentSlide.posterUrl ?? undefined}
-            autoPlay
-            playsInline
-            controls={false}
-            onEnded={goNext}
-            className="mm-story-media"
-          />
+          (() => {
+            const ytId = extractYouTubeVideoId(currentSlide.url)
+            return ytId ? (
+              <iframe
+                key={ytId}
+                src={buildYouTubeEmbedUrl(ytId)}
+                title={currentSlide.alt || currentStory.title}
+                className="ls-video-embed"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            ) : (
+              <video
+                key={currentSlide.url}
+                src={currentSlide.url}
+                poster={currentSlide.posterUrl ?? undefined}
+                autoPlay
+                playsInline
+                controls={false}
+                onEnded={goNext}
+                className="mm-story-media"
+              />
+            )
+          })()
         ) : (
           <img
             key={`${currentStory.id}-${slideIdx}`}

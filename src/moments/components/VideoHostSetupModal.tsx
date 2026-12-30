@@ -104,10 +104,10 @@ function VideoHostSetupBody({
         <header className="mm-sheet-header">
           <div>
             <h2 id="mm-vhost-title" className="mm-sheet-title">
-              Enable 1-Tap Video Uploads
+              Direct phone uploads
             </h2>
             <p className="mm-sheet-sub">
-              One-time 60-second leader setup · Free Cloudinary tier (no card required)
+              Optional 1-time setup · Free account, no card needed
             </p>
           </div>
           <button
@@ -125,38 +125,34 @@ function VideoHostSetupBody({
           <div className="mm-replace-callout" role="note">
             <ShieldCheck size={17} aria-hidden="true" />
             <span>
-              Once connected here, <strong>every member</strong> just picks a video from their
-              phone and taps Publish — no accounts, no links, no API secrets stored, and $0 Firebase
-              Storage cost.
+              Set this up once so members can pick a video straight from their phone. No secrets are
+              stored here.
             </span>
           </div>
 
           <ol className="mm-vhost-steps">
             <li>
               <span>
-                Open{' '}
+                Create a free{' '}
                 <a
                   href="https://cloudinary.com/users/register_free"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="mm-vhost-link"
                 >
-                  Cloudinary Free <ExternalLink size={12} aria-hidden="true" />
+                  Cloudinary account <ExternalLink size={12} aria-hidden="true" />
                 </a>{' '}
-                and copy your <strong>Cloud Name</strong> from the dashboard home screen.
+                and copy your <strong>Cloud Name</strong>.
               </span>
             </li>
             <li>
               <span>
-                Go to <strong>Settings → Upload → Upload presets → Add upload preset</strong>. Set{' '}
-                <strong>Signing Mode: Unsigned</strong>, and optionally restrict Allowed Formats to{' '}
-                <code>mp4, mov, webm</code>.
+                In <strong>Settings → Upload → Upload presets</strong>, add one with{' '}
+                <strong>Signing Mode: Unsigned</strong>.
               </span>
             </li>
             <li>
-              <span>
-                Paste both public names below and tap <strong>Verify & Enable</strong>.
-              </span>
+              <span>Paste both names below and tap <strong>Save</strong>.</span>
             </li>
           </ol>
 
@@ -254,7 +250,7 @@ function VideoHostSetupBody({
             onClick={() => void handleVerifyAndSave()}
             disabled={busy || !cloudName.trim() || !uploadPreset.trim()}
           >
-            {busy ? 'Verifying…' : 'Verify & Enable'}
+            {busy ? 'Checking…' : 'Save'}
           </button>
         </footer>
       </div>

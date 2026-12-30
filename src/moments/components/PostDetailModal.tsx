@@ -15,6 +15,7 @@ import {
 import { resolveCachedVideoUrl } from '../localMediaCache'
 import { formatRelativeMomentTime } from '../ranking'
 import { MOMENT_CATEGORY_MAP, type MomentReactionKind, type MomentRecord } from '../types'
+import { buildYouTubeEmbedUrl, extractYouTubeVideoId, isYouTubeEmbedUrl } from '../videoHost'
 
 interface PostDetailModalProps {
   moment: MomentRecord | null
@@ -72,7 +73,12 @@ export function PostDetailModal({
   const activeSlideKind = moment?.mediaItems[Math.min(slideIdx, Math.max(0, (moment?.mediaItems.length ?? 1) - 1))]?.kind
 
   useEffect(() => {
-    if (!moment || activeSlideKind !== 'video' || !activeSlideUrl.startsWith('https://')) {
+    if (
+      !moment ||
+      activeSlideKind !== 'video' ||
+      !activeSlideUrl.startsWith('https://') ||
+      isYouTubeEmbedUrl(activeSlideUrl)
+    ) {
       return
     }
     let cancelled = false
@@ -141,14 +147,28 @@ export function PostDetailModal({
               <span>Check your connection or try opening this post again.</span>
             </div>
           ) : current?.kind === 'video' ? (
-            <video
-              src={cachedVideoSrc ?? current.url}
-              controls
-              playsInline
-              autoPlay
-              className="ig-detail-img"
-              onError={() => setMediaFailed((prev) => ({ ...prev, [safeIdx]: true }))}
-            />
+            (() => {
+              const ytId = extractYouTubeVideoId(current.url)
+              return ytId ? (
+                <iframe
+                  src={buildYouTubeEmbedUrl(ytId)}
+                  title={current.alt || moment.title}
+                  className="ls-video-embed"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                />
+              ) : (
+                <video
+                  src={cachedVideoSrc ?? current.url}
+                  controls
+                  playsInline
+                  autoPlay
+                  className="ig-detail-img"
+                  onError={() => setMediaFailed((prev) => ({ ...prev, [safeIdx]: true }))}
+                />
+              )
+            })()
           ) : (
             <img
               src={current?.url}

@@ -118,12 +118,59 @@ export function buildCloudinaryPosterUrl(secureUrl: string): string | null {
   return poster.length <= MOMENT_LIMITS.urlMaxLength ? poster : null
 }
 
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/
+
+/**
+ * Extracts a validated 11-character YouTube video ID from standard watch, Shorts,
+ * live, share (`youtu.be`), and embed links. Returns null for non-YouTube URLs.
+ */
+export function extractYouTubeVideoId(rawUrl: string): string | null {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl.trim())
+  } catch {
+    return null
+  }
+  const host = parsed.hostname.toLowerCase()
+  const parts = parsed.pathname.split('/').filter(Boolean)
+
+  let candidate: string | null = null
+  if (host === 'youtu.be') {
+    candidate = parts[0] ?? null
+  } else if (
+    host === 'youtube.com' ||
+    host === 'www.youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'youtube-nocookie.com' ||
+    host === 'www.youtube-nocookie.com'
+  ) {
+    if (parts[0] === 'watch') {
+      candidate = parsed.searchParams.get('v')
+    } else if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live') {
+      candidate = parts[1] ?? null
+    }
+  }
+  return candidate && YOUTUBE_ID_RE.test(candidate) ? candidate : null
+}
+
+export function isYouTubeEmbedUrl(url: string): boolean {
+  return extractYouTubeVideoId(url) !== null
+}
+
+export function buildYouTubeEmbedUrl(videoId: string): string {
+  return `https://www.youtube-nocookie.com/embed/${videoId}`
+}
+
+export function buildYouTubePosterUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+}
+
 /**
  * Smart HTTPS video link normalizer:
+ * - Converts YouTube / Shorts / Unlisted links into privacy-enhanced in-app embeds (+ cover thumbnail)
  * - Auto-optimizes Cloudinary video links (+ automatic poster frame)
  * - Auto-converts Dropbox share links (`?dl=0` / `?dl=1` -> `?raw=1`)
- * - Flags common non-direct web pages (YouTube, TikTok, Instagram, Google Drive, Archive details page)
- *   with plain-English guidance so users never hit a confusing broken black video player.
+ * - Clearly flags pages that cannot play inside the app player (TikTok, Instagram, Drive, etc.)
  */
 export function normalizeSmartVideoUrl(rawUrl: string): SmartVideoLinkResult {
   const baseCheck = validateExternalVideoUrl(rawUrl)
@@ -135,13 +182,23 @@ export function normalizeSmartVideoUrl(rawUrl: string): SmartVideoLinkResult {
   try {
     parsed = new URL(baseCheck.url)
   } catch {
-    return { valid: false, error: 'Enter a valid https:// video URL.' }
+    return { valid: false, error: 'Enter a valid video link starting with https://.' }
   }
 
   const host = parsed.hostname.toLowerCase()
   const path = parsed.pathname.toLowerCase()
 
-  // Warn clearly on web-player pages that cannot play inside <video>
+  // YouTube (Unlisted, Shorts, Live, or public) -> play directly in-app!
+  const ytId = extractYouTubeVideoId(baseCheck.url)
+  if (ytId) {
+    return {
+      valid: true,
+      url: buildYouTubeEmbedUrl(ytId),
+      posterUrl: buildYouTubePosterUrl(ytId),
+      providerLabel: 'YouTube',
+      note: 'Ready to play right inside the feed.',
+    }
+  }
   if (
     host === 'youtube.com' ||
     host === 'www.youtube.com' ||
@@ -150,31 +207,27 @@ export function normalizeSmartVideoUrl(rawUrl: string): SmartVideoLinkResult {
   ) {
     return {
       valid: false,
-      error:
-        'YouTube links are web pages, not direct video files. To play smoothly inside Love Sharing, upload the video straight from your phone (or paste a direct .mp4/.webm link).',
+      error: 'Copy the full link to a single YouTube video (not a channel or playlist).',
     }
   }
   if (host.includes('tiktok.com') || host.includes('instagram.com') || host.includes('facebook.com')) {
     return {
       valid: false,
-      error:
-        'Social media page links cannot play inside the app video player. Save the video to your phone and upload it directly instead.',
+      error: 'That link cannot play inside the app. Try a YouTube link or pick a video from your phone.',
     }
   }
   if (host === 'drive.google.com' || host === 'docs.google.com') {
     return {
       valid: false,
-      error:
-        'Google Drive share pages block direct in-app video streaming. Use direct phone upload (Cloudinary Free) or turn the video into Highlight Slides right inside the app.',
+      error: 'Google Drive links cannot play here. Post it on YouTube as Unlisted and paste that link instead.',
     }
   }
 
-  // Archive.org details page hint -> suggest /download/ direct file path
+  // Archive.org details page hint -> suggest direct mp4
   if ((host === 'archive.org' || host === 'www.archive.org') && path.startsWith('/details/')) {
     return {
       valid: false,
-      error:
-        'That is an Archive.org item page. Open the item, click "Download Options → MPEG4", and copy the direct .mp4 link (it contains /download/...mp4).',
+      error: 'Copy the direct .mp4 download link from Archive.org, or use a YouTube link instead.',
     }
   }
 

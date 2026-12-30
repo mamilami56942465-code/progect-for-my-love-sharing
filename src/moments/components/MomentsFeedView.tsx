@@ -49,6 +49,7 @@ import {
   warmVideoIntoDeviceCache,
 } from '../localMediaCache'
 import { formatDurationLabel } from '../mediaUtils'
+import { buildYouTubeEmbedUrl, extractYouTubeVideoId, isYouTubeEmbedUrl } from '../videoHost'
 import {
   buildStoriesTray,
   formatRelativeMomentTime,
@@ -171,7 +172,12 @@ function MomentMediaStage({
   const current = slides[safeSlideIdx]
 
   useEffect(() => {
-    if (!current || current.kind !== 'video' || !current.url.startsWith('https://')) {
+    if (
+      !current ||
+      current.kind !== 'video' ||
+      !current.url.startsWith('https://') ||
+      isYouTubeEmbedUrl(current.url)
+    ) {
       return
     }
     let cancelled = false
@@ -220,6 +226,7 @@ function MomentMediaStage({
     lastTapRef.current = now
 
     if (current?.kind === 'video') {
+      if (isYouTubeEmbedUrl(current.url)) return
       onTogglePause()
       return
     }
@@ -246,28 +253,41 @@ function MomentMediaStage({
 
   if (!current) return null
 
+  const currentYtId = current.kind === 'video' ? extractYouTubeVideoId(current.url) : null
+
   return (
     <div className="mm-media-surface" onClick={handleStageTap}>
       {current.kind === 'video' ? (
-        <video
-          ref={videoRef}
-          src={cachedVideoSrc ?? current.url}
-          poster={current.posterUrl ?? undefined}
-          muted={muted}
-          playsInline
-          loop
-          preload={isActive ? 'metadata' : 'none'}
-          className="mm-media-el"
-          onPlay={() => {
-            if (current.url.startsWith('https://')) {
-              void warmVideoIntoDeviceCache(current.url)
-            }
-          }}
-          onEnded={() => {
-            onSlideComplete()
-            onRewatch()
-          }}
-        />
+        currentYtId ? (
+          <iframe
+            src={buildYouTubeEmbedUrl(currentYtId)}
+            title={current.alt || moment.title}
+            className="ls-video-embed"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
+        ) : (
+          <video
+            ref={videoRef}
+            src={cachedVideoSrc ?? current.url}
+            poster={current.posterUrl ?? undefined}
+            muted={muted}
+            playsInline
+            loop
+            preload={isActive ? 'metadata' : 'none'}
+            className="mm-media-el"
+            onPlay={() => {
+              if (current.url.startsWith('https://')) {
+                void warmVideoIntoDeviceCache(current.url)
+              }
+            }}
+            onEnded={() => {
+              onSlideComplete()
+              onRewatch()
+            }}
+          />
+        )
       ) : imgFailed[safeSlideIdx] ? (
         <div className="mm-media-fallback">
           <p className="mm-kicker-text">{MOMENT_CATEGORY_MAP[moment.category].label}</p>
