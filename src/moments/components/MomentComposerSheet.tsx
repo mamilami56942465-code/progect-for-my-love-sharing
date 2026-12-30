@@ -11,6 +11,8 @@ import {
   Play,
   Plus,
   Search,
+  Settings2,
+  Sparkles,
   Upload,
   Video,
   X,
@@ -39,10 +41,15 @@ import {
 import { extractUserFacingError } from '../../firebase/errorHandler'
 import { publishMomentToFirebase } from '../repository'
 import { saveLocalMomentDraft } from '../localStore'
+import { checkFirebaseStorageAvailability } from '../storageStatus'
 import {
-  checkFirebaseStorageAvailability,
-  validateExternalVideoUrl,
-} from '../storageStatus'
+  extractVideoHighlightFrames,
+  normalizeSmartVideoUrl,
+  uploadVideoToCloudinary,
+  type VideoHostConfig,
+} from '../videoHost'
+import { loadVideoHostConfig } from '../videoHostRepository'
+import { VideoHostSetupModal } from './VideoHostSetupModal'
 import {
   MOMENT_CATEGORIES,
   MOMENT_LIMITS,
@@ -67,6 +74,7 @@ interface MomentComposerSheetProps {
   onOpenMusicLibrary?: () => void
   onRequestGoogleSignIn?: () => void
   authError?: string
+  isLeader?: boolean
 }
 
 const DEFAULT_FAMILY_OPTIONS = [
@@ -97,12 +105,18 @@ export function MomentComposerSheet({
   onOpenMusicLibrary,
   onRequestGoogleSignIn,
   authError = '',
+  isLeader = false,
 }: MomentComposerSheetProps) {
   const [step, setStep] = useState<1 | 2>(1)
   const [mediaType, setMediaType] = useState<'photos' | 'video'>('photos')
   const [videoSource, setVideoSource] = useState<'upload' | 'link'>('link')
   const [videoUrl, setVideoUrl] = useState('')
   const [storageStatus, setStorageStatus] = useState<'idle' | 'checking' | 'available' | 'unavailable'>('idle')
+  const [videoHostConfig, setVideoHostConfig] = useState<VideoHostConfig | null>(null)
+  const [videoHostChecked, setVideoHostChecked] = useState(false)
+  const [hostSetupOpen, setHostSetupOpen] = useState(false)
+  const [extractingFrames, setExtractingFrames] = useState(false)
+  const [extractNote, setExtractNote] = useState<string | null>(null)
   const [files, setFiles] = useState<File[]>([])
   const [previewSlideIdx, setPreviewSlideIdx] = useState(0)
   const [title, setTitle] = useState('')
@@ -120,9 +134,12 @@ export function MomentComposerSheet({
   const [previewingTrackId, setPreviewingTrackId] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [canCancelUpload, setCanCancelUpload] = useState(false)
   const [progress, setProgress] = useState(0)
   const [progressLabel, setProgressLabel] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const highlightVideoInputRef = useRef<HTMLInputElement | null>(null)
+  const uploadAbortRef = useRef<AbortController | null>(null)
 
   const songOptions = useMemo<ReadonlyArray<ClassicalTrack>>(
     () => (classicalTracks && classicalTracks.length > 0 ? classicalTracks : BUILT_IN_CLASSICAL_TRACKS),
@@ -171,22 +188,31 @@ export function MomentComposerSheet({
   }
 
   useEffect(() => {
-    if (!open || mediaType !== 'video' || storageStatus !== 'idle') return
+    if (!open || mediaType !== 'video') return
+    if (storageStatus !== 'idle' && videoHostChecked) return
     let active = true
-    void checkFirebaseStorageAvailability().then((res) => {
+    void Promise.all([
+      checkFirebaseStorageAvailability(),
+      canPublishToCloud ? loadVideoHostConfig() : Promise.resolve(null),
+    ]).then(([res, hostCfg]) => {
       if (!active) return
-      if (res.available) {
-        setStorageStatus('available')
-        setVideoSource('upload')
-      } else {
-        setStorageStatus('unavailable')
-        setVideoSource('link')
-      }
+      setVideoHostConfig(hostCfg)
+      setVideoHostChecked(true)
+      const directAvailable = Boolean(hostCfg) || res.available
+      setStorageStatus(res.available ? 'available' : 'unavailable')
+      setVideoSource(directAvailable ? 'upload' : 'link')
     })
     return () => {
       active = false
     }
-  }, [open, mediaType, storageStatus])
+  }, [open, mediaType, storageStatus, videoHostChecked, canPublishToCloud])
+
+  const smartLinkCheck = useMemo(() => {
+    if (!videoUrl.trim()) return null
+    return normalizeSmartVideoUrl(videoUrl)
+  }, [videoUrl])
+
+  const canDirectUploadVideo = Boolean(videoHostConfig) || storageStatus === 'available'
 
   useEffect(() => {
     if (!open) return
@@ -248,8 +274,46 @@ export function MomentComposerSheet({
     setClipStartSec(0)
     setClipDurationSec(15)
     setError('')
+    setExtractNote(null)
     setProgress(0)
     setProgressLabel('')
+  }
+
+  const handleExtractHighlightsChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const clip = e.target.files?.[0]
+    e.target.value = ''
+    if (!clip) return
+    if (!isAcceptedVideoFile(clip)) {
+      setError('Only MP4, WebM, or MOV video clips are supported.')
+      return
+    }
+    if (clip.size > MOMENT_LIMITS.maxRawVideoFileBytes) {
+      setError('Choose a video clip 100 MB or smaller.')
+      return
+    }
+    setError('')
+    setExtractNote(null)
+    setExtractingFrames(true)
+    setProgress(8)
+    setProgressLabel('Reading video from your phone…')
+    try {
+      const frames = await extractVideoHighlightFrames(clip, 6, (pct, label) => {
+        setProgress(pct)
+        setProgressLabel(label)
+      })
+      setMediaType('photos')
+      setFiles(frames)
+      setPreviewSlideIdx(0)
+      setExtractNote(
+        `Created ${frames.length} crisp highlight slides from "${clip.name}". Reorder or remove any slide, then add worship music on Step 2!`,
+      )
+    } catch (err) {
+      setError(extractUserFacingError(err))
+    } finally {
+      setExtractingFrames(false)
+      setProgress(0)
+      setProgressLabel('')
+    }
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -317,14 +381,14 @@ export function MomentComposerSheet({
         return
       }
     } else if (videoSource === 'link') {
-      const checked = validateExternalVideoUrl(videoUrl)
-      if (!checked.valid) {
-        setError(checked.error)
+      const checked = normalizeSmartVideoUrl(videoUrl)
+      if (!checked.valid || !checked.url) {
+        setError(checked.error ?? 'Paste a valid https:// video link first.')
         return
       }
     } else {
-      if (storageStatus === 'unavailable') {
-        setError('Direct video uploads are unavailable on this project right now. Paste an https:// video link or switch to Photos + Music.')
+      if (!canDirectUploadVideo) {
+        setError('Pick a video to turn into Highlight Slides, paste an https:// video link, or ask the leader to enable free 1-tap video uploads.')
         return
       }
       if (files.length === 0) {
@@ -358,12 +422,13 @@ export function MomentComposerSheet({
         })
       }
     } else if (videoSource === 'link') {
-      const checked = validateExternalVideoUrl(videoUrl)
-      if (!checked.valid) {
-        throw new Error(checked.error)
+      const checked = normalizeSmartVideoUrl(videoUrl)
+      if (!checked.valid || !checked.url) {
+        throw new Error(checked.error ?? 'Paste a valid https:// video link first.')
       }
       mediaItems.push({
         url: checked.url,
+        ...(checked.posterUrl ? { posterUrl: checked.posterUrl } : {}),
         alt: title.trim(),
         kind: 'video',
       })
@@ -434,10 +499,11 @@ export function MomentComposerSheet({
       setError(check.errors[0])
       return
     }
+    let normalizedLink: ReturnType<typeof normalizeSmartVideoUrl> | null = null
     if (usingVideoLink) {
-      const urlCheck = validateExternalVideoUrl(videoUrl)
-      if (!urlCheck.valid) {
-        setError(urlCheck.error)
+      normalizedLink = normalizeSmartVideoUrl(videoUrl)
+      if (!normalizedLink.valid || !normalizedLink.url) {
+        setError(normalizedLink.error ?? 'Paste a valid https:// video link first.')
         return
       }
     }
@@ -446,6 +512,35 @@ export function MomentComposerSheet({
     setError('')
     try {
       if (mode === 'cloud') {
+        let externalUrl = normalizedLink?.url ?? null
+        let externalPosterUrl: string | null = normalizedLink?.posterUrl ?? null
+        let externalDurationSec: number | null = null
+        let externalWidth: number | null = null
+        let externalHeight: number | null = null
+
+        if (mediaType === 'video' && videoSource === 'upload' && videoHostConfig && files[0]) {
+          const controller = new AbortController()
+          uploadAbortRef.current = controller
+          setCanCancelUpload(true)
+          try {
+            const uploaded = await uploadVideoToCloudinary(files[0], videoHostConfig, {
+              onProgress: (pct, label) => {
+                setProgress(pct)
+                setProgressLabel(label)
+              },
+              signal: controller.signal,
+            })
+            externalUrl = uploaded.videoUrl
+            externalPosterUrl = uploaded.posterUrl
+            externalDurationSec = uploaded.durationSec
+            externalWidth = uploaded.width
+            externalHeight = uploaded.height
+          } finally {
+            uploadAbortRef.current = null
+            setCanCancelUpload(false)
+          }
+        }
+
         const created = await publishMomentToFirebase({
           title: effectiveTitle,
           caption,
@@ -456,8 +551,12 @@ export function MomentComposerSheet({
           authorKind,
           authorMemberCode,
           mediaType,
-          files: usingVideoLink ? [] : files,
-          videoUrl: usingVideoLink ? videoUrl.trim() : null,
+          files: externalUrl ? [] : files,
+          videoUrl: externalUrl,
+          videoPosterUrl: externalPosterUrl,
+          videoDurationSec: externalDurationSec,
+          videoWidth: externalWidth,
+          videoHeight: externalHeight,
           bgTrackId: selectedTrack ? selectedTrack.id : null,
           bgTrackTitle: selectedTrack ? selectedTrack.title : null,
           bgTrackArtist: selectedTrack ? selectedTrack.composer : null,
@@ -490,6 +589,7 @@ export function MomentComposerSheet({
     } catch (err) {
       setError(extractUserFacingError(err))
     } finally {
+      uploadAbortRef.current = null
       setBusy(false)
     }
   }
@@ -588,71 +688,122 @@ export function MomentComposerSheet({
                       photos up to 20 MB) — 100% free-tier.
                     </span>
                   </button>
+                  {extractNote ? (
+                    <div className="mm-extract-note" role="status">
+                      <Sparkles size={15} aria-hidden="true" />
+                      <span>{extractNote}</span>
+                    </div>
+                  ) : null}
                 </>
               ) : (
                 <div className="mm-video-options">
-                  {storageStatus === 'unavailable' ? (
-                    <div className="mm-cloud-notice is-warn" role="status">
-                      <p>
-                        <strong>Direct video file uploads aren’t enabled on this project yet.</strong>{' '}
-                        Firebase Cloud Storage returns <code>404</code> (enabling Storage requires a
-                        Blaze plan in Firebase Console), so 100 MB file uploads cannot finish here.
-                      </p>
-                      <p className="mm-cloud-subnote">
-                        Share a video for free right now by pasting a direct <code>https://</code>{' '}
-                        video link below, or switch to Photos + Music.
-                      </p>
-                      <div className="mm-storage-notice-actions">
+                  <input
+                    ref={highlightVideoInputRef}
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime"
+                    onChange={(e) => void handleExtractHighlightsChange(e)}
+                    className="ls-sr-only"
+                    aria-label="Pick a video to turn into highlight slides"
+                  />
+
+                  {canDirectUploadVideo ? (
+                    <>
+                      <div className="mm-vhost-banner-ok" role="status">
+                        <span>
+                          <Video size={14} aria-hidden="true" />
+                          <strong>
+                            {videoHostConfig
+                              ? '1-tap video uploads enabled (free)'
+                              : 'Direct video uploads ready'}
+                          </strong>
+                        </span>
+                        {isLeader ? (
+                          <button
+                            type="button"
+                            className="mm-vhost-manage-link"
+                            onClick={() => setHostSetupOpen(true)}
+                          >
+                            <Settings2 size={13} aria-hidden="true" />
+                            <span>Manage</span>
+                          </button>
+                        ) : null}
+                      </div>
+
+                      <div
+                        className="mm-segmented mm-segmented-compact"
+                        role="tablist"
+                        aria-label="Video source"
+                      >
                         <button
                           type="button"
-                          className="mm-btn-secondary mm-btn-sm"
+                          role="tab"
+                          aria-selected={videoSource === 'upload'}
+                          className={`mm-seg-btn ${videoSource === 'upload' ? 'mm-seg-active' : ''}`}
                           onClick={() => {
-                            setMediaType('photos')
-                            setVideoUrl('')
+                            setVideoSource('upload')
+                            setError('')
+                          }}
+                        >
+                          <Upload size={14} aria-hidden="true" />
+                          <span>Upload from phone</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={videoSource === 'link'}
+                          className={`mm-seg-btn ${videoSource === 'link' ? 'mm-seg-active' : ''}`}
+                          onClick={() => {
+                            setVideoSource('link')
                             setFiles([])
                             setError('')
                           }}
                         >
-                          <ImageIcon size={14} aria-hidden="true" />
-                          <span>Switch to Photos + Music</span>
+                          <Link2 size={14} aria-hidden="true" />
+                          <span>Paste link</span>
                         </button>
                       </div>
-                    </div>
-                  ) : null}
-
-                  {storageStatus === 'available' ? (
-                    <div className="mm-segmented mm-segmented-compact" role="tablist" aria-label="Video source">
+                    </>
+                  ) : (
+                    <div className="mm-video-magic-card">
                       <button
                         type="button"
-                        role="tab"
-                        aria-selected={videoSource === 'upload'}
-                        className={`mm-seg-btn ${videoSource === 'upload' ? 'mm-seg-active' : ''}`}
-                        onClick={() => {
-                          setVideoSource('upload')
-                          setError('')
-                        }}
+                        className="mm-video-highlight-cta"
+                        disabled={extractingFrames}
+                        onClick={() => highlightVideoInputRef.current?.click()}
                       >
-                        <Upload size={14} aria-hidden="true" />
-                        <span>Upload file</span>
+                        <Sparkles size={20} aria-hidden="true" />
+                        <div className="mm-video-highlight-copy">
+                          <strong>
+                            {extractingFrames
+                              ? 'Creating crisp highlight slides…'
+                              : 'Pick a phone video → Auto Highlight Reel'}
+                          </strong>
+                          <span>
+                            Works right now with zero setup — captures up to 6 sharp moments from
+                            your clip so you can add worship music &amp; post in seconds.
+                          </span>
+                        </div>
                       </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={videoSource === 'link'}
-                        className={`mm-seg-btn ${videoSource === 'link' ? 'mm-seg-active' : ''}`}
-                        onClick={() => {
-                          setVideoSource('link')
-                          setFiles([])
-                          setError('')
-                        }}
-                      >
-                        <Link2 size={14} aria-hidden="true" />
-                        <span>Paste HTTPS link</span>
-                      </button>
-                    </div>
-                  ) : null}
 
-                  {videoSource === 'upload' && storageStatus === 'available' ? (
+                      {isLeader ? (
+                        <button
+                          type="button"
+                          className="mm-vhost-setup-cta"
+                          onClick={() => setHostSetupOpen(true)}
+                        >
+                          <Video size={15} aria-hidden="true" />
+                          <span>Enable full-motion 1-tap video uploads (Free · 60s setup)</span>
+                        </button>
+                      ) : (
+                        <p className="mm-video-nonleader-note">
+                          Want full-motion sound-on uploads? Ask a fellowship leader to enable free
+                          1-tap video hosting once — then every phone uploads directly.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {videoSource === 'upload' && canDirectUploadVideo ? (
                     <>
                       <input
                         ref={fileInputRef}
@@ -671,11 +822,12 @@ export function MomentComposerSheet({
                         <strong>
                           {files.length > 0
                             ? `${files[0].name} (${formatBytesLabel(files[0].size)}) — tap to change`
-                            : 'Choose 1 video clip (up to 100 MB raw)'}
+                            : 'Choose 1 video from your phone (up to 100 MB)'}
                         </strong>
                         <span>
-                          Compressed on your device to 25 MB or smaller before uploading to Firebase
-                          Storage.
+                          {videoHostConfig
+                            ? 'Uploaded directly in the background & auto-optimized with a cover thumbnail — zero Firebase Storage cost.'
+                            : 'Compressed on your device to 25 MB or smaller before uploading to Firebase Storage.'}
                         </span>
                       </button>
                     </>
@@ -683,26 +835,45 @@ export function MomentComposerSheet({
                     <div className="mm-video-link-card">
                       <label htmlFor="mm-video-url-input" className="mm-video-link-label">
                         <Link2 size={15} aria-hidden="true" />
-                        <span>Direct HTTPS video link (.mp4, .webm, or .mov)</span>
+                        <span>Paste a direct HTTPS video link</span>
                       </label>
                       <input
                         id="mm-video-url-input"
                         type="url"
                         inputMode="url"
-                        placeholder="https://cdn.example.com/fellowship-clip.mp4"
+                        placeholder="https://res.cloudinary.com/.../clip.mp4"
                         value={videoUrl}
                         onChange={(e) => {
                           setVideoUrl(e.target.value)
                           if (error) setError('')
                         }}
                       />
-                      <p className="mm-video-link-hint">
-                        Works 100% free with any direct HTTPS video host (e.g. Cloudinary Free,
-                        Archive.org, or Cloudflare R2).
-                      </p>
-                      {videoUrl.trim().startsWith('https://') && !/\s/.test(videoUrl.trim()) ? (
+                      {smartLinkCheck && smartLinkCheck.valid && smartLinkCheck.url ? (
+                        <p className="mm-vhost-status mm-smart-link-note">
+                          <Check size={14} aria-hidden="true" />
+                          <span>
+                            <strong>{smartLinkCheck.providerLabel}</strong>
+                            {smartLinkCheck.note ? ` · ${smartLinkCheck.note}` : ' link ready'}
+                          </span>
+                        </p>
+                      ) : smartLinkCheck && !smartLinkCheck.valid && videoUrl.trim().length > 8 ? (
+                        <p className="mm-smart-link-warn">{smartLinkCheck.error}</p>
+                      ) : (
+                        <p className="mm-video-link-hint">
+                          Auto-optimizes Cloudinary &amp; Dropbox links and supports Archive.org
+                          direct .mp4 or Cloudflare R2 links.
+                        </p>
+                      )}
+                      {smartLinkCheck?.valid && smartLinkCheck.url ? (
                         <div className="mm-video-link-preview">
-                          <video src={videoUrl.trim()} controls muted playsInline preload="metadata" />
+                          <video
+                            src={smartLinkCheck.url}
+                            poster={smartLinkCheck.posterUrl ?? undefined}
+                            controls
+                            muted
+                            playsInline
+                            preload="metadata"
+                          />
                         </div>
                       ) : null}
                     </div>
@@ -767,11 +938,21 @@ export function MomentComposerSheet({
           ) : (
             <div className="mm-form-stack">
               {/* Live Instagram-style Multi-Slide Preview with Audio Overlay */}
-              {mediaType === 'video' && videoSource === 'link' && videoUrl.trim().startsWith('https://') ? (
+              {mediaType === 'video' && videoSource === 'link' && smartLinkCheck?.valid && smartLinkCheck.url ? (
                 <div className="mm-composer-hero-preview">
-                  <video src={videoUrl.trim()} controls muted playsInline loop preload="metadata" />
+                  <video
+                    src={smartLinkCheck.url}
+                    poster={smartLinkCheck.posterUrl ?? undefined}
+                    controls
+                    muted
+                    playsInline
+                    loop
+                    preload="metadata"
+                  />
                   <div className="mm-composer-hero-scrim" aria-hidden="true" />
-                  <div className="mm-composer-hero-top">Linked video</div>
+                  <div className="mm-composer-hero-top">
+                    {smartLinkCheck.providerLabel ?? 'Linked'} video
+                  </div>
                 </div>
               ) : previewUrls.length > 0 ? (
                 <div className="mm-composer-hero-preview">
@@ -1152,14 +1333,26 @@ export function MomentComposerSheet({
             </p>
           ) : null}
 
-          {busy ? (
+          {busy || extractingFrames ? (
             <div className="mm-progress-wrap" aria-live="polite">
               <div className="mm-progress-track">
                 <div className="mm-progress-fill" style={{ width: `${Math.max(4, progress)}%` }} />
               </div>
-              <span className="ls-mono">
-                <Loader2 size={14} className="mm-spin" aria-hidden="true" /> {progressLabel} {progress}%
-              </span>
+              <div className="mm-progress-row">
+                <span className="ls-mono">
+                  <Loader2 size={14} className="mm-spin" aria-hidden="true" /> {progressLabel}{' '}
+                  {progress}%
+                </span>
+                {canCancelUpload ? (
+                  <button
+                    type="button"
+                    className="mm-progress-cancel-btn"
+                    onClick={() => uploadAbortRef.current?.abort()}
+                  >
+                    Cancel upload
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : null}
         </div>
@@ -1222,6 +1415,23 @@ export function MomentComposerSheet({
           )}
         </footer>
       </div>
+
+      <VideoHostSetupModal
+        open={hostSetupOpen}
+        existingConfig={videoHostConfig}
+        onClose={() => setHostSetupOpen(false)}
+        onSaved={(cfg) => {
+          setVideoHostConfig(cfg)
+          setVideoHostChecked(true)
+          if (cfg) {
+            setVideoSource('upload')
+            setError('')
+            setHostSetupOpen(false)
+          } else {
+            setVideoSource(storageStatus === 'available' ? 'upload' : 'link')
+          }
+        }}
+      />
     </div>
   )
 }

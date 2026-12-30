@@ -24,6 +24,20 @@
       },
       "required": ["initializedByUid", "initializedByEmail", "initializedAt"]
     },
+    "MediaConfig": {
+      "title": "MediaConfig",
+      "description": "Public unsigned external video hosting settings (Cloudinary Free) configured once by the leader so members can upload videos directly from their phone with zero Firebase Storage cost.",
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "enum": ["cloudinary"] },
+        "cloudName": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_\\-]+$" },
+        "uploadPreset": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "folder": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-/]*$" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["provider", "cloudName", "uploadPreset", "updatedAt", "updatedBy"]
+    },
     "UserProfile": {
       "title": "UserProfile",
       "description": "Trusted mapping between a Firebase Auth UID, optional member record, family scope, and administrative authority.",
@@ -907,6 +921,10 @@
     "/storyMedia/{storyId}": {
       "schema": { "$ref": "#/entities/StoryMedia" },
       "description": "Free zero-card compressed story photos stored inline in Firestore."
+    },
+    "/system/mediaConfig": {
+      "schema": { "$ref": "#/entities/MediaConfig" },
+      "description": "Leader-managed public unsigned Cloudinary video upload preset (no secrets) read by verified members."
     }
   }
 }

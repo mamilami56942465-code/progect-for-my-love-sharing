@@ -18,9 +18,9 @@ describe('Firestore Security Rules structural & schema alignment audit', () => {
     expect(rulesText).toContain('allow read, write: if false;')
   })
 
-  it('defines explicit match blocks for all 38 paths in firebase-blueprint.json', () => {
+  it('defines explicit match blocks for all 39 paths in firebase-blueprint.json', () => {
     const blueprintPaths = Object.keys(blueprint.firestore)
-    expect(blueprintPaths.length).toBe(38)
+    expect(blueprintPaths.length).toBe(39)
     for (const collectionPath of blueprintPaths) {
       const segments = collectionPath.split('/').filter(Boolean)
       const nestedLeafMatch =

@@ -191,6 +191,20 @@ service cloud.firestore {
         && d.initializedAt == request.time;
     }
 
+    function isValidMediaConfig() {
+      let d = incoming();
+      return d.keys().hasAll(['provider', 'cloudName', 'uploadPreset', 'updatedAt', 'updatedBy'])
+        && d.keys().hasOnly(['provider', 'cloudName', 'uploadPreset', 'folder', 'updatedAt', 'updatedBy'])
+        && d.provider == 'cloudinary'
+        && d.cloudName is string
+        && d.cloudName.matches('^[a-z0-9_\\-]{2,64}$')
+        && d.uploadPreset is string
+        && d.uploadPreset.matches('^[a-zA-Z0-9_\\-]{2,80}$')
+        && (!('folder' in d) || d.folder == null || (d.folder is string && d.folder.size() <= 80 && d.folder.matches('^[a-zA-Z0-9_\\-/]*$')))
+        && d.updatedAt == request.time
+        && d.updatedBy == request.auth.uid;
+    }
+
     // =========================================================================
     // ENTITY VALIDATION HELPERS (15 COLLECTIONS MATCHING firebase-blueprint.json)
     // =========================================================================
@@ -526,6 +540,18 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isVerified() && !exists(/databases/$(database)/documents/system/bootstrap) && isValidBootstrapLock();
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // VIDEO HOSTING CONFIG (Public unsigned Cloudinary preset — NO secrets)
+    // Leader configures once; verified signed-in members read to upload videos
+    // straight from their phone with zero Firebase Storage cost.
+    // =========================================================================
+    match /system/mediaConfig {
+      allow get: if isVerified();
+      allow list: if false;
+      allow create, update: if isLeader() && isValidMediaConfig();
+      allow delete: if isLeader();
     }
 
     // =========================================================================

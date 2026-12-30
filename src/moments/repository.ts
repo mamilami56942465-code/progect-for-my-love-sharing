@@ -510,6 +510,10 @@ export interface PublishMomentParams {
   mediaType: 'photos' | 'video'
   files: File[]
   videoUrl?: string | null
+  videoPosterUrl?: string | null
+  videoDurationSec?: number | null
+  videoWidth?: number | null
+  videoHeight?: number | null
   bgTrackId?: string | null
   bgTrackTitle?: string | null
   bgTrackArtist?: string | null
@@ -598,11 +602,27 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       if (!checked.valid) {
         throw new Error(checked.error)
       }
+      const safePosterUrl =
+        params.videoPosterUrl &&
+        params.videoPosterUrl.trim().startsWith('https://') &&
+        !/\s/.test(params.videoPosterUrl.trim())
+          ? params.videoPosterUrl.trim()
+          : null
       params.onProgress?.(60, 'Linking video…')
       mediaItems.push({
         url: checked.url,
+        ...(safePosterUrl ? { posterUrl: safePosterUrl } : {}),
         alt: params.title.trim().slice(0, MOMENT_LIMITS.altMaxLength),
         kind: 'video',
+        ...(typeof params.videoDurationSec === 'number' && params.videoDurationSec > 0
+          ? { durationSec: Math.round(params.videoDurationSec) }
+          : {}),
+        ...(typeof params.videoWidth === 'number' && params.videoWidth > 0
+          ? { width: Math.round(params.videoWidth) }
+          : {}),
+        ...(typeof params.videoHeight === 'number' && params.videoHeight > 0
+          ? { height: Math.round(params.videoHeight) }
+          : {}),
       })
     } else {
       const rawFile = params.files[0]

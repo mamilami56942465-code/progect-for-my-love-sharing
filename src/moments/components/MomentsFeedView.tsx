@@ -2967,6 +2967,7 @@ export function MomentsFeedView({
         }}
         onRequestGoogleSignIn={onRequestGoogleSignIn ?? onOpenPortal}
         authError={authError}
+        isLeader={isLeader}
       />
 
       {/* Live 24-Hour Story Viewer */}
