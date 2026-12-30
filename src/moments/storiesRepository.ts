@@ -16,7 +16,12 @@ import {
 } from 'firebase/firestore'
 import { auth, db } from '../firebase/config'
 import { handleFirestoreError, OperationType } from '../firebase/errorHandler'
-import { compressImageForFirestore, isSafeMediaUrl } from './mediaUtils'
+import {
+  compressImageForFirestore,
+  isSafeMediaUrl,
+  truncateToUtf8Bytes,
+  validateStoryFirestorePayloads,
+} from './mediaUtils'
 import {
   getCachedMomentMediaSlides,
   saveCachedMomentMediaSlides,
@@ -260,6 +265,24 @@ export interface PublishStoryParams {
   onProgress?: (percent: number, label: string) => void
 }
 
+async function fetchServerNowMs(): Promise<number> {
+  const localNow = Date.now()
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') return localNow
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), 2000)
+  try {
+    const res = await fetch('/', { method: 'HEAD', cache: 'no-store', signal: controller.signal })
+    const dateHeader = res.headers.get('date')
+    if (!dateHeader) return localNow
+    const parsed = Date.parse(dateHeader)
+    return Number.isFinite(parsed) ? Math.max(localNow, parsed) : localNow
+  } catch {
+    return localNow
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
 export async function publishStoryToFirebase(params: PublishStoryParams): Promise<StoryRecord> {
   const user = auth.currentUser
   if (!user || !user.emailVerified) {
@@ -268,31 +291,39 @@ export async function publishStoryToFirebase(params: PublishStoryParams): Promis
   const storyId = makeStoryId('sty')
   params.onProgress?.(20, 'Optimizing story photo…')
   const compressed = await compressImageForFirestore(params.file, STORY_LIMITS.maxPhotoBytes)
-  const nowMs = Date.now()
-  const expiresAtMs = nowMs + STORY_TTL_MS
+  let nowMs = await fetchServerNowMs()
+  let expiresAtMs = nowMs + STORY_TTL_MS
+  let emailVerifiedClaim: boolean | null = null
 
-  const storyDoc = {
+  const safeAuthorName = truncateToUtf8Bytes(
+    params.authorDisplayName.trim() ||
+      user.displayName?.trim() ||
+      user.email?.split('@')[0]?.trim() ||
+      'Fellowship Member',
+    300,
+  )
+  const buildStoryDoc = (expMs: number) => ({
     id: storyId,
     authorUid: user.uid,
-    authorDisplayName: (params.authorDisplayName.trim() || user.displayName || 'Member').slice(0, 100),
-    familyLabel: (params.familyLabel.trim() || 'All Families').slice(0, 60),
+    authorDisplayName: safeAuthorName,
+    familyLabel: truncateToUtf8Bytes(params.familyLabel.trim() || 'All Families', 180),
     mediaUrl: `${FS_STORY_PREFIX}${storyId}`,
     mediaWidth: compressed.width,
     mediaHeight: compressed.height,
-    ...(params.caption?.trim() ? { caption: params.caption.trim().slice(0, STORY_LIMITS.captionMaxLength) } : {}),
+    ...(params.caption?.trim() ? { caption: truncateToUtf8Bytes(params.caption.trim(), 660) } : {}),
     ...(params.textOverlay?.trim()
-      ? { textOverlay: params.textOverlay.trim().slice(0, STORY_LIMITS.textOverlayMaxLength) }
+      ? { textOverlay: truncateToUtf8Bytes(params.textOverlay.trim(), 540) }
       : {}),
-    ...(params.textColor ? { textColor: params.textColor.slice(0, 24) } : {}),
+    ...(params.textColor ? { textColor: truncateToUtf8Bytes(params.textColor, 24) } : {}),
     ...(params.textPosition ? { textPosition: params.textPosition } : {}),
     ...(params.bgTrackId && /^[a-zA-Z0-9_-]{1,128}$/.test(params.bgTrackId)
       ? { bgTrackId: params.bgTrackId }
       : {}),
     ...(params.bgTrackId && params.bgTrackTitle
-      ? { bgTrackTitle: params.bgTrackTitle.trim().slice(0, 100) }
+      ? { bgTrackTitle: truncateToUtf8Bytes(params.bgTrackTitle.trim(), 300) }
       : {}),
     ...(params.bgTrackId && params.bgTrackArtist
-      ? { bgTrackArtist: params.bgTrackArtist.trim().slice(0, 100) }
+      ? { bgTrackArtist: truncateToUtf8Bytes(params.bgTrackArtist.trim(), 300) }
       : {}),
     ...(params.bgTrackId &&
     typeof params.bgTrackStartSec === 'number' &&
@@ -311,13 +342,48 @@ export async function publishStoryToFirebase(params: PublishStoryParams): Promis
     reactionCount: 0,
     replyCount: 0,
     createdAt: serverTimestamp(),
-    expiresAt: Timestamp.fromMillis(expiresAtMs),
+    expiresAt: Timestamp.fromMillis(expMs),
     updatedAt: serverTimestamp(),
+  })
+
+  let storyDoc = buildStoryDoc(expiresAtMs)
+
+  const preCheck = validateStoryFirestorePayloads({
+    storyId,
+    authorUid: user.uid,
+    authorDisplayName: storyDoc.authorDisplayName,
+    familyLabel: storyDoc.familyLabel,
+    mediaUrl: storyDoc.mediaUrl,
+    dataUrl: compressed.dataUrl,
+    width: compressed.width,
+    height: compressed.height,
+    contentType: compressed.contentType,
+    totalBytes: compressed.bytes,
+    caption: 'caption' in storyDoc ? String(storyDoc.caption) : null,
+    textOverlay: 'textOverlay' in storyDoc ? String(storyDoc.textOverlay) : null,
+    textColor: 'textColor' in storyDoc ? String(storyDoc.textColor) : null,
+    textPosition: 'textPosition' in storyDoc ? String(storyDoc.textPosition) : null,
+    bgTrackId: 'bgTrackId' in storyDoc ? String(storyDoc.bgTrackId) : null,
+    bgTrackTitle: 'bgTrackTitle' in storyDoc ? String(storyDoc.bgTrackTitle) : null,
+    bgTrackArtist: 'bgTrackArtist' in storyDoc ? String(storyDoc.bgTrackArtist) : null,
+    bgTrackStartSec:
+      'bgTrackStartSec' in storyDoc && typeof storyDoc.bgTrackStartSec === 'number'
+        ? storyDoc.bgTrackStartSec
+        : null,
+    bgTrackDurationSec:
+      'bgTrackDurationSec' in storyDoc && typeof storyDoc.bgTrackDurationSec === 'number'
+        ? storyDoc.bgTrackDurationSec
+        : null,
+    expiresAtMs,
+    nowMs,
+  })
+  if (!preCheck.valid) {
+    throw new Error(preCheck.errors[0])
   }
 
   try {
     params.onProgress?.(65, 'Publishing to 24-hour Stories…')
-    const commitStoryWrite = async () => {
+    const commitStoryWrite = async (docData: ReturnType<typeof buildStoryDoc>) => {
       const batch = writeBatch(db)
       batch.set(doc(db, STORY_MEDIA_COLLECTION, storyId), {
         id: storyId,
@@ -330,11 +396,11 @@ export async function publishStoryToFirebase(params: PublishStoryParams): Promis
         totalBytes: compressed.bytes,
         createdAt: serverTimestamp(),
       })
-      batch.set(doc(db, STORIES_COLLECTION, storyId), storyDoc)
+      batch.set(doc(db, STORIES_COLLECTION, storyId), docData)
       await batch.commit()
     }
     try {
-      await commitStoryWrite()
+      await commitStoryWrite(storyDoc)
     } catch (writeErr) {
       const writeCode =
         writeErr && typeof writeErr === 'object' && 'code' in writeErr
@@ -342,7 +408,16 @@ export async function publishStoryToFirebase(params: PublishStoryParams): Promis
           : ''
       if (writeCode.includes('permission-denied')) {
         await user.getIdToken(true)
-        await commitStoryWrite()
+        try {
+          const tokenRes = await user.getIdTokenResult(false)
+          emailVerifiedClaim = tokenRes.claims?.email_verified === true
+        } catch {
+          emailVerifiedClaim = null
+        }
+        nowMs = await fetchServerNowMs()
+        expiresAtMs = nowMs + STORY_TTL_MS
+        storyDoc = buildStoryDoc(expiresAtMs)
+        await commitStoryWrite(storyDoc)
       } else {
         throw writeErr
       }
@@ -365,7 +440,9 @@ export async function publishStoryToFirebase(params: PublishStoryParams): Promis
       updatedAtMs: nowMs,
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `${STORIES_COLLECTION}/${storyId}`)
+    handleFirestoreError(error, OperationType.CREATE, `${STORIES_COLLECTION}/${storyId}`, {
+      emailVerifiedClaim,
+    })
   }
 }
 

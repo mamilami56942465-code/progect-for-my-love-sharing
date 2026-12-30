@@ -35,6 +35,7 @@ import {
   isSafeMomentMediaUrl,
   isValidIsoCalendarDate,
   parseFirestoreMediaRef,
+  truncateToUtf8Bytes,
   validateMomentDraft,
   validateMomentFirestorePayloads,
 } from './mediaUtils'
@@ -513,6 +514,7 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
   const mediaItems: MomentMediaItem[] = []
   const firestoreSlides: CachedMomentSlide[] = []
   let firestoreTotalBytes = 0
+  let emailVerifiedClaim: boolean | null = null
 
   try {
     if (params.mediaType === 'photos') {
@@ -579,6 +581,7 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         }
       }
 
+      firestoreTotalBytes = firestoreSlides.reduce((sum, s) => sum + s.dataUrl.length, 0)
       if (firestoreTotalBytes > 760_000) {
         throw new Error(
           `These ${files.length} photos together are ${formatBytesLabel(firestoreTotalBytes)}, above the 760 KB free-tier post limit. Try removing 1–2 photos and posting again.`,
@@ -665,17 +668,21 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       params.bgTrackDurationSec > 0
         ? Math.floor(params.bgTrackDurationSec)
         : null
+    const safeAuthorName = truncateToUtf8Bytes(
+      params.authorDisplayName.trim() ||
+        user.displayName?.trim() ||
+        user.email?.split('@')[0]?.trim() ||
+        'Fellowship Member',
+      300,
+    )
     const payload = {
       id: momentId,
-      title: params.title.trim().slice(0, MOMENT_LIMITS.titleMaxLength),
-      caption: params.caption.trim().slice(0, MOMENT_LIMITS.captionMaxLength),
+      title: truncateToUtf8Bytes(params.title.trim(), 360),
+      caption: truncateToUtf8Bytes(params.caption.trim(), 1800),
       category: params.category,
       eventDate: params.eventDate,
-      familyLabel: (params.familyLabel.trim() || 'All Families').slice(
-        0,
-        MOMENT_LIMITS.familyLabelMaxLength,
-      ),
-      authorDisplayName: params.authorDisplayName.trim().slice(0, MOMENT_LIMITS.authorDisplayNameMaxLength),
+      familyLabel: truncateToUtf8Bytes(params.familyLabel.trim() || 'All Families', 180),
+      authorDisplayName: safeAuthorName,
       authorKind: safeAuthorKind,
       authorUid: user.uid,
       ...(params.authorMemberCode && /^\d{3}$/.test(params.authorMemberCode)
@@ -685,10 +692,10 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
         ? { bgTrackId: params.bgTrackId }
         : {}),
       ...(params.bgTrackId && params.bgTrackTitle
-        ? { bgTrackTitle: params.bgTrackTitle.trim().slice(0, AUDIO_LIMITS.titleMaxLength) }
+        ? { bgTrackTitle: truncateToUtf8Bytes(params.bgTrackTitle.trim(), 300) }
         : {}),
       ...(params.bgTrackId && params.bgTrackArtist
-        ? { bgTrackArtist: params.bgTrackArtist.trim().slice(0, AUDIO_LIMITS.composerMaxLength) }
+        ? { bgTrackArtist: truncateToUtf8Bytes(params.bgTrackArtist.trim(), 300) }
         : {}),
       ...(normalizedTrackStartSec !== null ? { bgTrackStartSec: normalizedTrackStartSec } : {}),
       ...(normalizedTrackDurationSec !== null ? { bgTrackDurationSec: normalizedTrackDurationSec } : {}),
@@ -766,6 +773,12 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
       if (writeCode.includes('permission-denied')) {
         // Refresh ID token once in case mobile email_verified claim was stale
         await user.getIdToken(true)
+        try {
+          const tokenRes = await user.getIdTokenResult(false)
+          emailVerifiedClaim = tokenRes.claims?.email_verified === true
+        } catch {
+          emailVerifiedClaim = null
+        }
         await commitMomentWrite()
       } else {
         throw writeErr
@@ -829,7 +842,9 @@ export async function publishMomentToFirebase(params: PublishMomentParams): Prom
     if (code.includes('storage/retry-limit-exceeded') || code.includes('storage/canceled')) {
       throw new Error('Upload was interrupted by the network. Please check your connection and retry.')
     }
-    handleFirestoreError(error, OperationType.CREATE, `${MOMENTS_COLLECTION}/${momentId}`)
+    handleFirestoreError(error, OperationType.CREATE, `${MOMENTS_COLLECTION}/${momentId}`, {
+      emailVerifiedClaim,
+    })
   }
 }
 

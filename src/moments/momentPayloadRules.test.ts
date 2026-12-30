@@ -6,9 +6,12 @@ import { BUILT_IN_ETHIOPIAN_WORSHIP_TRACKS } from './classicalLibrary'
 import {
   computePerSlideByteBudget,
   deriveTitleFromCaption,
+  getUtf8ByteLength,
   isValidFirestoreImageDataUrl,
   reorderItems,
+  truncateToUtf8Bytes,
   validateMomentFirestorePayloads,
+  validateStoryFirestorePayloads,
 } from './mediaUtils'
 import { publishLocalDraftToFirebase } from './repository'
 import type { MomentRecord } from './types'
@@ -198,6 +201,29 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
       }),
     )
     expect(extractUserFacingError(storyErr)).toContain('Could not publish this Story')
+    expect(extractUserFacingError(storyErr)).toContain('(create stories)')
+
+    const storyMediaErr = new Error(
+      JSON.stringify({
+        error: 'Missing or insufficient permissions.',
+        operationType: 'create',
+        path: 'storyMedia/sty-123',
+        authInfo: { emailVerified: true },
+      }),
+    )
+    expect(extractUserFacingError(storyMediaErr)).toContain('(create storyMedia)')
+
+    const claimMissingErr = new Error(
+      JSON.stringify({
+        error: 'Missing or insufficient permissions.',
+        operationType: 'create',
+        path: 'moments/mom-123',
+        authInfo: { emailVerified: true, emailVerifiedClaim: false },
+      }),
+    )
+    expect(extractUserFacingError(claimMissingErr)).toBe(
+      'Please sign in with a verified Google account to continue.',
+    )
   })
 
   it('rejects invalid saved drafts cleanly in publishLocalDraftToFirebase', async () => {
@@ -335,5 +361,70 @@ describe('Moment, Story & Music payload alignment with firestore.rules', () => {
         }),
       ),
     ).toContain('sign-in session expired')
+  })
+
+  it('supports Amharic UTF-8 byte lengths cleanly and rejects skewed Story timestamps', () => {
+    const amharicSample = 'እግዚአብሔር ፍቅር ነው'
+    expect(getUtf8ByteLength(amharicSample)).toBeGreaterThan(amharicSample.length)
+    const longAmharic = 'ሀ'.repeat(150) // 450 UTF-8 bytes
+    const truncated = truncateToUtf8Bytes(longAmharic, 360)
+    expect(getUtf8ByteLength(truncated)).toBeLessThanOrEqual(360)
+    expect(truncated.length).toBe(120)
+
+    const validWebp = 'data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA='
+    const nowMs = Date.now()
+    const validStory = validateStoryFirestorePayloads({
+      storyId: 'sty-test-123',
+      authorUid: 'uid-abc-123',
+      authorDisplayName: 'ሰላም',
+      familyLabel: 'All Families',
+      mediaUrl: 'fs-story://sty-test-123',
+      dataUrl: validWebp,
+      width: 680,
+      height: 850,
+      contentType: 'image/webp',
+      totalBytes: validWebp.length,
+      caption: amharicSample,
+      textOverlay: 'የእሁድ አምልኮ',
+      textColor: '#ffffff',
+      textPosition: 'center',
+      expiresAtMs: nowMs + 24 * 60 * 60 * 1000,
+      nowMs,
+    })
+    expect(validStory.valid).toBe(true)
+
+    const oversizedStory = validateStoryFirestorePayloads({
+      storyId: 'sty-test-789',
+      authorUid: 'uid-abc-123',
+      authorDisplayName: 'Eden',
+      familyLabel: 'All Families',
+      mediaUrl: 'fs-story://sty-test-789',
+      dataUrl: validWebp,
+      width: 720,
+      height: 1280,
+      contentType: 'image/webp',
+      totalBytes: validWebp.length,
+      expiresAtMs: nowMs + 24 * 60 * 60 * 1000,
+      nowMs,
+    })
+    expect(oversizedStory.valid).toBe(false)
+    expect(oversizedStory.errors[0]).toContain('height')
+
+    const skewedStory = validateStoryFirestorePayloads({
+      storyId: 'sty-test-456',
+      authorUid: 'uid-abc-123',
+      authorDisplayName: 'Eden',
+      familyLabel: 'All Families',
+      mediaUrl: 'fs-story://sty-test-456',
+      dataUrl: validWebp,
+      width: 680,
+      height: 850,
+      contentType: 'image/webp',
+      totalBytes: validWebp.length,
+      expiresAtMs: nowMs - 1000,
+      nowMs,
+    })
+    expect(skewedStory.valid).toBe(false)
+    expect(skewedStory.errors[0]).toContain('date and time')
   })
 })

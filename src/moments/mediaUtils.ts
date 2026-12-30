@@ -38,6 +38,36 @@ export function isValidFirestoreImageDataUrl(url: string): boolean {
   return SAFE_DATA_IMAGE_RE.test(url)
 }
 
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null
+
+/**
+ * Computes UTF-8 byte length matching Firestore Security Rules `string.size()`.
+ * Important for Amharic (Ethiopic) text where each character is 3 UTF-8 bytes.
+ */
+export function getUtf8ByteLength(str: string): number {
+  if (!str) return 0
+  if (utf8Encoder) return utf8Encoder.encode(str).length
+  return unescape(encodeURIComponent(str)).length
+}
+
+/**
+ * Safely truncates a string without splitting UTF-16 surrogate pairs so its UTF-8
+ * byte length is guaranteed to be <= maxBytes (matching Firestore Rules `size()`).
+ */
+export function truncateToUtf8Bytes(str: string, maxBytes: number): string {
+  if (!str || maxBytes <= 0) return ''
+  if (getUtf8ByteLength(str) <= maxBytes) return str
+  let out = ''
+  let bytes = 0
+  for (const ch of str) {
+    const chBytes = getUtf8ByteLength(ch)
+    if (bytes + chBytes > maxBytes) break
+    out += ch
+    bytes += chBytes
+  }
+  return out
+}
+
 /**
  * Pure helper for calculating a safe per-slide base64 byte budget so 1–8 photos
  * always stay comfortably beneath Firestore's 780 KB rule cap (and 1 MB hard limit).
@@ -263,10 +293,10 @@ export function validateMomentFirestorePayloads(
 
   if (!idRe.test(input.momentId)) errors.push('Invalid post ID format.')
   if (!idRe.test(input.authorUid)) errors.push('Invalid signed-in account ID. Please sign in again.')
-  if (!input.title.trim() || input.title.length > MOMENT_LIMITS.titleMaxLength) {
+  if (!input.title.trim() || getUtf8ByteLength(input.title) > 360) {
     errors.push(`Post title must be 1–${MOMENT_LIMITS.titleMaxLength} characters.`)
   }
-  if (input.caption.length > MOMENT_LIMITS.captionMaxLength) {
+  if (getUtf8ByteLength(input.caption) > 1800) {
     errors.push(`Caption must be ${MOMENT_LIMITS.captionMaxLength} characters or less.`)
   }
   if (!VALID_CATEGORIES.has(input.category as MomentCategory)) {
@@ -275,10 +305,10 @@ export function validateMomentFirestorePayloads(
   if (!ISO_DATE_RE.test(input.eventDate) || !isValidIsoCalendarDate(input.eventDate)) {
     errors.push('Invalid event date (expected YYYY-MM-DD).')
   }
-  if (input.familyLabel.length > MOMENT_LIMITS.familyLabelMaxLength) {
+  if (getUtf8ByteLength(input.familyLabel) > 180) {
     errors.push(`Family label must be ${MOMENT_LIMITS.familyLabelMaxLength} characters or less.`)
   }
-  if (!input.authorDisplayName.trim() || input.authorDisplayName.length > MOMENT_LIMITS.authorDisplayNameMaxLength) {
+  if (!input.authorDisplayName.trim() || getUtf8ByteLength(input.authorDisplayName) > 300) {
     errors.push('Display name is required before publishing.')
   }
   if (!['leader', 'member', 'parent', 'portal'].includes(input.authorKind)) {
@@ -293,10 +323,10 @@ export function validateMomentFirestorePayloads(
   if (input.bgTrackId && !idRe.test(input.bgTrackId)) {
     errors.push('Selected music track ID is invalid.')
   }
-  if (input.bgTrackTitle && input.bgTrackTitle.length > 100) {
+  if (input.bgTrackTitle && getUtf8ByteLength(input.bgTrackTitle) > 300) {
     errors.push('Music title is too long (max 100 characters).')
   }
-  if (input.bgTrackArtist && input.bgTrackArtist.length > 100) {
+  if (input.bgTrackArtist && getUtf8ByteLength(input.bgTrackArtist) > 300) {
     errors.push('Music artist is too long (max 100 characters).')
   }
   if (input.bgTrackStartSec != null && !Number.isInteger(input.bgTrackStartSec)) {
@@ -332,6 +362,107 @@ export function validateMomentFirestorePayloads(
         `Combined photo size (${formatBytesLabel(reportedTotal)}) exceeds the 760 KB free-tier post limit. Try fewer photos.`,
       )
     }
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  }
+}
+
+export interface StoryPayloadValidationInput {
+  storyId: string
+  authorUid: string
+  authorDisplayName: string
+  familyLabel: string
+  mediaUrl: string
+  dataUrl: string
+  width?: number | null
+  height?: number | null
+  contentType?: string
+  totalBytes: number
+  caption?: string | null
+  textOverlay?: string | null
+  textColor?: string | null
+  textPosition?: string | null
+  bgTrackId?: string | null
+  bgTrackTitle?: string | null
+  bgTrackArtist?: string | null
+  bgTrackStartSec?: number | null
+  bgTrackDurationSec?: number | null
+  expiresAtMs: number
+  nowMs?: number
+}
+
+/**
+ * Pure pre-write validator mirroring firestore.rules (`isValidStory` + `isValidStoryMedia`)
+ * so schema, UTF-8 byte length, photo size, or phone clock-skew issues fail with an explicit message.
+ */
+export function validateStoryFirestorePayloads(
+  input: StoryPayloadValidationInput,
+): MomentDraftValidationResult {
+  const errors: string[] = []
+  const idRe = /^[a-zA-Z0-9_-]{1,128}$/
+  const fsStoryRe = /^fs-story:\/\/[a-zA-Z0-9_-]+$/
+
+  if (!idRe.test(input.storyId)) errors.push('Invalid Story ID format.')
+  if (!idRe.test(input.authorUid)) errors.push('Invalid signed-in account ID. Please sign in again.')
+  if (!input.authorDisplayName.trim() || getUtf8ByteLength(input.authorDisplayName) > 300) {
+    errors.push('Display name is required before posting a Story.')
+  }
+  if (getUtf8ByteLength(input.familyLabel) > 180) {
+    errors.push('Family label is too long for a Story.')
+  }
+  if (!(fsStoryRe.test(input.mediaUrl) || isSafeMediaUrl(input.mediaUrl))) {
+    errors.push('Story photo reference is invalid.')
+  }
+  if (!isValidFirestoreImageDataUrl(input.dataUrl)) {
+    errors.push('Story photo could not be compressed under 220 KB (WebP/JPEG/PNG).')
+  }
+  if (input.width != null && (!Number.isInteger(input.width) || input.width < 1 || input.width > 1200)) {
+    errors.push(`Story photo width is invalid (${String(input.width)}).`)
+  }
+  if (input.height != null && (!Number.isInteger(input.height) || input.height < 1 || input.height > 1200)) {
+    errors.push(`Story photo height is invalid (${String(input.height)}).`)
+  }
+  if (input.contentType && !['image/webp', 'image/jpeg', 'image/png'].includes(input.contentType)) {
+    errors.push(`Unsupported Story photo format (${input.contentType}).`)
+  }
+  if (!Number.isInteger(input.totalBytes) || input.totalBytes <= 0 || input.totalBytes > 240_000) {
+    errors.push(
+      `Story photo size (${formatBytesLabel(input.totalBytes)}) exceeds the 240 KB free-tier limit.`,
+    )
+  }
+  if (input.caption && getUtf8ByteLength(input.caption) > 660) {
+    errors.push('Story caption is too long.')
+  }
+  if (input.textOverlay && getUtf8ByteLength(input.textOverlay) > 540) {
+    errors.push('Story overlay text is too long.')
+  }
+  if (input.textColor && getUtf8ByteLength(input.textColor) > 24) {
+    errors.push('Invalid Story text color.')
+  }
+  if (input.textPosition && !['top', 'center', 'bottom'].includes(input.textPosition)) {
+    errors.push('Invalid Story text position.')
+  }
+  if (input.bgTrackId && !idRe.test(input.bgTrackId)) {
+    errors.push('Selected music track ID is invalid.')
+  }
+  if (input.bgTrackTitle && getUtf8ByteLength(input.bgTrackTitle) > 300) {
+    errors.push('Music title is too long.')
+  }
+  if (input.bgTrackArtist && getUtf8ByteLength(input.bgTrackArtist) > 300) {
+    errors.push('Music artist is too long.')
+  }
+  if (input.bgTrackStartSec != null && !Number.isInteger(input.bgTrackStartSec)) {
+    errors.push('Music start offset must be a whole number of seconds.')
+  }
+  if (input.bgTrackDurationSec != null && !Number.isInteger(input.bgTrackDurationSec)) {
+    errors.push('Music clip duration must be a whole number of seconds.')
+  }
+  const refNow = input.nowMs ?? Date.now()
+  if (!Number.isFinite(input.expiresAtMs) || input.expiresAtMs <= refNow) {
+    errors.push('Story expiration time must be in the future. Please check your device date and time.')
   }
 
   return {

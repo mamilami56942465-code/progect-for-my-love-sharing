@@ -1339,18 +1339,18 @@ service cloud.firestore {
         && d.keys().hasOnly(['id', 'title', 'caption', 'category', 'eventDate', 'familyLabel', 'authorDisplayName', 'authorKind', 'authorUid', 'authorMemberCode', 'mediaType', 'mediaItems', 'status', 'viewCount', 'completeCount', 'rewatchCount', 'skipCount', 'amenCount', 'loveCount', 'saveCount', 'reportCount', 'commentCount', 'bgTrackId', 'bgTrackTitle', 'bgTrackArtist', 'bgTrackStartSec', 'bgTrackDurationSec', 'createdAt', 'updatedAt'])
         && d.id == momentId
         && isValidId(d.id)
-        && isNonEmptyString(d.title, 120)
-        && d.caption is string && d.caption.size() <= 600
+        && isNonEmptyString(d.title, 360)
+        && d.caption is string && d.caption.size() <= 1800
         && d.category in ['worship', 'family', 'outreach', 'testimony', 'campus', 'recap']
         && isValidIsoDate(d.eventDate)
-        && d.familyLabel is string && d.familyLabel.size() <= 60
-        && isNonEmptyString(d.authorDisplayName, 100)
+        && d.familyLabel is string && d.familyLabel.size() <= 180
+        && isNonEmptyString(d.authorDisplayName, 300)
         && d.authorKind in ['leader', 'member', 'parent', 'portal']
         && isOptionalId(d, 'authorUid')
         && isOptionalMemberCode(d, 'authorMemberCode')
         && isOptionalId(d, 'bgTrackId')
-        && isOptionalString(d, 'bgTrackTitle', 100)
-        && isOptionalString(d, 'bgTrackArtist', 100)
+        && isOptionalString(d, 'bgTrackTitle', 300)
+        && isOptionalString(d, 'bgTrackArtist', 300)
         && isOptionalInt(d, 'bgTrackStartSec')
         && isOptionalInt(d, 'bgTrackDurationSec')
         && (!('commentCount' in d) || isNonNegInt(d.commentCount, 10000000))
@@ -1492,9 +1492,9 @@ service cloud.firestore {
           && incoming().id == commentId
           && incoming().momentId == momentId
           && incoming().authorUid == request.auth.uid
-          && isNonEmptyString(incoming().authorDisplayName, 100)
-          && isOptionalString(incoming(), 'familyLabel', 60)
-          && isNonEmptyString(incoming().text, 500)
+          && isNonEmptyString(incoming().authorDisplayName, 300)
+          && isOptionalString(incoming(), 'familyLabel', 180)
+          && isNonEmptyString(incoming().text, 1500)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/moments/$(momentId))
           && get(/databases/$(database)/documents/moments/$(momentId)).data.status == 'published';
@@ -1627,18 +1627,18 @@ service cloud.firestore {
         && d.id == storyId
         && isValidId(d.id)
         && isValidId(d.authorUid)
-        && isNonEmptyString(d.authorDisplayName, 100)
-        && d.familyLabel is string && d.familyLabel.size() <= 60
+        && isNonEmptyString(d.authorDisplayName, 300)
+        && d.familyLabel is string && d.familyLabel.size() <= 180
         && isSafeStoryMediaRef(d.mediaUrl)
         && isOptionalInt(d, 'mediaWidth')
         && isOptionalInt(d, 'mediaHeight')
-        && isOptionalString(d, 'caption', 220)
-        && isOptionalString(d, 'textOverlay', 180)
+        && isOptionalString(d, 'caption', 660)
+        && isOptionalString(d, 'textOverlay', 540)
         && isOptionalString(d, 'textColor', 24)
         && (!('textPosition' in d) || d.textPosition in ['top', 'center', 'bottom'])
         && isOptionalId(d, 'bgTrackId')
-        && isOptionalString(d, 'bgTrackTitle', 100)
-        && isOptionalString(d, 'bgTrackArtist', 100)
+        && isOptionalString(d, 'bgTrackTitle', 300)
+        && isOptionalString(d, 'bgTrackArtist', 300)
         && isOptionalInt(d, 'bgTrackStartSec')
         && isOptionalInt(d, 'bgTrackDurationSec')
         && d.status in ['active', 'archived']
@@ -1708,7 +1708,7 @@ service cloud.firestore {
           && incoming().keys().hasAll(['viewerUid', 'viewerName', 'viewedAt'])
           && incoming().keys().hasOnly(['viewerUid', 'viewerName', 'viewedAt'])
           && incoming().viewerUid == request.auth.uid
-          && isNonEmptyString(incoming().viewerName, 100)
+          && isNonEmptyString(incoming().viewerName, 300)
           && incoming().viewedAt == request.time
           && exists(/databases/$(database)/documents/stories/$(storyId))
           && get(/databases/$(database)/documents/stories/$(storyId)).data.status == 'active';
@@ -1734,7 +1734,7 @@ service cloud.firestore {
           && incoming().keys().hasAll(['viewerUid', 'viewerName', 'emoji', 'updatedAt'])
           && incoming().keys().hasOnly(['viewerUid', 'viewerName', 'emoji', 'updatedAt'])
           && incoming().viewerUid == request.auth.uid
-          && isNonEmptyString(incoming().viewerName, 100)
+          && isNonEmptyString(incoming().viewerName, 300)
           && incoming().emoji in ['❤️', '🙏', '🔥', '👏', '😊', '✝️']
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/stories/$(storyId))
@@ -1761,8 +1761,8 @@ service cloud.firestore {
           && incoming().id == replyId
           && incoming().storyId == storyId
           && incoming().authorUid == request.auth.uid
-          && isNonEmptyString(incoming().authorName, 100)
-          && isNonEmptyString(incoming().text, 400)
+          && isNonEmptyString(incoming().authorName, 300)
+          && isNonEmptyString(incoming().text, 1200)
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/stories/$(storyId))
           && get(/databases/$(database)/documents/stories/$(storyId)).data.status == 'active';

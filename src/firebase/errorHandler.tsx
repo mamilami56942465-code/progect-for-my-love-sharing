@@ -19,6 +19,7 @@ export interface FirestoreErrorInfo {
     userId: string | undefined
     email: string | null | undefined
     emailVerified: boolean | undefined
+    emailVerifiedClaim?: boolean | null
     isAnonymous: boolean | undefined
     tenantId: string | null | undefined
     providerInfo: Array<{
@@ -34,6 +35,7 @@ export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
+  options?: { emailVerifiedClaim?: boolean | null },
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -41,6 +43,9 @@ export function handleFirestoreError(
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
       emailVerified: auth.currentUser?.emailVerified,
+      ...(options && 'emailVerifiedClaim' in options
+        ? { emailVerifiedClaim: options.emailVerifiedClaim ?? null }
+        : {}),
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
       providerInfo:
@@ -127,7 +132,7 @@ export function extractUserFacingError(error: unknown): string {
     if (typeof parsed.error === 'string') {
       const inner = parsed.error.toLowerCase()
       if (inner.includes('permission-denied') || inner.includes('missing or insufficient permissions')) {
-        if (parsed.authInfo?.emailVerified === false) {
+        if (parsed.authInfo?.emailVerified === false || parsed.authInfo?.emailVerifiedClaim === false) {
           return 'Please sign in with a verified Google account to continue.'
         }
         const rawPath = typeof parsed.path === 'string' ? parsed.path.toLowerCase() : ''
@@ -140,7 +145,8 @@ export function extractUserFacingError(error: unknown): string {
           return `Could not publish this post because the server rejected the upload permissions (${opTag} ${area}). Please refresh the page (or sign out and back in with Google) and try again.`
         }
         if (rawPath.startsWith('stories/') || rawPath.startsWith('storymedia/')) {
-          return 'Could not publish this Story right now. Please refresh the page (or sign out and back in with Google) and try again.'
+          const area = rawPath.startsWith('storymedia/') ? 'storyMedia' : 'stories'
+          return `Could not publish this Story right now (${opTag} ${area}). Please refresh the page (or sign out and back in with Google) and try again.`
         }
         if (rawPath.startsWith('classicaltracks/')) {
           return 'Could not save this song to the shared library. Please refresh and try again.'
